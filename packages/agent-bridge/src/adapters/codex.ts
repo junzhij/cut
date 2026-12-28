@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import type { AgentStatusInfo, PermissionMode, TurnUsage } from "@cut/shared";
 import { probeCodexStatus, resolveBinaryPath } from "../probe.js";
-import type { AgentExecutionContext, AgentTurnResult, CodingAgentAdapter } from "../types.js";
+import type {
+  AgentExecutionContext,
+  AgentTurnResult,
+  CodingAgentAdapter,
+  ProbeAgentOptions,
+} from "../types.js";
 
 export interface McpServerConfigEntry {
   command: string;
@@ -58,6 +63,12 @@ function buildMcpOverrideFlags(entry: McpServerConfigEntry | null): string[] {
   return flags;
 }
 
+export function isValidCodexSessionId(id: string | null | undefined): id is string {
+  if (typeof id !== "string") return false;
+  const trimmed = id.trim();
+  return trimmed.length > 0 && !trimmed.startsWith("sandbox-");
+}
+
 export function buildCodexExecArgs(
   ctx: AgentExecutionContext,
   mcpEntry: McpServerConfigEntry | null = readCutStudioMcpEntry(ctx.mcpConfigPath),
@@ -67,11 +78,11 @@ export function buildCodexExecArgs(
   const modelFlags =
     ctx.session.model && ctx.session.model !== "default" ? ["--model", ctx.session.model] : [];
 
-  if (ctx.session.cliSessionId) {
+  if (isValidCodexSessionId(ctx.session.cliSessionId)) {
     return [
       "exec",
       "resume",
-      ctx.session.cliSessionId,
+      ctx.session.cliSessionId.trim(),
       "--json",
       ...permissionArgs,
       ...modelFlags,
@@ -156,7 +167,9 @@ async function runCodexAppServer(
     });
   };
 
-  let threadId = ctx.session.cliSessionId ?? null;
+  let threadId = isValidCodexSessionId(ctx.session.cliSessionId)
+    ? ctx.session.cliSessionId.trim()
+    : null;
   let usage: TurnUsage | null = null;
   let turnDoneResolve!: () => void;
   let turnDoneReject!: (err: Error) => void;
@@ -326,8 +339,10 @@ async function runCodexAppServer(
       });
       if (isRecord(threadRes) && isRecord(threadRes.thread) && typeof threadRes.thread.id === "string") {
         threadId = threadRes.thread.id;
+        ctx.onCliSessionId?.(threadId);
       } else if (isRecord(threadRes) && typeof threadRes.threadId === "string") {
         threadId = threadRes.threadId;
+        ctx.onCliSessionId?.(threadId);
       }
     }
 
@@ -370,8 +385,8 @@ async function runCodexAppServer(
 export class CodexAdapter implements CodingAgentAdapter {
   readonly id = "codex" as const;
 
-  async probeStatus(): Promise<AgentStatusInfo> {
-    return probeCodexStatus();
+  async probeStatus(options?: ProbeAgentOptions): Promise<AgentStatusInfo> {
+    return probeCodexStatus(options);
   }
 
   async runTurn(ctx: AgentExecutionContext): Promise<AgentTurnResult> {
@@ -416,7 +431,9 @@ export class CodexAdapter implements CodingAgentAdapter {
       proc.stdin.end();
     }
 
-    let cliSessionId: string | null | undefined = ctx.session.cliSessionId;
+    let cliSessionId: string | null | undefined = isValidCodexSessionId(ctx.session.cliSessionId)
+      ? ctx.session.cliSessionId.trim()
+      : null;
     let usage: TurnUsage | null = null;
     const stderrChunks: string[] = [];
 
@@ -434,7 +451,11 @@ export class CodexAdapter implements CodingAgentAdapter {
     const handleEvent = (ev: Record<string, unknown>) => {
       const type = typeof ev.type === "string" ? ev.type : "";
       if (type === "thread.started" && typeof ev.thread_id === "string") {
-        cliSessionId = ev.thread_id;
+        const nextId = ev.thread_id.trim();
+        if (nextId && nextId !== cliSessionId) {
+          cliSessionId = nextId;
+          ctx.onCliSessionId?.(nextId);
+        }
         return;
       }
 

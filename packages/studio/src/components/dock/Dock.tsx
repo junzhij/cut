@@ -38,6 +38,7 @@ import {
 } from "./panelRegistry";
 import "./dock.css";
 import { menuClasses } from "../ui/menuStyle";
+import { getPanelTitle, studioText, useStudioLocale } from "../../i18n/studioLocale";
 
 const PERSIST_DEBOUNCE_MS = 250;
 
@@ -270,11 +271,12 @@ function Root({
 }
 
 function Panel({ id, title, children }: { id: PanelId; title?: string; children: ReactNode }) {
+  const locale = useStudioLocale();
   const element = useSlots().slots[id];
   const visible = useDockLayoutStore((state) => state.visiblePanels.has(id));
   const controller = useDockLayoutStore((state) => state.controller);
   const open = useDockLayoutStore((state) => state.openPanels.has(id));
-  const label = title ?? PANEL_DEFINITIONS[id].title;
+  const label = title ?? getPanelTitle(id, locale);
   useEffect(() => {
     if (open) controller?.setTitle(id, label);
   }, [controller, id, label, open]);
@@ -284,6 +286,7 @@ function Panel({ id, title, children }: { id: PanelId; title?: string; children:
 }
 
 function WindowMenu() {
+  const locale = useStudioLocale();
   const openPanels = useDockLayoutStore((state) => state.openPanels);
   const panels = useDockLayoutStore((state) => state.panels);
   const togglePanel = useDockLayoutStore((state) => state.togglePanel);
@@ -309,7 +312,7 @@ function WindowMenu() {
         onClick={() => setOpen((value) => !value)}
         className="h-7 px-2.5 rounded-md text-[11px] font-medium text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors"
       >
-        Window
+        {studioText("Window", "窗口", locale)}
       </button>
       {open && (
         <div role="menu" className={`${menuClasses.panel} absolute right-0 top-8 z-50 w-44`}>
@@ -323,7 +326,7 @@ function WindowMenu() {
               className={`${menuClasses.row} ${menuClasses.rowEnabled} flex items-center gap-2`}
             >
               <span className="w-3 text-accent-ink">{openPanels.has(id) ? "✓" : ""}</span>
-              {PANEL_DEFINITIONS[id].title}
+              {getPanelTitle(id, locale)}
             </button>
           ))}
           <div className={menuClasses.divider} />
@@ -336,7 +339,7 @@ function WindowMenu() {
             }}
             className={`${menuClasses.row} ${menuClasses.rowEnabled}`}
           >
-            Reset layout
+            {studioText("Reset layout", "重置布局", locale)}
           </button>
         </div>
       )}

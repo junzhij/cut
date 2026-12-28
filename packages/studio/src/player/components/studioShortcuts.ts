@@ -10,6 +10,8 @@ import {
 } from "@cut/core/key-combo";
 
 import { DEFAULT_STUDIO_KEYS, type StudioKeyAction, type StudioKeys } from "./studioKeyDefaults";
+import { useStudioLocale } from "../../i18n/studioLocale";
+import { translateStudioText } from "../../i18n/studioZhDictionary";
 
 export { DEFAULT_STUDIO_KEYS, type StudioKeyAction, type StudioKeys } from "./studioKeyDefaults";
 
@@ -97,7 +99,16 @@ export const useStudioKeys = (): StudioKeys =>
 
 export function useShortcutSections(host?: readonly ShortcutSection[]): readonly ShortcutSection[] {
   const keys = useStudioKeys();
-  return host ?? buildShortcutSections(keys);
+  const locale = useStudioLocale();
+  const sections = host ?? buildShortcutSections(keys);
+  if (locale !== "zh-CN") return sections;
+  return sections.map((sec) => ({
+    title: translateStudioText(sec.title),
+    hints: sec.hints.map((h) => ({
+      key: translateStudioText(h.key),
+      label: translateStudioText(h.label),
+    })),
+  }));
 }
 
 export interface ShortcutHint {

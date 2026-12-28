@@ -1,4 +1,7 @@
+import type { CutLocale } from "@cut/shared";
+import { setStudioLocale } from "@cut/studio";
 import { create } from "zustand";
+import { broadcastLocaleChange } from "../lib/windowSync";
 
 export type CutTheme = "dark" | "paper";
 export type OverlayToolMode = "select" | "draw" | "comment" | "range";
@@ -93,6 +96,34 @@ function readInitialTheme(): CutTheme {
   }
 }
 
+function parseLocaleParam(raw: string | null): CutLocale | null {
+  if (!raw) return null;
+  const lower = raw.trim().toLowerCase();
+  if (lower === "en" || lower === "en-us" || lower === "en-gb") return "en";
+  if (lower === "zh" || lower === "zh-cn" || lower === "zh-hans") return "zh-CN";
+  return null;
+}
+
+function readInitialLocale(): CutLocale {
+  try {
+    if (typeof window !== "undefined") {
+      const searchLang = parseLocaleParam(new URLSearchParams(window.location.search).get("lang"));
+      if (searchLang) return searchLang;
+      const hash = window.location.hash;
+      const qIdx = hash.indexOf("?");
+      if (qIdx >= 0) {
+        const hashLang = parseLocaleParam(new URLSearchParams(hash.slice(qIdx + 1)).get("lang"));
+        if (hashLang) return hashLang;
+      }
+    }
+    const saved = localStorage.getItem("cut.locale");
+    if (saved === "en" || saved === "zh-CN") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return "zh-CN";
+}
+
 function readPersistedLayout(): PersistedLayout {
   try {
     const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
@@ -179,8 +210,28 @@ export function applyDocumentTheme(theme: CutTheme): void {
   }
 }
 
+export function applyDocumentLocale(locale: CutLocale, persist = true): void {
+  setStudioLocale(locale);
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = locale;
+    document.documentElement.setAttribute("data-locale", locale);
+    document.title =
+      locale === "zh-CN"
+        ? "Cut — HyperFrames AI 视频工作台"
+        : "Cut — HyperFrames AI Video Studio";
+  }
+  if (persist) {
+    try {
+      localStorage.setItem("cut.locale", locale);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
 interface UiState extends PersistedLayout {
   theme: CutTheme;
+  locale: CutLocale;
   leftSidebarCollapsed: boolean;
   rightCreativePanel: RightCreativePanel;
   terminalOpen: boolean;
@@ -188,12 +239,15 @@ interface UiState extends PersistedLayout {
   settingsOpen: boolean;
   skillStudioOpen: boolean;
   importModalOpen: boolean;
+  commandPaletteOpen: boolean;
   composerDraftInsert: string | null;
   isDraggingLayout: boolean;
   dragCursor: DragCursor;
 
   setTheme: (theme: CutTheme) => void;
   toggleTheme: () => void;
+  setLocale: (locale: CutLocale, options?: { broadcast?: boolean; persist?: boolean }) => void;
+  toggleLocale: () => void;
   setLeftSidebarWidth: (width: number) => void;
   setLeftSidebarCollapsed: (collapsed: boolean) => void;
   setRightCreativePanel: (panel: RightCreativePanel) => void;
@@ -221,6 +275,7 @@ interface UiState extends PersistedLayout {
   setSettingsOpen: (open: boolean) => void;
   setSkillStudioOpen: (open: boolean) => void;
   setImportModalOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
   requestComposerDraftInsert: (text: string) => void;
   consumeComposerDraftInsert: () => void;
 }
@@ -234,6 +289,7 @@ function maxZIndex(rects: Record<DetachablePanelId, FloatingRect>): number {
 export const useUiStore = create<UiState>((set, get) => ({
   ...initialLayout,
   theme: readInitialTheme(),
+  locale: readInitialLocale(),
   leftSidebarCollapsed: false,
   rightCreativePanel: null,
   terminalOpen: false,
@@ -241,6 +297,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   settingsOpen: false,
   skillStudioOpen: false,
   importModalOpen: false,
+  commandPaletteOpen: false,
   composerDraftInsert: null,
   isDraggingLayout: false,
   dragCursor: null,
@@ -253,6 +310,19 @@ export const useUiStore = create<UiState>((set, get) => ({
     const next: CutTheme = get().theme === "dark" ? "paper" : "dark";
     applyDocumentTheme(next);
     set({ theme: next });
+  },
+  setLocale: (locale, options) => {
+    const shouldPersist = options?.persist !== false;
+    const shouldBroadcast = options?.broadcast !== false;
+    applyDocumentLocale(locale, shouldPersist);
+    set({ locale });
+    if (shouldBroadcast) {
+      broadcastLocaleChange(locale);
+    }
+  },
+  toggleLocale: () => {
+    const next: CutLocale = get().locale === "zh-CN" ? "en" : "zh-CN";
+    get().setLocale(next);
   },
 
   setLeftSidebarWidth: (width) => {
@@ -529,6 +599,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setSkillStudioOpen: (open) => set({ skillStudioOpen: open }),
   setImportModalOpen: (open) => set({ importModalOpen: open }),
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   requestComposerDraftInsert: (text) => set({ composerDraftInsert: text }),
   consumeComposerDraftInsert: () => set({ composerDraftInsert: null }),
 }));

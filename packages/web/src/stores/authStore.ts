@@ -1,6 +1,7 @@
 import type { AuthStatusResponse } from "@cut/shared";
 import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
+import { getLocale, L, localizeServerError } from "../lib/i18n";
 
 interface AuthState {
   status: AuthStatusResponse | null;
@@ -26,9 +27,13 @@ export const useAuthStore = create<AuthState>((set) => ({
       const status = await api.getAuthStatus();
       set({ status, checking: false });
     } catch (err) {
+      const loc = getLocale();
       set({
         checking: false,
-        error: err instanceof Error ? err.message : "Failed to reach Cut server",
+        error:
+          err instanceof Error
+            ? localizeServerError(err.message, loc)
+            : L(loc, "无法连接到 Cut 服务，请确认服务已启动", "Failed to reach Cut server"),
       });
     }
   },
@@ -38,19 +43,29 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const res = await api.login(token.trim());
       if (!res.ok) {
-        set({ submitting: false, error: res.error || "Authentication failed" });
+        const loc = getLocale();
+        set({
+          submitting: false,
+          error: res.error
+            ? localizeServerError(res.error, loc)
+            : L(loc, "身份验证失败", "Authentication failed"),
+        });
         return false;
       }
       const status = await api.getAuthStatus();
       set({ status, submitting: false, error: null });
       return status.authenticated;
     } catch (err) {
-      const msg =
+      const loc = getLocale();
+      const raw =
         err instanceof ApiError
           ? err.message
           : err instanceof Error
             ? err.message
-            : "Login failed";
+            : "";
+      const msg = raw
+        ? localizeServerError(raw, loc)
+        : L(loc, "登录失败，请稍后重试", "Login failed");
       set({ submitting: false, error: msg });
       return false;
     }

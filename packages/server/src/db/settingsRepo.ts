@@ -1,3 +1,4 @@
+import { isSandboxEnabled } from "@cut/agent-bridge";
 import type { Database } from "bun:sqlite";
 import type { LocalToolsStatus, SettingsResponse, UpdateSettingsRequest } from "@cut/shared";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,6 +23,7 @@ const KEY_KEYS = {
 
 const PREF_DEFAULT_AGENT = "pref_default_agent";
 const PREF_THEME = "pref_theme";
+const PREF_LOCALE = "pref_locale";
 
 export function resolveSettingsKeyFile(overridePath?: string): string {
   if (overridePath) return overridePath;
@@ -93,9 +95,18 @@ export class SettingsRepo {
   }
 
   getPublicSettings(localTools: LocalToolsStatus): SettingsResponse {
-    const defaultAgent = this.getDecrypted(PREF_DEFAULT_AGENT) || "sandbox";
+    const storedDefault = this.getDecrypted(PREF_DEFAULT_AGENT);
+    const sandboxEnabled = isSandboxEnabled();
+    const defaultAgent =
+      storedDefault && (storedDefault !== "sandbox" || sandboxEnabled)
+        ? storedDefault
+        : sandboxEnabled && process.env.NODE_ENV === "test"
+          ? "sandbox"
+          : "claude";
     const rawTheme = this.getDecrypted(PREF_THEME);
     const theme = rawTheme === "paper" ? "paper" : "dark";
+    const rawLocale = this.getDecrypted(PREF_LOCALE);
+    const locale = rawLocale === "en" ? "en" : "zh-CN";
     return {
       anthropicApiKeySet: this.hasKey(KEY_KEYS.anthropicApiKey) || Boolean(process.env.ANTHROPIC_API_KEY),
       openaiApiKeySet: this.hasKey(KEY_KEYS.openaiApiKey) || Boolean(process.env.OPENAI_API_KEY),
@@ -103,6 +114,7 @@ export class SettingsRepo {
       heygenApiKeySet: this.hasKey(KEY_KEYS.heygenApiKey) || Boolean(process.env.HEYGEN_API_KEY),
       defaultAgent,
       theme,
+      locale,
       localTools,
     };
   }
@@ -128,6 +140,9 @@ export class SettingsRepo {
     }
     if (patch.theme === "dark" || patch.theme === "paper") {
       this.setEncrypted(PREF_THEME, patch.theme);
+    }
+    if (patch.locale === "zh-CN" || patch.locale === "en") {
+      this.setEncrypted(PREF_LOCALE, patch.locale);
     }
   }
 

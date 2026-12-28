@@ -20,6 +20,7 @@ import {
   BOOLEAN_PROPS,
 } from "./AnimationCardParts";
 import type { AnimationKeyframeTarget } from "../../hooks/gsapTweenSynth";
+import { studioText, useStudioLocale } from "../../i18n/studioLocale";
 
 interface AnimationCardProps extends GsapAnimationEditCallbacks {
   animation: GsapAnimation;
@@ -59,6 +60,7 @@ export const AnimationCard = memo(function AnimationCard({
   onSetAllKeyframeEases,
   onUnroll,
 }: AnimationCardProps) {
+  const locale = useStudioLocale();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [addingProp, setAddingProp] = useState(false);
   const [addingFromProp, setAddingFromProp] = useState(false);
@@ -205,19 +207,20 @@ export const AnimationCard = memo(function AnimationCard({
         className="flex w-full items-center gap-2 py-1.5 active:scale-[0.99]"
       >
         <span
-          className="rounded-sm bg-panel-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink"
+          className="rounded-sm bg-panel-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink whitespace-nowrap shrink-0"
           title={METHOD_TOOLTIPS[animation.method]}
         >
           {methodLabel}
         </span>
         <span
-          className={`text-[11px] font-medium ${flat ? "text-panel-text-3" : "text-neutral-400"}`}
+          className={`text-[11px] font-medium whitespace-nowrap ${flat ? "text-panel-text-3" : "text-neutral-400"}`}
           title="When this effect plays"
         >
           {typeof animation.position === "number"
             ? `${parseFloat(animation.position.toFixed(3))}s`
-            : animation.position}{" "}
-          to {typeof endTime === "number" ? `${parseFloat(endTime.toFixed(3))}s` : endTime}
+            : animation.position}
+          {studioText(" to ", " 至 ", locale)}
+          {typeof endTime === "number" ? `${parseFloat(endTime.toFixed(3))}s` : endTime}
         </span>
         <span
           className={`ml-auto text-[10px] ${flat ? "text-panel-text-3" : "text-neutral-500"}`}
@@ -261,7 +264,7 @@ export const AnimationCard = memo(function AnimationCard({
                 )}
                 {runEase && runEase !== "none" && (
                   <p className="mt-1 text-[9px] text-neutral-500" data-card-run-ease>
-                    Run ease: {easeDisplayName(runEase)}
+                    {studioText("Run ease", "全局缓动", locale)}: {easeDisplayName(runEase)}
                   </p>
                 )}
               </div>
@@ -281,7 +284,7 @@ export const AnimationCard = memo(function AnimationCard({
             <div className={RESPONSIVE_GRID}>
               {animation.method !== "set" && (
                 <MetricField
-                  label="Length"
+                  label={studioText("Length", "时长", locale)}
                   value={String(Math.max(0, animation.duration ?? 0))}
                   suffix="s"
                   tooltip="How long this effect lasts"
@@ -334,7 +337,7 @@ export const AnimationCard = memo(function AnimationCard({
                 ) : (
                   <>
                     <SelectField
-                      label="Speed"
+                      label={studioText("Speed", "缓动曲线", locale)}
                       value={easeName.startsWith("custom(") ? "custom" : easeName}
                       options={[...SUPPORTED_EASES, "custom"]}
                       onChange={(next) => {

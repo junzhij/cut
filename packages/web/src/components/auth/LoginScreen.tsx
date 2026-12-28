@@ -8,9 +8,12 @@ import {
   SpinnerGap,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { localizeServerError, useI18n } from "../../lib/i18n";
 import { useAuthStore } from "../../stores/authStore";
+import { LocaleToggle } from "../common/LocaleToggle";
 
 export function LoginScreen() {
+  const { locale, l } = useI18n();
   const { status, submitting, error, login, clearError } = useAuthStore();
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
@@ -30,6 +33,7 @@ export function LoginScreen() {
 
   return (
     <div
+      data-cut-web-ui="true"
       className="h-screen w-screen flex items-center justify-center p-6 relative overflow-hidden"
       style={{ background: "var(--cut-bg)", color: "var(--cut-text)" }}
     >
@@ -78,21 +82,24 @@ export function LoginScreen() {
                 className="text-[11px] mt-1 leading-none"
                 style={{ color: "var(--cut-text-secondary)" }}
               >
-                HyperFrames AI Studio
+                {l("HyperFrames AI 视频工作台", "HyperFrames AI Studio")}
               </div>
             </div>
           </div>
 
-          <span
-            className="cut-mono text-[10px] px-2 py-0.5 rounded"
-            style={{
-              background: "var(--cut-surface2)",
-              border: "1px solid var(--cut-border)",
-              color: "var(--cut-text-secondary)",
-            }}
-          >
-            v{status?.version ?? "0.1.0"}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <LocaleToggle compact />
+            <span
+              className="cut-mono text-[10px] px-2 py-0.5 rounded"
+              style={{
+                background: "var(--cut-surface2)",
+                border: "1px solid var(--cut-border)",
+                color: "var(--cut-text-secondary)",
+              }}
+            >
+              v{status?.version ?? "0.1.0"}
+            </span>
+          </div>
         </div>
 
         {/* Host & environment readiness */}
@@ -104,9 +111,9 @@ export function LoginScreen() {
           }}
         >
           <div className="flex items-center justify-between text-[11px] mb-2">
-            <span style={{ color: "var(--cut-text-secondary)" }}>Host Daemon</span>
+            <span style={{ color: "var(--cut-text-secondary)" }}>{l("宿主服务", "Host Daemon")}</span>
             <span className="cut-mono" style={{ color: "var(--cut-text)" }}>
-              {status ? `${status.host}:${status.port}` : "Connecting…"}
+              {status ? `${status.host}:${status.port}` : l("连接中…", "Connecting…")}
             </span>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -139,7 +146,7 @@ export function LoginScreen() {
               style={{ color: "var(--cut-text)" }}
             >
               <LockSimple size={13} style={{ color: "var(--cut-text-secondary)" }} />
-              Access Token
+              {l("访问令牌", "Access Token")}
             </label>
             <div className="relative">
               <input
@@ -152,13 +159,13 @@ export function LoginScreen() {
                   setToken(e.target.value);
                   if (error) clearError();
                 }}
-                placeholder="Paste host token or passphrase…"
+                placeholder={l("粘贴宿主机令牌或访问密码…", "Paste host token or passphrase…")}
                 className="cut-input w-full h-9 pl-3 pr-9 text-[12.5px] cut-mono"
               />
               <button
                 type="button"
                 onClick={() => setShowToken((v) => !v)}
-                aria-label={showToken ? "Hide token" : "Show token"}
+                aria-label={showToken ? l("隐藏令牌", "Hide token") : l("显示令牌", "Show token")}
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded hover:opacity-80"
                 style={{ color: "var(--cut-text-secondary)" }}
               >
@@ -187,7 +194,7 @@ export function LoginScreen() {
               }}
             >
               <WarningCircle size={15} className="shrink-0 mt-0.5" />
-              <span>{error}</span>
+              <span>{localizeServerError(error, locale)}</span>
             </div>
           )}
 
@@ -199,10 +206,10 @@ export function LoginScreen() {
             {submitting ? (
               <>
                 <SpinnerGap size={14} className="animate-spin" />
-                Verifying…
+                {l("验证中…", "Verifying…")}
               </>
             ) : (
-              "Unlock Studio"
+              l("解锁工作台", "Unlock Studio")
             )}
           </button>
         </form>

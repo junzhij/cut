@@ -1,5 +1,6 @@
 import type { MouseEvent, ReactNode } from "react";
 import { ArrowSquareOut, CornersIn, X } from "@phosphor-icons/react";
+import { useI18n } from "../../lib/i18n";
 import { useUiStore, type DetachablePanelId, type DragCursor } from "../../stores/uiStore";
 
 interface FloatingPanelWindowProps {
@@ -34,6 +35,7 @@ export function FloatingPanelWindow({
   onClose,
   children,
 }: FloatingPanelWindowProps) {
+  const { l } = useI18n();
   const rect = useUiStore((s) => s.floatingRects[panelId]);
   const bringFloatingToFront = useUiStore((s) => s.bringFloatingToFront);
   const updateFloatingRect = useUiStore((s) => s.updateFloatingRect);
@@ -120,6 +122,7 @@ export function FloatingPanelWindow({
 
   return (
     <div
+      data-cut-web-ui="true"
       data-floating-panel={panelId}
       onMouseDown={() => bringFloatingToFront(panelId)}
       className="fixed flex flex-col rounded-xl overflow-hidden"
@@ -162,8 +165,8 @@ export function FloatingPanelWindow({
             type="button"
             onClick={onDock}
             className="cut-btn-ghost h-6 px-1.5 inline-flex items-center justify-center"
-            title="Dock back into workspace"
-            aria-label={`Dock ${title}`}
+            title={l("停靠回工作区", "Dock back into workspace")}
+            aria-label={l(`停靠 ${title}`, `Dock ${title}`)}
           >
             <CornersIn size={13} />
           </button>
@@ -172,8 +175,8 @@ export function FloatingPanelWindow({
               type="button"
               onClick={onPopOut}
               className="cut-btn-ghost h-6 px-1.5 inline-flex items-center justify-center"
-              title="Open in separate browser window"
-              aria-label={`Pop out ${title}`}
+              title={l("在独立浏览器窗口中打开", "Open in separate browser window")}
+              aria-label={l(`弹出 ${title}`, `Pop out ${title}`)}
             >
               <ArrowSquareOut size={13} />
             </button>
@@ -182,8 +185,8 @@ export function FloatingPanelWindow({
             type="button"
             onClick={onClose}
             className="cut-btn-ghost h-6 w-6 inline-flex items-center justify-center"
-            title={`Close ${title}`}
-            aria-label={`Close ${title}`}
+            title={l(`关闭 ${title}`, `Close ${title}`)}
+            aria-label={l(`关闭 ${title}`, `Close ${title}`)}
           >
             <X size={13} />
           </button>
@@ -218,7 +221,7 @@ export function FloatingPanelWindow({
         data-floating-resize-se={panelId}
         onMouseDown={startResize("se")}
         className="absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-40 flex items-end justify-end p-0.5"
-        aria-label={`Resize ${title}`}
+        aria-label={l(`调整 ${title} 大小`, `Resize ${title}`)}
       >
         <span
           className="block w-2 h-2 border-r-2 border-b-2 opacity-50"

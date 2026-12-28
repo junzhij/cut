@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { Check, Copy } from "@phosphor-icons/react";
+import { useI18n } from "../../lib/i18n";
 
 function renderInline(text: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
@@ -51,6 +52,7 @@ function renderInline(text: string): React.ReactNode[] {
 }
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const { l } = useI18n();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
@@ -76,7 +78,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           color: "var(--cut-text-secondary)",
         }}
       >
-        <span>{lang || "code"}</span>
+        <span>{lang || l("代码", "code")}</span>
         <button
           type="button"
           onClick={handleCopy}
@@ -84,7 +86,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           style={{ color: "var(--cut-text-secondary)" }}
         >
           {copied ? <Check size={11} /> : <Copy size={11} />}
-          {copied ? "Copied" : "Copy"}
+          {copied ? l("已复制", "Copied") : l("复制", "Copy")}
         </button>
       </div>
       <pre className="m-0 border-0 rounded-none">

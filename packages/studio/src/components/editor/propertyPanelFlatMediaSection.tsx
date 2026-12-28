@@ -185,7 +185,7 @@ export function FlatMediaSection({
             <span className="flex items-baseline gap-[7px]">
               <span className="text-[11px] font-semibold text-panel-text-1">Cutout</span>
               <span className="font-mono text-[9px] text-panel-text-4">
-                transparent {isVideo ? "WebM" : "PNG"}
+                {`transparent ${isVideo ? "WebM" : "PNG"}`}
               </span>
             </span>
             <button

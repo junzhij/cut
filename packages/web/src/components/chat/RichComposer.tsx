@@ -14,6 +14,12 @@ import {
   Stop,
   X,
 } from "@phosphor-icons/react";
+import {
+  isImeComposing,
+  localizeSkillDescription,
+  localizeWorkflowTool,
+  useI18n,
+} from "../../lib/i18n";
 import { callLocalStudioTool } from "../../lib/webmcpBridge";
 import { useViewportMetrics } from "../../hooks/useViewportMetrics";
 import { useProjectStore } from "../../stores/projectStore";
@@ -69,6 +75,7 @@ function flattenFilePaths(
 }
 
 export function RichComposer() {
+  const { locale, l } = useI18n();
   const {
     projectId,
     sessions,
@@ -151,9 +158,9 @@ export function RichComposer() {
         id: "playhead-now",
         trigger: "@",
         kind: "playhead",
-        label: `Playhead (${playhead.toFixed(2)}s)`,
+        label: l(`播放头 (${playhead.toFixed(2)}s)`, `Playhead (${playhead.toFixed(2)}s)`),
         value: `${playhead.toFixed(2)}s`,
-        detail: "Current preview timestamp",
+        detail: l("当前预览时间戳", "Current preview timestamp"),
         meta: { time: playhead },
       });
 
@@ -161,18 +168,18 @@ export function RichComposer() {
         id: "brand-kit-doc",
         trigger: "@",
         kind: "brand_kit",
-        label: "Brand Kit (frame.md)",
+        label: l("品牌规范 (frame.md)", "Brand Kit (frame.md)"),
         value: "frame.md",
-        detail: "Colors, typography, logo & motion tokens",
+        detail: l("色彩、字体、Logo 与动效规范", "Colors, typography, logo & motion tokens"),
       });
 
       items.push({
         id: "script-transcript-doc",
         trigger: "@",
         kind: "script",
-        label: "Script (transcript.json)",
+        label: l("脚本字幕 (transcript.json)", "Script (transcript.json)"),
         value: "transcript.json",
-        detail: "Word-level transcript & cut markers",
+        detail: l("词级转写文稿与剪辑标记", "Word-level transcript & cut markers"),
       });
 
       for (const layer of liveLayers) {
@@ -195,7 +202,7 @@ export function RichComposer() {
           kind: "asset",
           label: p,
           value: p,
-          detail: "Project file",
+          detail: l("项目文件", "Project file"),
         });
       }
 
@@ -222,14 +229,17 @@ export function RichComposer() {
     }
 
     if (triggerMatch.trigger === "#") {
-      return WORKFLOW_TOOLS.map((t) => ({
-        id: `tool-${t.id}`,
-        trigger: "#" as const,
-        kind: "tool" as const,
-        label: t.id,
-        value: t.id,
-        detail: t.description,
-      })).filter(
+      return WORKFLOW_TOOLS.map((t) => {
+        const loc = localizeWorkflowTool(t, locale);
+        return {
+          id: `tool-${t.id}`,
+          trigger: "#" as const,
+          kind: "tool" as const,
+          label: t.id,
+          value: t.id,
+          detail: loc.description,
+        };
+      }).filter(
         (item) =>
           !q ||
           item.label.toLowerCase().includes(q) ||
@@ -237,7 +247,7 @@ export function RichComposer() {
       );
     }
 
-    // `/` commands + 11 HyperFrames skills
+    // `/` commands + HyperFrames skills
     const slashItems: AutocompleteCandidate[] = [
       {
         id: "cmd-clear",
@@ -245,7 +255,7 @@ export function RichComposer() {
         kind: "command",
         label: "clear",
         value: "clear",
-        detail: "Start a fresh conversation session",
+        detail: l("开启全新的空白对话会话", "Start a fresh conversation session"),
       },
       {
         id: "cmd-compact",
@@ -253,7 +263,7 @@ export function RichComposer() {
         kind: "command",
         label: "compact",
         value: "compact",
-        detail: "Ask the agent to summarize current context concisely",
+        detail: l("请智能体精简总结当前上下文", "Ask the agent to summarize current context concisely"),
       },
       ...skills.map((s) => ({
         id: `skill-${s.name}`,
@@ -261,7 +271,7 @@ export function RichComposer() {
         kind: "skill" as const,
         label: s.name,
         value: s.name,
-        detail: s.description,
+        detail: localizeSkillDescription(s.name, s.description, locale),
       })),
     ];
 
@@ -273,7 +283,7 @@ export function RichComposer() {
           item.detail.toLowerCase().includes(q),
       )
       .slice(0, 30);
-  }, [triggerMatch, liveLayers, projectFiles, projects, projectId, skills]);
+  }, [triggerMatch, liveLayers, projectFiles, projects, projectId, skills, locale, l]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -350,6 +360,7 @@ export function RichComposer() {
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
     if (triggerMatch && candidates.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -420,12 +431,12 @@ export function RichComposer() {
           >
             <span>
               {triggerMatch.trigger === "@"
-                ? "Reference context (layers, assets, playhead, projects)"
+                ? l("引用上下文（图层、素材、播放头、项目）", "Reference context (layers, assets, playhead, projects)")
                 : triggerMatch.trigger === "#"
-                  ? "Workflow tools"
-                  : "Commands & HyperFrames skills"}
+                  ? l("工作流工具", "Workflow tools")
+                  : l("斜杠指令与 HyperFrames 技能", "Commands & HyperFrames skills")}
             </span>
-            <span>↑↓ select · Enter insert · Esc close</span>
+            <span>{l("↑↓ 选择 · Enter 插入 · Esc 关闭", "↑↓ select · Enter insert · Esc close")}</span>
           </div>
           <div className="max-h-[220px] overflow-y-auto cut-scroll p-1">
             {candidates.map((item, idx) => {
@@ -507,7 +518,7 @@ export function RichComposer() {
                   type="button"
                   onClick={() => setMentions((prev) => prev.filter((x) => x.id !== m.id))}
                   className="hover:opacity-75"
-                  aria-label={`Remove ${m.label}`}
+                  aria-label={l(`移除 ${m.label}`, `Remove ${m.label}`)}
                 >
                   <X size={10} />
                 </button>
@@ -543,8 +554,14 @@ export function RichComposer() {
             onKeyDown={handleKeyDown}
             placeholder={
               isRunning
-                ? "Agent is running — Enter to steer, Cmd+Enter to queue…"
-                : "Describe edits… (@ context, # tools, / skills)"
+                ? l(
+                    "智能体执行中 — 按 Enter 实时纠偏，Cmd/Ctrl+Enter 排队执行…",
+                    "Agent is running — Enter to steer, Cmd+Enter to queue…",
+                  )
+                : l(
+                    "描述需要修改的画面或动效…（@ 引用上下文，# 工具，/ 技能）",
+                    "Describe edits… (@ context, # tools, / skills)",
+                  )
             }
             className="w-full bg-transparent text-[12.5px] leading-relaxed resize-none focus:outline-none"
             style={{ color: "var(--cut-text)" }}
@@ -571,7 +588,7 @@ export function RichComposer() {
                     });
                   }}
                   className="cut-btn-ghost h-6 px-1.5 text-[11px] cut-mono"
-                  title={`Insert ${sym} trigger`}
+                  title={l(`插入 ${sym} 触发符`, `Insert ${sym} trigger`)}
                 >
                   {sym}
                 </button>
@@ -584,7 +601,7 @@ export function RichComposer() {
                   <button
                     type="button"
                     onClick={() => void cancelActiveTurn()}
-                    className="h-7 px-2.5 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1"
+                    className="h-7 px-2.5 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
                     style={{
                       background: "var(--cut-accent-red-light)",
                       border: "1px solid var(--cut-accent-red-border)",
@@ -592,16 +609,16 @@ export function RichComposer() {
                     }}
                   >
                     <Stop size={12} weight="fill" />
-                    Stop
+                    {l("停止", "Stop")}
                   </button>
                   <button
                     type="button"
                     disabled={!canSubmit}
                     onClick={() => void handleSubmit("queue")}
-                    className={`cut-btn-secondary ${vp.isCompactHeight ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-[11.5px]"} inline-flex items-center gap-1 disabled:opacity-40`}
-                    title="Queue after current turn (Cmd/Ctrl+Enter)"
+                    className={`cut-btn-secondary ${vp.isCompactHeight ? "h-6 px-2 text-[11px]" : "h-7 px-2.5 text-[11.5px]"} inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-40`}
+                    title={l("排入当前轮次之后执行 (Cmd/Ctrl+Enter)", "Queue after current turn (Cmd/Ctrl+Enter)")}
                   >
-                    Queue
+                    {l("排队", "Queue")}
                   </button>
                 </>
               )}
@@ -610,17 +627,17 @@ export function RichComposer() {
                 type="button"
                 disabled={!canSubmit}
                 onClick={() => void handleSubmit(isRunning ? "steer" : "send")}
-                className={`cut-btn-primary ${vp.isCompactHeight ? "h-6 px-2.5 text-[11px]" : "h-7 px-3 text-[11.5px]"} inline-flex items-center gap-1.5`}
+                className={`cut-btn-primary ${vp.isCompactHeight ? "h-6 px-2.5 text-[11px]" : "h-7 px-3 text-[11.5px]"} inline-flex items-center gap-1.5 whitespace-nowrap`}
               >
                 {isRunning ? (
                   <>
                     <ArrowBendDownLeft size={12} />
-                    Steer
+                    {l("实时纠偏", "Steer")}
                   </>
                 ) : (
                   <>
                     <PaperPlaneRight size={12} weight="fill" />
-                    Send
+                    {l("发送", "Send")}
                   </>
                 )}
               </button>

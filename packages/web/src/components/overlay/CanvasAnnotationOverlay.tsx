@@ -20,6 +20,7 @@ import {
 } from "@phosphor-icons/react";
 import { renderAnnotatedFramePng } from "../../lib/annotationCanvas";
 import { api } from "../../lib/api";
+import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
 import { callLocalStudioTool, getWebMcpBridgeSnapshot } from "../../lib/webmcpBridge";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
 import { useSessionStore } from "../../stores/sessionStore";
@@ -57,6 +58,7 @@ export function CanvasAnnotationOverlay({
   projectId,
   studioRootRef,
 }: CanvasAnnotationOverlayProps) {
+  const { locale, l } = useI18n();
   const previewIframe = usePreviewIframeStore((s) => s.iframe);
   const { overlayTool, setOverlayTool } = useUiStore();
   const { pendingEdits, addPendingEdit } = useSessionStore();
@@ -241,7 +243,12 @@ export function CanvasAnnotationOverlay({
             computedStyles: inspectRes.styles,
           },
         });
-        flashNotice(`Pinned ${inspectRes.label || `<${inspectRes.tagName}>`}`);
+        flashNotice(
+          l(
+            `已标记 ${inspectRes.label || `<${inspectRes.tagName}>`}`,
+            `Pinned ${inspectRes.label || `<${inspectRes.tagName}>`}`,
+          ),
+        );
         return;
       }
 
@@ -261,7 +268,12 @@ export function CanvasAnnotationOverlay({
             textContent: sel.text,
           },
         });
-        flashNotice(`Pinned ${sel.label || `<${sel.tagName}>`}`);
+        flashNotice(
+          l(
+            `已标记 ${sel.label || `<${sel.tagName}>`}`,
+            `Pinned ${sel.label || `<${sel.tagName}>`}`,
+          ),
+        );
         return;
       }
 
@@ -326,7 +338,10 @@ export function CanvasAnnotationOverlay({
           },
         });
         flashNotice(
-          `Pinned ${typeof serverSel.label === "string" ? serverSel.label : serverSel.tagName}`,
+          l(
+            `已标记 ${typeof serverSel.label === "string" ? serverSel.label : serverSel.tagName}`,
+            `Pinned ${typeof serverSel.label === "string" ? serverSel.label : serverSel.tagName}`,
+          ),
         );
       } else if (selectedTimelineId) {
         const el = usePlayerStore
@@ -345,9 +360,19 @@ export function CanvasAnnotationOverlay({
             boundingBox: { x: 0, y: 0, width: 0, height: 0 },
           },
         });
-        flashNotice(`Pinned ${el?.label || selectedTimelineId}`);
+        flashNotice(
+          l(
+            `已标记 ${el?.label || selectedTimelineId}`,
+            `Pinned ${el?.label || selectedTimelineId}`,
+          ),
+        );
       } else {
-        flashNotice("Select an element on the canvas or timeline first");
+        flashNotice(
+          l(
+            "请先在画布或时间轴中选中一个元素",
+            "Select an element on the canvas or timeline first",
+          ),
+        );
       }
     } finally {
       setPinningSelection(false);
@@ -387,9 +412,13 @@ export function CanvasAnnotationOverlay({
       setStrokes([]);
       setDrawNote("");
       setOverlayTool("select");
-      flashNotice("Added drawing annotation");
+      flashNotice(l("已添加涂鸦批注", "Added drawing annotation"));
     } catch (err) {
-      flashNotice(err instanceof Error ? err.message : "Failed to save drawing");
+      flashNotice(
+        err instanceof Error
+          ? localizeServerError(err.message, locale)
+          : l("保存涂鸦失败", "Failed to save drawing"),
+      );
     } finally {
       setSavingDraw(false);
     }
@@ -403,13 +432,13 @@ export function CanvasAnnotationOverlay({
       kind: "comment",
       compositionPath: compPath,
       time: currentTime,
-      note: commentNote.trim() || "Adjust this area",
+      note: commentNote.trim() || l("调整此区域", "Adjust this area"),
       pin: pendingPin,
     });
     setPendingPin(null);
     setCommentNote("");
     setOverlayTool("select");
-    flashNotice("Added comment pin");
+    flashNotice(l("已添加画面打点批注", "Added comment pin"));
   };
 
   const handleSaveRange = async () => {
@@ -424,11 +453,16 @@ export function CanvasAnnotationOverlay({
       compositionPath: compPath,
       time: safeStart,
       endTime: safeEnd,
-      note: rangeNote.trim() || `Adjust range ${safeStart.toFixed(2)}s–${safeEnd.toFixed(2)}s`,
+      note:
+        rangeNote.trim() ||
+        l(
+          `调整时间段 ${safeStart.toFixed(2)}s–${safeEnd.toFixed(2)}s`,
+          `Adjust range ${safeStart.toFixed(2)}s–${safeEnd.toFixed(2)}s`,
+        ),
     });
     setRangeNote("");
     setOverlayTool("select");
-    flashNotice("Added timeline range");
+    flashNotice(l("已添加时间段批注", "Added timeline range"));
   };
 
   if (!surfaceEl) return null;
@@ -487,6 +521,7 @@ export function CanvasAnnotationOverlay({
   return createPortal(
     <div
       ref={overlayRef}
+      data-cut-web-ui="true"
       className={`absolute inset-0 z-40 ${
         isInteractiveOverlay ? "pointer-events-auto" : "pointer-events-none"
       }`}
@@ -650,13 +685,13 @@ export function CanvasAnnotationOverlay({
         >
           <div className="flex items-center justify-between text-[11px] cut-mono">
             <span style={{ color: "var(--cut-accent-amber)" }}>
-              Pin ({Math.round(pendingPin.normX * 100)}%, {Math.round(pendingPin.normY * 100)}%)
+              {l("打点", "Pin")} ({Math.round(pendingPin.normX * 100)}%, {Math.round(pendingPin.normY * 100)}%)
             </span>
             <button
               type="button"
               onClick={() => setPendingPin(null)}
               className="cut-btn-ghost p-0.5"
-              aria-label="Cancel pin"
+              aria-label={l("取消打点", "Cancel pin")}
             >
               <X size={11} />
             </button>
@@ -667,6 +702,7 @@ export function CanvasAnnotationOverlay({
             value={commentNote}
             onChange={(e) => setCommentNote(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void handleSaveComment();
@@ -674,7 +710,7 @@ export function CanvasAnnotationOverlay({
                 setPendingPin(null);
               }
             }}
-            placeholder="What should change here?"
+            placeholder={l("这里希望怎么修改？", "What should change here?")}
             className="cut-input w-full h-7 px-2 text-[12px]"
           />
           <div className="flex justify-end gap-1.5">
@@ -683,23 +719,28 @@ export function CanvasAnnotationOverlay({
               onClick={() => setPendingPin(null)}
               className="cut-btn-secondary h-6 px-2 text-[11px]"
             >
-              Cancel
+              {l("取消", "Cancel")}
             </button>
             <button
               type="button"
               onClick={() => void handleSaveComment()}
               className="cut-btn-primary h-6 px-2.5 text-[11px]"
             >
-              Add Pin
+              {l("添加打点", "Add Pin")}
             </button>
           </div>
         </div>
       )}
 
-      {/* Draw Toolbar: sleek single-row compact pill at top-left (never wraps or collides with Studio top-right icons) */}
+      {/* Draw Toolbar: clears Studio's 36px top-right SnapToolbar on narrow preview panes (< 560px) */}
       {overlayTool === "draw" && (
         <div
-          className="pointer-events-auto absolute top-2 left-2 z-50 h-8 max-w-[calc(100%-16px)] flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 overflow-x-auto cut-scroll"
+          data-annotation-draw-toolbar="true"
+          className={`pointer-events-auto absolute ${
+            surfaceSize.width > 0 && surfaceSize.width < 560
+              ? "top-11 left-2 right-2"
+              : "top-2 left-2 max-w-[calc(100%-16px)]"
+          } z-50 h-8 flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 overflow-x-auto cut-scroll`}
           style={{
             background: "rgba(20, 20, 20, 0.92)",
             border: "1px solid rgba(255, 255, 255, 0.16)",
@@ -721,7 +762,7 @@ export function CanvasAnnotationOverlay({
                     drawColor === col ? "2px solid #ffffff" : "1px solid rgba(255,255,255,0.25)",
                   transform: drawColor === col ? "scale(1.15)" : "scale(1)",
                 }}
-                aria-label={`Stroke color ${col}`}
+                aria-label={l(`画笔颜色 ${col}`, `Stroke color ${col}`)}
               />
             ))}
           </div>
@@ -733,8 +774,8 @@ export function CanvasAnnotationOverlay({
             disabled={strokes.length === 0}
             onClick={() => setStrokes((s) => s.slice(0, -1))}
             className="h-6 px-1.5 rounded text-[11px] inline-flex items-center justify-center shrink-0 disabled:opacity-40 text-neutral-200 hover:bg-white/10"
-            title="Undo stroke"
-            aria-label="Undo stroke"
+            title={l("撤销上一笔", "Undo stroke")}
+            aria-label={l("撤销上一笔", "Undo stroke")}
           >
             <ArrowCounterClockwise size={12} />
           </button>
@@ -743,8 +784,8 @@ export function CanvasAnnotationOverlay({
             disabled={strokes.length === 0}
             onClick={() => setStrokes([])}
             className="h-6 px-1.5 rounded text-[11px] inline-flex items-center justify-center shrink-0 disabled:opacity-40 text-neutral-200 hover:bg-white/10"
-            title="Clear strokes"
-            aria-label="Clear strokes"
+            title={l("清空涂鸦", "Clear strokes")}
+            aria-label={l("清空涂鸦", "Clear strokes")}
           >
             <Trash size={12} />
           </button>
@@ -754,23 +795,24 @@ export function CanvasAnnotationOverlay({
             value={drawNote}
             onChange={(e) => setDrawNote(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter" && strokes.length > 0) {
                 e.preventDefault();
                 void handleSaveDrawing();
               }
             }}
-            placeholder="Sketch note…"
-            className="h-6 px-2 rounded text-[11px] bg-black/60 text-white border border-white/15 focus:outline-none w-[108px] sm:w-[140px] shrink-0"
+            placeholder={l("涂鸦批注说明…", "Sketch note…")}
+            className="h-6 px-2 rounded text-[11px] bg-black/60 text-white border border-white/15 focus:outline-none flex-1 min-w-[64px] max-w-[148px]"
           />
 
           <button
             type="button"
             disabled={strokes.length === 0 || savingDraw}
             onClick={() => void handleSaveDrawing()}
-            className="h-6 px-2 rounded text-[11px] font-medium bg-emerald-500 text-black hover:bg-emerald-400 disabled:opacity-40 inline-flex items-center gap-1 shrink-0"
+            className="h-6 px-2 rounded text-[11px] font-medium bg-emerald-500 text-black hover:bg-emerald-400 disabled:opacity-40 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
           >
             {savingDraw ? <SpinnerGap size={11} className="animate-spin" /> : <Check size={11} />}
-            Save
+            {l("保存", "Save")}
           </button>
 
           <button
@@ -781,8 +823,8 @@ export function CanvasAnnotationOverlay({
               setOverlayTool("select");
             }}
             className="h-6 px-1.5 rounded text-[11px] text-neutral-300 hover:text-white hover:bg-white/10 inline-flex items-center justify-center shrink-0"
-            title="Cancel Draw"
-            aria-label="Cancel Draw"
+            title={l("退出涂鸦模式", "Cancel Draw")}
+            aria-label={l("退出涂鸦模式", "Cancel Draw")}
           >
             <X size={12} />
           </button>
@@ -804,20 +846,22 @@ export function CanvasAnnotationOverlay({
           <div className="flex items-center justify-between text-[11.5px] font-medium text-neutral-100">
             <span className="inline-flex items-center gap-1.5">
               <Clock size={13} className="text-emerald-400" />
-              Annotate Timeline Interval
+              {l("标记时间轴区间", "Annotate Timeline Interval")}
             </span>
             <button
               type="button"
               onClick={() => setOverlayTool("select")}
               className="text-neutral-400 hover:text-white"
-              aria-label="Close range popover"
+              aria-label={l("关闭时间段弹窗", "Close range popover")}
             >
               <X size={13} />
             </button>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block text-[10px] cut-mono text-neutral-400 mb-1">Start (s)</label>
+              <label className="block text-[10px] cut-mono text-neutral-400 mb-1">
+                {l("开始 (秒)", "Start (s)")}
+              </label>
               <input
                 type="number"
                 step="0.1"
@@ -828,7 +872,9 @@ export function CanvasAnnotationOverlay({
               />
             </div>
             <div>
-              <label className="block text-[10px] cut-mono text-neutral-400 mb-1">End (s)</label>
+              <label className="block text-[10px] cut-mono text-neutral-400 mb-1">
+                {l("结束 (秒)", "End (s)")}
+              </label>
               <input
                 type="number"
                 step="0.1"
@@ -844,12 +890,13 @@ export function CanvasAnnotationOverlay({
             value={rangeNote}
             onChange={(e) => setRangeNote(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void handleSaveRange();
               }
             }}
-            placeholder="Instruction for this time interval…"
+            placeholder={l("输入针对该时间段的修改要求…", "Instruction for this time interval…")}
             className="w-full h-7 px-2 rounded text-[12px] bg-black/60 text-white border border-white/15 focus:outline-none"
           />
           <div className="flex justify-end gap-1.5">
@@ -858,14 +905,14 @@ export function CanvasAnnotationOverlay({
               onClick={() => setOverlayTool("select")}
               className="h-7 px-2.5 rounded text-[11.5px] text-neutral-300 hover:bg-white/10"
             >
-              Cancel
+              {l("取消", "Cancel")}
             </button>
             <button
               type="button"
               onClick={() => void handleSaveRange()}
               className="h-7 px-3 rounded text-[11.5px] font-medium bg-emerald-500 text-black hover:bg-emerald-400"
             >
-              Add Range
+              {l("添加时间段", "Add Range")}
             </button>
           </div>
         </div>
@@ -898,10 +945,10 @@ export function CanvasAnnotationOverlay({
       >
         {(
           [
-            { id: "select", label: "Select", key: "V", icon: CursorClick },
-            { id: "draw", label: "Draw", key: "D", icon: PencilSimple },
-            { id: "comment", label: "Comment", key: "C", icon: MapPin },
-            { id: "range", label: "Range", key: "R", icon: Clock },
+            { id: "select", label: l("选择", "Select"), key: "V", icon: CursorClick },
+            { id: "draw", label: l("涂鸦", "Draw"), key: "D", icon: PencilSimple },
+            { id: "comment", label: l("打点", "Comment"), key: "C", icon: MapPin },
+            { id: "range", label: l("区间", "Range"), key: "R", icon: Clock },
           ] as const
         ).map((tool) => {
           const Icon = tool.icon;
@@ -910,6 +957,7 @@ export function CanvasAnnotationOverlay({
             <button
               key={tool.id}
               type="button"
+              data-overlay-tool={tool.id}
               onClick={() => activateTool(tool.id)}
               aria-label={tool.label}
               className={`${microMode ? "h-6 w-6 justify-center" : compactMode ? "h-6 px-1.5 text-[10.5px] gap-1" : "h-6 px-2.5 text-[11.5px] gap-1.5"} rounded-full inline-flex items-center shrink-0 transition-colors`}
@@ -933,21 +981,28 @@ export function CanvasAnnotationOverlay({
 
         <button
           type="button"
+          data-overlay-tool="pin"
           disabled={pinningSelection}
           onClick={() => void handlePinSelection()}
-          aria-label="Pin selected element"
-          className={`${microMode ? "h-6 px-1.5 gap-0.5 text-[10px]" : compactMode ? "h-6 px-1.5 text-[10.5px] gap-1" : "h-6 px-2.5 text-[11.5px] gap-1.5"} rounded-full font-medium inline-flex items-center shrink-0 transition-colors hover:bg-emerald-500/20`}
+          aria-label={l("标记所选元素", "Pin selected element")}
+          className={`${microMode ? "h-6 px-1.5 gap-0.5 text-[10px]" : compactMode ? "h-6 px-1.5 text-[10.5px] gap-1" : "h-6 px-2.5 text-[11.5px] gap-1.5"} rounded-full font-medium inline-flex items-center shrink-0 whitespace-nowrap transition-colors hover:bg-emerald-500/20`}
           style={{
             color: "#4ade80",
           }}
-          title="Pin currently selected Studio element as a Pending Video Edit"
+          title={l("将当前在工作台选中的元素加入待发送编辑", "Pin currently selected Studio element as a Pending Video Edit")}
         >
           {pinningSelection ? (
             <SpinnerGap size={11} className="animate-spin shrink-0" />
           ) : (
             <Crosshair size={microMode ? 11 : compactMode ? 11 : 13} className="shrink-0" />
           )}
-          <span>{microMode ? "Pin" : compactMode ? "+ Pin" : "+ Pin Selected"}</span>
+          <span>
+            {microMode
+              ? l("标记", "Pin")
+              : compactMode
+                ? l("+ 标记", "+ Pin")
+                : l("+ 标记选中", "+ Pin Selected")}
+          </span>
         </button>
       </div>
     </div>,

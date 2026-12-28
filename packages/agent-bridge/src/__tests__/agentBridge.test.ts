@@ -18,9 +18,15 @@ import {
   buildClaudeArgs,
   buildCodexExecArgs,
   buildOpenCodeArgs,
+  extractClaudeResultError,
   getOpenCodeConfigPath,
+  isSandboxEnabled,
+  isValidClaudeSessionId,
+  isValidCodexSessionId,
+  isValidOpenCodeSessionId,
   mapCodexPermissionArgs,
   probeAllAgents,
+  resolveDefaultAgentId,
   type AgentExecutionContext,
   type CodingAgentAdapter,
   type McpInvoker,
@@ -222,23 +228,83 @@ describe("promptBuilder", () => {
   });
 });
 
-describe("probeAllAgents", () => {
-  it("always returns built-in sandbox as installed and authenticated along with CLI descriptors", async () => {
+describe("probeAllAgents & sandbox gating", () => {
+  it("always returns built-in sandbox as installed and authenticated in test mode along with CLI descriptors", async () => {
     const statuses = await probeAllAgents();
-    expect(statuses.map((s) => s.id)).toEqual(["sandbox", "claude", "codex", "opencode"]);
+    expect(statuses.map((s) => s.id)).toEqual([
+      "sandbox",
+      "antigravity",
+      "claude",
+      "codex",
+      "opencode",
+    ]);
     const sandbox = statuses.find((s) => s.id === "sandbox")!;
     expect(sandbox.installed).toBe(true);
     expect(sandbox.authenticated).toBe(true);
     expect(sandbox.isBuiltInDemo).toBe(true);
+
+    const prodStatuses = await probeAllAgents({ includeSandbox: false });
+    expect(prodStatuses.map((s) => s.id)).toEqual([
+      "antigravity",
+      "claude",
+      "codex",
+      "opencode",
+    ]);
+  });
+
+  it("gates isSandboxEnabled strictly to development/test or explicit CUT_ENABLE_SANDBOX override", () => {
+    expect(isSandboxEnabled({})).toBe(false);
+    expect(isSandboxEnabled({ NODE_ENV: "production" })).toBe(false);
+    expect(isSandboxEnabled({ NODE_ENV: "development" })).toBe(true);
+    expect(isSandboxEnabled({ NODE_ENV: "test" })).toBe(true);
+    expect(isSandboxEnabled({ CUT_ENV: "development" })).toBe(true);
+    expect(isSandboxEnabled({ NODE_ENV: "production", CUT_ENABLE_SANDBOX: "1" })).toBe(true);
+    expect(isSandboxEnabled({ NODE_ENV: "production", CUT_ENABLE_SANDBOX: "true" })).toBe(true);
+    expect(isSandboxEnabled({ NODE_ENV: "development", CUT_ENABLE_SANDBOX: "0" })).toBe(false);
+    expect(isSandboxEnabled({ NODE_ENV: "test", CUT_ENABLE_SANDBOX: "false" })).toBe(false);
+  });
+
+  it("resolveDefaultAgentId prefers authenticated real CLI outside test-sandbox mode", () => {
+    const base = {
+      tagline: "",
+      authDetail: "",
+      models: [],
+      installCommand: "",
+      loginCommand: "",
+    };
+    const agents = [
+      { ...base, id: "sandbox" as const, name: "Sandbox", installed: true, authenticated: true },
+      { ...base, id: "claude" as const, name: "Claude", installed: true, authenticated: false },
+      { ...base, id: "codex" as const, name: "Codex", installed: true, authenticated: true },
+      { ...base, id: "opencode" as const, name: "OpenCode", installed: false, authenticated: false },
+    ];
+    expect(resolveDefaultAgentId(agents, { sandboxEnabled: false, preferSandboxInTest: false })).toBe("codex");
+    expect(resolveDefaultAgentId(agents, { sandboxEnabled: true, preferSandboxInTest: false })).toBe("codex");
+    expect(resolveDefaultAgentId(agents, { sandboxEnabled: true, preferSandboxInTest: true })).toBe("sandbox");
+    const onlyInstalled = agents.map((a) =>
+      a.id === "codex" ? { ...a, authenticated: false } : a,
+    );
+    expect(
+      resolveDefaultAgentId(onlyInstalled.filter((a) => a.id !== "sandbox"), {
+        sandboxEnabled: false,
+        preferSandboxInTest: false,
+      }),
+    ).toBe("claude");
   });
 });
 
 describe("CLI adapter argument & config builders", () => {
-  it("builds Claude Code flags accurately for permission modes, resume, model, and mcp config", () => {
+  it("builds Claude Code flags accurately, skips invalid/sandbox resume IDs, and extracts error details", () => {
+    const validUuid = "550e8400-e29b-41d4-a716-446655440000";
+    expect(isValidClaudeSessionId(validUuid)).toBe(true);
+    expect(isValidClaudeSessionId("sandbox-sess_e6759b5372854fe1")).toBe(false);
+    expect(isValidClaudeSessionId("cs-9")).toBe(false);
+    expect(isValidClaudeSessionId(null)).toBe(false);
+
     const baseCtx: AgentExecutionContext = {
       projectId: "p1",
       projectDir: "/tmp/p1",
-      session: makeSession({ agentId: "claude", model: "claude-sonnet-4-5", cliSessionId: "cs-9" }),
+      session: makeSession({ agentId: "claude", model: "claude-sonnet-4-5", cliSessionId: validUuid }),
       turn: {
         id: "t1",
         sessionId: "sess-1",
@@ -261,10 +327,19 @@ describe("CLI adapter argument & config builders", () => {
     expect(autoArgs).toContain("--mcp-config");
     expect(autoArgs).toContain("/tmp/mcp/sess-1.json");
     expect(autoArgs).toContain("--resume");
-    expect(autoArgs).toContain("cs-9");
+    expect(autoArgs).toContain(validUuid);
     expect(autoArgs).toContain("--model");
     expect(autoArgs).toContain("claude-sonnet-4-5");
     expect(autoArgs).toContain("--allowedTools");
+
+    // Non-UUID and sandbox session IDs must never be passed to --resume
+    for (const badId of ["sandbox-sess_e6759b5372854fe1", "cs-9", ""]) {
+      const badArgs = buildClaudeArgs({
+        ...baseCtx,
+        session: { ...baseCtx.session, cliSessionId: badId },
+      });
+      expect(badArgs).not.toContain("--resume");
+    }
 
     const fullArgs = buildClaudeArgs({
       ...baseCtx,
@@ -278,6 +353,22 @@ describe("CLI adapter argument & config builders", () => {
     });
     expect(askArgs).toContain("--permission-prompt-tool");
     expect(askArgs).toContain("stdio");
+
+    // extractClaudeResultError preserves result, errors[], subtype, and stderr
+    expect(extractClaudeResultError({ result: "No conversation found" })).toBe(
+      "No conversation found",
+    );
+    expect(
+      extractClaudeResultError({
+        subtype: "error_during_execution",
+        errors: ["Invalid session id", "abort"],
+      }),
+    ).toBe("Invalid session id; abort");
+    expect(
+      extractClaudeResultError({ subtype: "error_during_execution" }, "stderr detail"),
+    ).toBe("Claude Code execution failed (error_during_execution) (stderr detail)");
+    expect(extractClaudeResultError({}, "CLI crashed on stderr")).toBe("CLI crashed on stderr");
+    expect(extractClaudeResultError({})).toBe("Claude Code execution failed");
   });
 
   it("builds Codex flags accurately and maps permission modes", () => {
@@ -330,6 +421,35 @@ describe("CLI adapter argument & config builders", () => {
     expect(args.slice(0, 4)).toEqual(["exec", "resume", "th-7", "--json"]);
     expect(args).toContain("danger-full-access");
     expect(args.some((a) => a.includes("mcp_servers.cut_studio.command"))).toBe(true);
+
+    // Sandbox session IDs must never trigger Codex exec resume
+    expect(isValidCodexSessionId("sandbox-sess_1")).toBe(false);
+    expect(isValidCodexSessionId("th-7")).toBe(true);
+    const sandboxResumeCodexArgs = buildCodexExecArgs(
+      {
+        projectId: "p1",
+        projectDir: "/tmp/p1",
+        session: makeSession({ agentId: "codex", cliSessionId: "sandbox-sess_1" }),
+        turn: {
+          id: "t1",
+          sessionId: "sess-1",
+          seqStart: 1,
+          status: "running",
+          prompt: "hi",
+          pendingEdits: [],
+          mentions: [],
+          agentId: "codex",
+          createdAt: 1,
+        },
+        prompt: "hi",
+        mcpConfigPath: mcpCfg,
+        abortSignal: new AbortController().signal,
+        requestPermission: async () => "allow_once",
+        emit: () => {},
+      },
+      null,
+    );
+    expect(sandboxResumeCodexArgs).not.toContain("resume");
   });
 
   it("builds OpenCode args and derives isolated OPENCODE_CONFIG path outside projectDir", () => {
@@ -371,6 +491,31 @@ describe("CLI adapter argument & config builders", () => {
       "anthropic/claude-sonnet-4-5",
       "edit title",
     ]);
+
+    expect(isValidOpenCodeSessionId("sandbox-sess_1")).toBe(false);
+    expect(isValidOpenCodeSessionId("oc-2")).toBe(true);
+    const badOcArgs = buildOpenCodeArgs({
+      projectId: "p1",
+      projectDir: "/tmp/p1",
+      session: makeSession({ agentId: "opencode", cliSessionId: "sandbox-sess_1" }),
+      turn: {
+        id: "t1",
+        sessionId: "sess-1",
+        seqStart: 1,
+        status: "running",
+        prompt: "edit title",
+        pendingEdits: [],
+        mentions: [],
+        agentId: "opencode",
+        createdAt: 1,
+      },
+      prompt: "edit title",
+      mcpConfigPath: "/home/u/.cut/mcp-configs/sess-1.json",
+      abortSignal: new AbortController().signal,
+      requestPermission: async () => "allow_once",
+      emit: () => {},
+    });
+    expect(badOcArgs).not.toContain("--session");
   });
 });
 
@@ -648,5 +793,57 @@ describe("AgentOrchestrator + SandboxAdapter end-to-end", () => {
           e.payload.decision === "deny",
       ),
     ).toBe(true);
+  });
+
+  it("blocks sandbox when enableSandbox=false and clears stale cliSessionId when switching agentId", async () => {
+    const projectDir = makeTempDir("cut-prod-gate-");
+    const mcpConfigsDir = makeTempDir("cut-prod-gate-mcp-");
+    mkdirSync(projectDir, { recursive: true });
+    const session = makeSession({
+      agentId: "sandbox",
+      cliSessionId: "sandbox-sess_legacy",
+    });
+    const { store } = createInMemoryStore(session);
+
+    let seenCliSessionId: string | null | undefined = "UNSET";
+    const mockClaude: CodingAgentAdapter = {
+      id: "claude",
+      probeStatus: async () => ({
+        id: "claude",
+        name: "Claude Code",
+        tagline: "",
+        installed: true,
+        authenticated: true,
+        authDetail: "ok",
+        models: [],
+        installCommand: "",
+        loginCommand: "",
+      }),
+      async runTurn(ctx) {
+        seenCliSessionId = ctx.session.cliSessionId;
+        return { cliSessionId: "550e8400-e29b-41d4-a716-446655440000" };
+      },
+    };
+
+    const orchestrator = new AgentOrchestrator({
+      store,
+      mcpConfigsDir,
+      enableSandbox: false,
+      adapters: { claude: mockClaude },
+      getProjectContext: () => ({ projectDir }),
+    });
+
+    const probed = await orchestrator.probeAgents();
+    expect(probed.some((a) => a.id === "sandbox")).toBe(false);
+    expect(probed.map((a) => a.id)).toEqual(["antigravity", "claude", "codex", "opencode"]);
+
+    await expect(orchestrator.send(session.id, { prompt: "hi" })).rejects.toThrow(/development mode/i);
+
+    await orchestrator.send(session.id, { prompt: "hi", agentId: "claude" });
+    await orchestrator.waitForSessionIdle(session.id);
+    expect(seenCliSessionId).toBeNull();
+    expect((await store.getSession(session.id))?.cliSessionId).toBe(
+      "550e8400-e29b-41d4-a716-446655440000",
+    );
   });
 });

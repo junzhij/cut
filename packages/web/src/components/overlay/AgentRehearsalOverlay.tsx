@@ -11,10 +11,15 @@ import {
   Sparkle,
   X,
 } from "@phosphor-icons/react";
-import type {
-  RehearsalDescriptor,
-  RehearsalTargetBox,
-  RehearsalTone,
+import { useI18n } from "../../lib/i18n";
+import {
+  localizeRehearsalSummary,
+  localizeRehearsalTargetLabel,
+  localizeRehearsalTelemetryLabel,
+  localizeRehearsalVerb,
+  type RehearsalDescriptor,
+  type RehearsalTargetBox,
+  type RehearsalTone,
 } from "../../lib/rehearsalDescriptor";
 import { registerRehearsalShortcuts } from "../../lib/rehearsalShortcuts";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
@@ -213,6 +218,7 @@ function CornerBrackets({ color, size = 8 }: { color: string; size?: number }) {
 }
 
 export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayProps) {
+  const { locale, l } = useI18n();
   const previewIframe = usePreviewIframeStore((s) => s.iframe);
   const overlayTool = useUiStore((s) => s.overlayTool);
   const {
@@ -405,21 +411,32 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
         : "#22c55e"
       : "#38bdf8";
 
+  const localizedVerb = activeDesc
+    ? localizeRehearsalVerb(activeDesc.toolName, activeDesc.verb, locale)
+    : "";
+  const localizedSummary = activeDesc ? localizeRehearsalSummary(activeDesc, locale) : "";
+  const localizedTargetLabel = activeDesc
+    ? localizeRehearsalTargetLabel(activeDesc.targetLabel, locale)
+    : "";
+
   const cursorBadgeText = activeItem
     ? isApplying
-      ? `Applying · ${activeDesc?.verb}`
+      ? `${l("应用中", "Applying")} · ${localizedVerb}`
       : mode === "approve"
-        ? `Approve · ${activeDesc?.verb}`
-        : `Preview · ${activeDesc?.verb}`
+        ? `${l("待审批", "Approve")} · ${localizedVerb}`
+        : `${l("预演中", "Preview")} · ${localizedVerb}`
     : recentFeedback
       ? recentFeedback.outcome === "declined"
-        ? "Declined"
-        : "Applied"
-      : telemetryPulse?.label ?? "AI Agent";
+        ? l("已拒绝", "Declined")
+        : l("已应用", "Applied")
+      : telemetryPulse?.label
+        ? localizeRehearsalTelemetryLabel(telemetryPulse.label, locale)
+        : l("AI 智能体", "AI Agent");
 
   return createPortal(
     <div
       ref={overlayRef}
+      data-cut-web-ui="true"
       data-rehearsal-overlay="true"
       data-rehearsal-state={
         activeItem ? activeItem.status : recentFeedback ? recentFeedback.outcome : "telemetry"
@@ -616,10 +633,10 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                         }}
                       >
                         <span className="uppercase tracking-wider font-semibold shrink-0">
-                          {isApplying ? "Applying" : "Preview"}
+                          {isApplying ? l("应用中", "Applying") : l("效果预览", "Preview")}
                         </span>
                         <span className="opacity-50 shrink-0">·</span>
-                        <span className="truncate">{activeDesc.targetLabel}</span>
+                        <span className="truncate">{localizedTargetLabel}</span>
                         {activeDesc.chips.slice(0, 1).map((chip, i) => (
                           <span key={i} className="inline-flex items-center gap-1 min-w-0">
                             <span className="opacity-40 shrink-0">·</span>
@@ -680,7 +697,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                             color: "rgba(255, 255, 255, 0.7)",
                           }}
                         >
-                          Origin
+                          {l("原位置", "Origin")}
                         </span>
                       </div>
 
@@ -774,7 +791,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                           }}
                         >
                           <span className="uppercase font-semibold shrink-0">
-                            {isApplying ? "Applying" : "Ghost Move"}
+                            {isApplying ? l("应用中", "Applying") : l("预演位移", "Ghost Move")}
                           </span>
                           {activeDesc.chips.slice(0, 2).map((c, idx) => (
                             <span key={idx} className="truncate">
@@ -830,9 +847,9 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                           color: activeTone.badgeText,
                         }}
                       >
-                        <span className="uppercase font-semibold shrink-0">Select</span>
+                        <span className="uppercase font-semibold shrink-0">{l("选中", "Select")}</span>
                         <span className="opacity-50 shrink-0">·</span>
-                        <span className="truncate">{activeDesc.targetLabel}</span>
+                        <span className="truncate">{localizedTargetLabel}</span>
                       </div>
                     </div>
                   );
@@ -863,7 +880,8 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                     >
                       <div className="flex items-center justify-between text-[10px] cut-mono mb-1.5">
                         <span style={{ color: activeTone.badgeText }}>
-                          PLAYHEAD PREVIEW · {fromTime.toFixed(2)}s → {toTime.toFixed(2)}s
+                          {l("播放头跳转预演", "PLAYHEAD PREVIEW")} · {fromTime.toFixed(2)}s →{" "}
+                          {toTime.toFixed(2)}s
                         </span>
                         <span style={{ color: "rgba(255,255,255,0.5)" }}>
                           {safeDur.toFixed(1)}s
@@ -1027,7 +1045,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                           }}
                         >
                           <Sparkle size={10} weight="fill" className="shrink-0" />
-                          <span className="truncate">{activeDesc.summary}</span>
+                          <span className="truncate">{localizedSummary}</span>
                         </div>
                       </div>
                     </>
@@ -1164,24 +1182,27 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                 )}
                 <span>
                   {isApplying
-                    ? "Applying"
+                    ? l("应用中", "Applying")
                     : mode === "approve"
-                      ? "Approve"
+                      ? l("待审批", "Approve")
                       : paused
-                        ? `Paused ${countdownLabel}`
-                        : `Turbo ${countdownLabel}`}
+                        ? l(`已暂停 ${countdownLabel}`, `Paused ${countdownLabel}`)
+                        : l(`极速 ${countdownLabel}`, `Turbo ${countdownLabel}`)}
                 </span>
               </div>
 
               <div className="min-w-0 flex-1 flex items-center gap-1.5 text-[11px] text-neutral-100">
-                <span className="font-semibold shrink-0">{activeDesc.verb}</span>
+                <span className="font-semibold shrink-0">{localizedVerb}</span>
                 <span className="text-neutral-400 cut-mono text-[10.5px] truncate">
-                  {activeDesc.summary}
+                  {localizedSummary}
                 </span>
                 {queuedCount > 0 && (
                   <span
                     className="text-[9.5px] cut-mono px-1.5 py-0.5 rounded bg-white/10 text-neutral-300 shrink-0"
-                    title={`${queuedCount} more operation(s) waiting in rehearsal queue`}
+                    title={l(
+                      `预演队列中还有 ${queuedCount} 项操作等待确认`,
+                      `${queuedCount} more operation(s) waiting in rehearsal queue`,
+                    )}
                   >
                     +{queuedCount}
                   </span>
@@ -1201,8 +1222,8 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                     type="button"
                     onClick={() => togglePause()}
                     className="h-6 w-6 rounded-md inline-flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
-                    title={paused ? "Resume countdown (P)" : "Pause countdown (P)"}
-                    aria-label={paused ? "Resume turbo countdown" : "Pause turbo countdown"}
+                    title={paused ? l("恢复倒计时 (P)", "Resume countdown (P)") : l("暂停倒计时 (P)", "Pause countdown (P)")}
+                    aria-label={paused ? l("恢复极速倒计时", "Resume turbo countdown") : l("暂停极速倒计时", "Pause turbo countdown")}
                   >
                     {paused ? <Play size={11} weight="fill" /> : <Pause size={11} weight="fill" />}
                   </button>
@@ -1210,12 +1231,15 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   <button
                     type="button"
                     onClick={() => setMode("turbo")}
-                    className="h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[10px] cut-mono text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
-                    title={`Switch to Turbo auto-countdown (${turboDelaySec.toFixed(1)}s)`}
-                    aria-label="Switch to Turbo mode"
+                    className="h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[10px] cut-mono text-neutral-300 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap"
+                    title={l(
+                      `切换为极速自动倒计时模式（${turboDelaySec.toFixed(1)}s）`,
+                      `Switch to Turbo auto-countdown (${turboDelaySec.toFixed(1)}s)`,
+                    )}
+                    aria-label={l("切换为极速模式", "Switch to Turbo mode")}
                   >
                     <FastForward size={11} />
-                    <span>Turbo</span>
+                    <span>{l("极速", "Turbo")}</span>
                   </button>
                 )}
 
@@ -1223,15 +1247,15 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   type="button"
                   data-rehearsal-accept="true"
                   onClick={() => acceptActive()}
-                  aria-label="Accept AI operation"
-                  className="h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 transition-all hover:brightness-110 active:scale-[0.98]"
+                  aria-label={l("接受 AI 操作", "Accept AI operation")}
+                  className="h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-all hover:brightness-110 active:scale-[0.98]"
                   style={{
                     background: "#22c55e",
                     color: "#052e16",
                   }}
                 >
                   <Check size={11} weight="bold" />
-                  <span>{mode === "turbo" ? "Apply" : "Accept"}</span>
+                  <span>{mode === "turbo" ? l("应用", "Apply") : l("接受", "Accept")}</span>
                   <kbd className="cut-kbd-dark">A</kbd>
                 </button>
 
@@ -1239,8 +1263,8 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   type="button"
                   data-rehearsal-decline="true"
                   onClick={() => declineActive()}
-                  aria-label="Decline AI operation"
-                  className="h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 transition-all hover:bg-red-500/30 active:scale-[0.98]"
+                  aria-label={l("拒绝 AI 操作", "Decline AI operation")}
+                  className="h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-all hover:bg-red-500/30 active:scale-[0.98]"
                   style={{
                     background: "rgba(239, 68, 68, 0.18)",
                     border: "1px solid rgba(239, 68, 68, 0.5)",
@@ -1248,7 +1272,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   }}
                 >
                   <X size={11} weight="bold" />
-                  <span>Decline</span>
+                  <span>{l("拒绝", "Decline")}</span>
                   <kbd className="cut-kbd-red">D</kbd>
                 </button>
               </div>

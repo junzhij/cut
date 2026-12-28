@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Moon, Sun } from "@phosphor-icons/react";
+import { useI18n } from "../../lib/i18n";
 import { registerRehearsalShortcuts } from "../../lib/rehearsalShortcuts";
 import { broadcastRehearsalQuery } from "../../lib/windowSync";
 import { useProjectStore } from "../../stores/projectStore";
@@ -9,6 +10,7 @@ import { useUiStore } from "../../stores/uiStore";
 import { AgentControlsBar } from "../chat/AgentControlsBar";
 import { ConversationThread } from "../chat/ConversationThread";
 import { RichComposer } from "../chat/RichComposer";
+import { LocaleToggle } from "../common/LocaleToggle";
 import { BrandKitPanel } from "../panels/BrandKitPanel";
 import { ReferencePanel } from "../panels/ReferencePanel";
 import { ScriptPanel } from "../panels/ScriptPanel";
@@ -21,18 +23,19 @@ interface StandalonePanelViewProps {
   panel: StandalonePanelKind;
 }
 
-const PANEL_LABELS: Record<StandalonePanelKind, string> = {
-  chat: "Coding Agent",
-  script: "Script",
-  brand_kit: "Brand Kit",
-  reference: "Reference",
-  terminal: "Terminal",
-};
-
 export function StandalonePanelView({ projectId, panel }: StandalonePanelViewProps) {
+  const { l } = useI18n();
   const { projects, loadProjects, loadSkills, loadProjectFiles } = useProjectStore();
   const { loadAgentsStatus, openProjectWorkspace, closeProjectWorkspace } = useSessionStore();
   const { theme, toggleTheme, setTerminalOpen } = useUiStore();
+
+  const panelLabels: Record<StandalonePanelKind, string> = {
+    chat: l("编码智能体", "Coding Agent"),
+    script: l("脚本", "Script"),
+    brand_kit: l("品牌规范", "Brand Kit"),
+    reference: l("参考视频", "Reference"),
+    terminal: l("终端", "Terminal"),
+  };
 
   const project = projects.find((p) => p.id === projectId) ?? null;
 
@@ -77,6 +80,7 @@ export function StandalonePanelView({ projectId, panel }: StandalonePanelViewPro
 
   return (
     <div
+      data-cut-web-ui="true"
       data-standalone-panel={panel}
       className="h-screen w-screen flex flex-col overflow-hidden"
       style={{ background: "var(--cut-bg)", color: "var(--cut-text)" }}
@@ -105,19 +109,26 @@ export function StandalonePanelView({ projectId, panel }: StandalonePanelViewPro
               color: "var(--cut-heading)",
             }}
           >
-            {PANEL_LABELS[panel]}
+            {panelLabels[panel]}
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center shrink-0"
-          title={theme === "dark" ? "Switch to Warm Paper theme" : "Switch to Dark Studio theme"}
-          aria-label="Toggle theme"
-        >
-          {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <LocaleToggle compact />
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center shrink-0"
+            title={
+              theme === "dark"
+                ? l("切换为暖白纸张主题", "Switch to Warm Paper theme")
+                : l("切换为黑曜石深色主题", "Switch to Dark Studio theme")
+            }
+            aria-label={l("切换主题", "Toggle theme")}
+          >
+            {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 min-h-0 flex flex-col overflow-hidden">

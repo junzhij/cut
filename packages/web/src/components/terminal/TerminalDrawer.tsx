@@ -13,6 +13,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { useViewportMetrics } from "../../hooks/useViewportMetrics";
+import { localizeServerError, useI18n } from "../../lib/i18n";
 import { buildAuthenticatedWsUrl } from "../../lib/ws";
 import { useUiStore } from "../../stores/uiStore";
 import { ResizeSplitter } from "../workspace/ResizeSplitter";
@@ -32,6 +33,7 @@ export function TerminalDrawer({
   onFloat,
   onPopOut,
 }: TerminalDrawerProps) {
+  const { l } = useI18n();
   const {
     terminalOpen,
     setTerminalOpen,
@@ -82,7 +84,7 @@ export function TerminalDrawer({
       cursorBlink: true,
       fontSize,
       lineHeight: 1.32,
-      fontFamily: '"IBM Plex Mono", "SF Mono", "Fira Code", monospace',
+      fontFamily: '"IBM Plex Mono", "SF Mono", "Fira Code", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", monospace',
       theme:
         theme === "paper"
           ? {
@@ -180,10 +182,21 @@ export function TerminalDrawer({
               if (msg.cwd) setCwdLabel(msg.cwd);
             } else if (msg.type === "exit") {
               setConnState("closed");
-              term.writeln(`\r\n\x1b[90m[Process exited with code ${msg.code ?? 0}]\x1b[0m`);
+              const zh = useUiStore.getState().locale === "zh-CN";
+              term.writeln(
+                zh
+                  ? `\r\n\x1b[90m[终端进程已退出，退出码 ${msg.code ?? 0}]\x1b[0m`
+                  : `\r\n\x1b[90m[Process exited with code ${msg.code ?? 0}]\x1b[0m`,
+              );
             } else if (msg.type === "error") {
               setConnState("error");
-              term.writeln(`\r\n\x1b[31m${msg.message || "Terminal error"}\x1b[0m`);
+              const loc = useUiStore.getState().locale;
+              const localizedMsg = msg.message
+                ? localizeServerError(msg.message, loc)
+                : loc === "zh-CN"
+                  ? "终端发生错误"
+                  : "Terminal error";
+              term.writeln(`\r\n\x1b[31m${localizedMsg}\x1b[0m`);
             }
           } catch {
             // ignore malformed message
@@ -202,9 +215,11 @@ export function TerminalDrawer({
       } catch (err) {
         if (!disposed) {
           setConnState("error");
-          term.writeln(
-            `\r\n\x1b[31mFailed to connect terminal: ${err instanceof Error ? err.message : String(err)}\x1b[0m`,
-          );
+          const loc = useUiStore.getState().locale;
+          const prefix = loc === "zh-CN" ? "终端连接失败：" : "Failed to connect terminal: ";
+          const detail =
+            err instanceof Error ? localizeServerError(err.message, loc) : String(err);
+          term.writeln(`\r\n\x1b[31m${prefix}${detail}\x1b[0m`);
         }
       }
     })();
@@ -283,6 +298,7 @@ export function TerminalDrawer({
 
   return (
     <div
+      data-cut-web-ui="true"
       data-terminal-drawer="true"
       data-terminal-minimized={isMinimized ? "true" : "false"}
       className={`flex flex-col relative ${isDocked ? "shrink-0" : "h-full min-h-0 flex-1"}`}
@@ -310,7 +326,7 @@ export function TerminalDrawer({
               // ignore
             }
           }}
-          title="Drag to resize terminal · Double-click to reset"
+          title={l("拖动调整终端高度 · 双击重置", "Drag to resize terminal · Double-click to reset")}
           className="-top-1 left-0 right-0"
         />
       )}
@@ -334,7 +350,7 @@ export function TerminalDrawer({
                 className="text-[11px] font-medium cut-mono shrink-0"
                 style={{ color: "var(--cut-heading)" }}
               >
-                Terminal
+                {l("终端", "Terminal")}
               </span>
             </>
           )}
@@ -358,8 +374,8 @@ export function TerminalDrawer({
             type="button"
             onClick={() => termRef.current?.clear()}
             className="cut-btn-ghost h-6 px-1.5 inline-flex items-center justify-center"
-            title="Clear terminal buffer"
-            aria-label="Clear terminal"
+            title={l("清空终端输出", "Clear terminal buffer")}
+            aria-label={l("清空终端", "Clear terminal")}
           >
             <Eraser size={12} />
           </button>
@@ -367,8 +383,8 @@ export function TerminalDrawer({
             type="button"
             onClick={() => setReconnectSeq((n) => n + 1)}
             className="cut-btn-ghost h-6 px-1.5 inline-flex items-center justify-center"
-            title="Restart shell session"
-            aria-label="Restart terminal"
+            title={l("重启终端会话", "Restart shell session")}
+            aria-label={l("重启终端", "Restart terminal")}
           >
             <ArrowsClockwise size={12} />
           </button>
@@ -379,8 +395,8 @@ export function TerminalDrawer({
                 type="button"
                 onClick={toggleTerminalMinimized}
                 className="cut-btn-ghost h-6 px-1.5 inline-flex items-center justify-center"
-                title={isMinimized ? "Expand terminal" : "Minimize terminal strip"}
-                aria-label={isMinimized ? "Expand terminal" : "Minimize terminal"}
+                title={isMinimized ? l("展开终端", "Expand terminal") : l("折叠为状态栏", "Minimize terminal strip")}
+                aria-label={isMinimized ? l("展开终端", "Expand terminal") : l("折叠终端", "Minimize terminal")}
               >
                 {isMinimized ? <CaretUp size={12} /> : <CaretDown size={12} />}
               </button>
@@ -388,8 +404,8 @@ export function TerminalDrawer({
                 type="button"
                 onClick={handleToggleMaximize}
                 className="cut-btn-ghost h-6 px-1.5 hidden sm:inline-flex items-center justify-center"
-                title="Toggle terminal height (50% viewport)"
-                aria-label="Maximize terminal"
+                title={l("切换终端高度（50% 视口）", "Toggle terminal height (50% viewport)")}
+                aria-label={l("最大化终端", "Maximize terminal")}
               >
                 <ArrowsOutSimple size={11} />
               </button>
@@ -398,8 +414,8 @@ export function TerminalDrawer({
                   type="button"
                   onClick={onFloat}
                   className="cut-btn-ghost h-6 px-1.5 hidden lg:inline-flex items-center justify-center"
-                  title="Detach Terminal as floating window"
-                  aria-label="Float Terminal"
+                  title={l("将终端分离为悬浮窗口", "Detach Terminal as floating window")}
+                  aria-label={l("悬浮终端", "Float Terminal")}
                 >
                   <AppWindow size={12} />
                 </button>
@@ -409,8 +425,8 @@ export function TerminalDrawer({
                   type="button"
                   onClick={onPopOut}
                   className="cut-btn-ghost h-6 px-1.5 hidden lg:inline-flex items-center justify-center"
-                  title="Pop out Terminal to separate window"
-                  aria-label="Pop out Terminal"
+                  title={l("将终端弹出至独立窗口", "Pop out Terminal to separate window")}
+                  aria-label={l("弹出终端", "Pop out Terminal")}
                 >
                   <ArrowSquareOut size={12} />
                 </button>
@@ -419,8 +435,8 @@ export function TerminalDrawer({
                 type="button"
                 onClick={() => setTerminalOpen(false)}
                 className="cut-btn-ghost h-6 w-6 inline-flex items-center justify-center"
-                title="Close terminal (Ctrl+`)"
-                aria-label="Close terminal"
+                title={l("关闭终端 (Ctrl+`)", "Close terminal (Ctrl+`)")}
+                aria-label={l("关闭终端", "Close terminal")}
               >
                 <X size={13} />
               </button>

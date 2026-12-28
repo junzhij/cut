@@ -13,6 +13,7 @@ import {
   TextAa,
 } from "@phosphor-icons/react";
 import { useViewportMetrics } from "../../hooks/useViewportMetrics";
+import { useI18n } from "../../lib/i18n";
 import { setWebMcpProjectId } from "../../lib/webmcpBridge";
 import { subscribePlayheadSync } from "../../lib/windowSync";
 import {
@@ -43,23 +44,24 @@ interface StudioWorkspaceProps {
   onConsumeInitialPrompt: () => void;
   onBackHome: () => void;
   onSelectProject: (projectId: string) => void;
+  onStudioHeaderStateChange?: (state: StudioHostHeaderState | null) => void;
 }
 
-function creativePanelMeta(panel: Exclude<RightCreativePanel, null>) {
+function creativePanelMeta(panel: Exclude<RightCreativePanel, null>, l: (zh: string, en: string) => string) {
   if (panel === "script") {
     return {
-      title: "Script",
+      title: l("脚本", "Script"),
       icon: <TextAa size={14} style={{ color: "var(--cut-accent-green)" }} />,
     };
   }
   if (panel === "brand_kit") {
     return {
-      title: "Brand Kit",
+      title: l("品牌规范", "Brand Kit"),
       icon: <Palette size={14} style={{ color: "var(--cut-accent-purple)" }} />,
     };
   }
   return {
-    title: "Reference",
+    title: l("参考视频", "Reference"),
     icon: <FilmStrip size={14} style={{ color: "var(--cut-accent-blue)" }} />,
   };
 }
@@ -70,7 +72,9 @@ export function StudioWorkspace({
   onConsumeInitialPrompt,
   onBackHome,
   onSelectProject,
+  onStudioHeaderStateChange,
 }: StudioWorkspaceProps) {
+  const { l } = useI18n();
   const { projects, loadProjects, loadSkills, loadProjectFiles } = useProjectStore();
   const {
     sessions,
@@ -83,6 +87,10 @@ export function StudioWorkspace({
   const rehearsalQueueLength = useRehearsalStore((s) => s.queue.length);
   const extraToolEntries = useExtraAgentToolsStore((s) => s.entries);
   const [studioHeaderState, setStudioHeaderState] = useState<StudioHostHeaderState | null>(null);
+  const handleStudioHeaderState = (next: StudioHostHeaderState | null) => {
+    setStudioHeaderState(next);
+    onStudioHeaderStateChange?.(next);
+  };
   const {
     leftSidebarWidth,
     setLeftSidebarWidth,
@@ -126,7 +134,8 @@ export function StudioWorkspace({
   );
 
   const openPopOutWindow = (panel: StandalonePanelKind) => {
-    const url = `${window.location.origin}${window.location.pathname}#project/${encodeURIComponent(projectId)}?standalone=${panel}`;
+    const search = window.location.search || "";
+    const url = `${window.location.origin}${window.location.pathname}${search}#project/${encodeURIComponent(projectId)}?standalone=${panel}`;
     const width = panel === "terminal" ? 880 : 440;
     const height = panel === "terminal" ? 460 : 720;
     window.open(url, `cut-${projectId}-${panel}`, `width=${width},height=${height},noopener`);
@@ -303,7 +312,7 @@ export function StudioWorkspace({
       data-compact-width={vp.isCompactWidth ? "true" : "false"}
       data-narrow={vp.isNarrow ? "true" : "false"}
       data-mobile={vp.isMobile ? "true" : "false"}
-      className="h-screen w-screen flex flex-col overflow-hidden"
+      className="h-screen w-screen flex flex-col overflow-clip"
       style={{ background: "var(--cut-bg)", color: "var(--cut-text)" }}
     >
       {/* Global Drag Shield: prevents Studio's preview iframe from stealing pointer events */}
@@ -323,7 +332,7 @@ export function StudioWorkspace({
         onSelectProject={onSelectProject}
       />
 
-      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+      <div className="flex-1 min-h-0 flex overflow-clip relative">
         {/* Narrow viewport backdrop for docked drawer */}
         {vp.isNarrow && (!leftSidebarCollapsed || rightCreativePanel !== null) && (
           <div
@@ -339,6 +348,7 @@ export function StudioWorkspace({
         {/* Docked Left Agent Chat Column (or Overlay Drawer on < 900px) */}
         {showChatDocked && (
           <aside
+            data-cut-web-ui="true"
             data-panel-dock="chat"
             className={
               vp.isNarrow
@@ -359,16 +369,19 @@ export function StudioWorkspace({
                 testId="splitter-left-chat"
                 onDelta={(dx) => setLeftSidebarWidth(useUiStore.getState().leftSidebarWidth + dx)}
                 onReset={() => setLeftSidebarWidth(360)}
-                title="Drag to resize Agent panel · Double-click to reset"
+                title={l("拖动调整智能体面板宽度 · 双击重置", "Drag to resize Agent panel · Double-click to reset")}
                 className="top-0 bottom-0 -right-1"
               />
             )}
           </aside>
         )}
 
-        {/* Center: Embedded HyperFrames Studio + Annotation Overlay + Docked Terminal Drawer */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-          <div ref={studioRootRef} className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
+        {/* Center: Embedded HyperFrames Studio + Annotation Overlay + Docked Terminal Drawer.
+            Use overflow-clip (not overflow-hidden) matching #root so Dockview's parked hidden
+            .dv-render-overlay nodes can never make this shell programmatically scrollable via
+            scrollIntoView() or focus(). */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-clip">
+          <div ref={studioRootRef} className="flex-1 min-w-0 min-h-0 relative overflow-clip">
             {/* Keep readOnlyPreview false so StudioAgentTools (studio_transform move/resize/rotate)
                 are never silently no-opped, while native lockUserCanvasEdits safely locks manual
                 user pointer/keyboard gestures during active AI turns or rehearsal previews. */}
@@ -377,7 +390,7 @@ export function StudioWorkspace({
               hideHeader
               readOnlyPreview={false}
               lockUserCanvasEdits={lockUserCanvasEdits}
-              onHostHeaderStateChange={setStudioHeaderState}
+              onHostHeaderStateChange={handleStudioHeaderState}
               extraAgentTools={extraAgentTools}
             />
             <CanvasAnnotationOverlay projectId={projectId} studioRootRef={studioRootRef} />
@@ -396,6 +409,7 @@ export function StudioWorkspace({
         {/* Docked Right Creative Panel (true flex split pane, zero overlap with Studio preview) */}
         {showCreativeDocked && rightCreativePanel && (
           <aside
+            data-cut-web-ui="true"
             data-panel-dock="creative"
             className={
               vp.isNarrow
@@ -416,7 +430,7 @@ export function StudioWorkspace({
                   setRightCreativeWidth(useUiStore.getState().rightCreativeWidth - dx)
                 }
                 onReset={() => setRightCreativeWidth(360)}
-                title="Drag to resize creative panel · Double-click to reset"
+                title={l("拖动调整创作面板宽度 · 双击重置", "Drag to resize creative panel · Double-click to reset")}
                 className="top-0 bottom-0 -left-1"
               />
             )}
@@ -428,7 +442,7 @@ export function StudioWorkspace({
         {showChatFloating && (
           <FloatingPanelWindow
             panelId="chat"
-            title="Coding Agent"
+            title={l("编码智能体", "Coding Agent")}
             icon={<Sparkle size={14} style={{ color: "var(--cut-accent-green)" }} />}
             onDock={() => setChatPlacement("docked")}
             onPopOut={() => openPopOutWindow("chat")}
@@ -441,8 +455,8 @@ export function StudioWorkspace({
         {showCreativeFloating && rightCreativePanel && (
           <FloatingPanelWindow
             panelId="creative"
-            title={creativePanelMeta(rightCreativePanel).title}
-            icon={creativePanelMeta(rightCreativePanel).icon}
+            title={creativePanelMeta(rightCreativePanel, l).title}
+            icon={creativePanelMeta(rightCreativePanel, l).icon}
             onDock={() => setCreativePlacement("docked")}
             onPopOut={() => openPopOutWindow(rightCreativePanel)}
             onClose={() => setRightCreativePanel(null)}
@@ -454,7 +468,7 @@ export function StudioWorkspace({
         {showTerminalFloating && (
           <FloatingPanelWindow
             panelId="terminal"
-            title="Terminal"
+            title={l("终端", "Terminal")}
             icon={<TerminalWindow size={14} style={{ color: "var(--cut-text-secondary)" }} />}
             onDock={() => setTerminalPlacement("docked")}
             onPopOut={() => openPopOutWindow("terminal")}

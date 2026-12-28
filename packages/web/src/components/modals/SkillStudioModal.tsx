@@ -13,6 +13,13 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { api, ApiError } from "../../lib/api";
+import {
+  isImeComposing,
+  localizeServerError,
+  localizeSkillDescription,
+  localizeSkillLintMessage,
+  useI18n,
+} from "../../lib/i18n";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
@@ -24,8 +31,32 @@ interface SkillStudioModalProps {
 
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-function buildNewSkillTemplate(name: string): string {
+function buildNewSkillTemplate(name: string, isZh: boolean): string {
   const safeName = SKILL_NAME_RE.test(name) ? name : "my-custom-skill";
+  if (isZh) {
+    return `---
+name: ${safeName}
+description: 描述 ${safeName} 在 Cut Studio 中要构建或改造的视频内容，以及智能体何时应触发此技能。
+---
+
+# ${safeName}
+
+## 目标
+
+明确本技能会创建或更新的项目文件（例如 \`index.html\`、\`compositions/*.html\`、\`transcript.json\` 或 \`frame.md\`）。
+
+## 工作流程
+
+1. 修改前先调用 \`studio_look\` 检查当前合成状态并核对现有项目文件。
+2. 遵循 Cut 的 HTML/CSS/GSAP 契约以及 \`frame.md\` 中的品牌规范进行精准修改。
+3. 使用 \`studio_seek\` 和 \`studio_frame\` 在关键时间点校验画面效果。
+
+## 护栏约束
+
+- 所有素材均应保存在本地 \`assets/\` 目录下。
+- 完成前确保合成校验零错误。
+`;
+  }
   return `---
 name: ${safeName}
 description: Describe what ${safeName} builds or transforms in Cut Studio and when the agent should trigger it.
@@ -51,6 +82,7 @@ State the concrete project artifacts this skill creates or updates (for example 
 }
 
 export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
+  const { locale, isZh, l } = useI18n();
   const { skills, loadSkills } = useProjectStore();
   const { sessions, activeSessionId, updateActiveSessionConfig } = useSessionStore();
   const { requestComposerDraftInsert, setLeftSidebarCollapsed } = useUiStore();
@@ -75,9 +107,11 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(
-    null,
-  );
+  const [statusMessage, setStatusMessage] = useState<{
+    tone: "ok" | "error";
+    text: string;
+    zhText?: string;
+  } | null>(null);
 
   // Close on Escape (cancel inline reference prompt first before closing modal)
   useEffect(() => {
@@ -107,9 +141,10 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
       setLintValid(skill.lint.valid);
       setLintIssues(skill.lint.issues);
     } catch (err) {
+      const zh = useUiStore.getState().locale === "zh-CN";
       setStatusMessage({
         tone: "error",
-        text: err instanceof Error ? err.message : "Failed to load skill",
+        text: err instanceof Error ? err.message : zh ? "加载技能失败" : "Failed to load skill",
       });
     } finally {
       setLoadingDetail(false);
@@ -135,7 +170,11 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
       setLinting(false);
       setLintValid(false);
       setLintIssues([
-        { line: 1, severity: "error", message: "SKILL.md content must be non-empty." },
+        {
+          line: 1,
+          severity: "error",
+          message: l("SKILL.md 内容不能为空。", "SKILL.md content must be non-empty."),
+        },
       ]);
       return;
     }
@@ -154,7 +193,9 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
             issues.push({
               line: 1,
               severity: "error",
-              message: `Frontmatter name "${fmName}" must match target skill name "${targetName}".`,
+              message: isZh
+                ? `头部元数据 name "${fmName}" 必须与目标技能名称 "${targetName}" 一致。`
+                : `Frontmatter name "${fmName}" must match target skill name "${targetName}".`,
             });
           }
           setLintValid(issues.every((i) => i.severity !== "error"));
@@ -171,15 +212,20 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, draftContent, isCreatingNew, newSkillName, selectedName]);
+  }, [open, draftContent, isCreatingNew, newSkillName, selectedName, isZh]);
 
   const filteredSkills = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return skills;
-    return skills.filter(
-      (s) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q),
-    );
-  }, [skills, search]);
+    return skills.filter((s) => {
+      const locDesc = localizeSkillDescription(s.name, s.description, locale).toLowerCase();
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q) ||
+        locDesc.includes(q)
+      );
+    });
+  }, [skills, search, locale]);
 
   if (!open) return null;
 
@@ -196,7 +242,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
     setSelectedName(null);
     setDetail(null);
     setNewSkillName(initialSlug);
-    setDraftContent(buildNewSkillTemplate(initialSlug));
+    setDraftContent(buildNewSkillTemplate(initialSlug, isZh));
     setDraftRefs([]);
     setActiveTab("SKILL.md");
     setStatusMessage(null);
@@ -209,7 +255,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
     setNewSkillName(slug);
     if (SKILL_NAME_RE.test(slug)) {
       setDraftContent((prev) => {
-        if (!prev.trim()) return buildNewSkillTemplate(slug);
+        if (!prev.trim()) return buildNewSkillTemplate(slug, isZh);
         if (prevName && prev.includes(`name: ${prevName}`)) {
           return prev.replace(`name: ${prevName}`, `name: ${slug}`);
         }
@@ -232,7 +278,9 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
       ...prev,
       {
         path: filename,
-        content: `# ${filename.replace(/\.md$/, "")}\n\nAdd domain schemas, checklists, or templates here.\n`,
+        content: isZh
+          ? `# ${filename.replace(/\.md$/, "")}\n\n在此补充领域 Schema、检查清单或参考模板。\n`
+          : `# ${filename.replace(/\.md$/, "")}\n\nAdd domain schemas, checklists, or templates here.\n`,
       },
     ]);
     setActiveTab(filename);
@@ -250,7 +298,10 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
     if (!targetName || !SKILL_NAME_RE.test(targetName)) {
       setStatusMessage({
         tone: "error",
-        text: "Skill name must be lowercase kebab-case (e.g. script-designer).",
+        text: l(
+          "技能名必须为小写连字符格式（例如 script-designer）。",
+          "Skill name must be lowercase kebab-case (e.g. script-designer).",
+        ),
       });
       return;
     }
@@ -271,6 +322,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
       setStatusMessage({
         tone: "ok",
         text: `Saved /${skill.name} — available immediately in slash autocomplete.`,
+        zhText: `已保存 /${skill.name} — 已立即热更新到输入框斜杠补全中。`,
       });
     } catch (err) {
       if (err instanceof ApiError) {
@@ -278,7 +330,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
       } else {
         setStatusMessage({
           tone: "error",
-          text: err instanceof Error ? err.message : "Failed to save skill",
+          text: err instanceof Error ? err.message : l("保存技能失败", "Failed to save skill"),
         });
       }
     } finally {
@@ -293,7 +345,11 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
     try {
       await api.deleteSkill(selectedName);
       const updated = await loadSkills();
-      setStatusMessage({ tone: "ok", text: `Deleted /${selectedName}.` });
+      setStatusMessage({
+        tone: "ok",
+        text: `Deleted /${selectedName}.`,
+        zhText: `已删除 /${selectedName}。`,
+      });
       if (updated.length > 0) {
         const next = updated[0]!;
         setSelectedName(next.name);
@@ -307,7 +363,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
     } catch (err) {
       setStatusMessage({
         tone: "error",
-        text: err instanceof Error ? err.message : "Failed to delete skill",
+        text: err instanceof Error ? err.message : l("删除技能失败", "Failed to delete skill"),
       });
     } finally {
       setDeleting(false);
@@ -323,7 +379,9 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
     }
     setLeftSidebarCollapsed(false);
     requestComposerDraftInsert(
-      "/skill-creator build a domain skill for ",
+      isZh
+        ? "/skill-creator 帮我创建一个专用于以下场景的领域技能："
+        : "/skill-creator build a domain skill for ",
     );
     onClose();
   };
@@ -337,8 +395,9 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Cut Skills Studio"
+      aria-label={l("Cut 技能工作坊", "Cut Skills Studio")}
       data-testid="skill-studio-modal"
+      data-cut-web-ui="true"
       className="fixed inset-0 z-[90] flex items-center justify-center p-4"
       style={{ background: "rgba(0, 0, 0, 0.62)", backdropFilter: "blur(6px)" }}
       onMouseDown={(e) => {
@@ -372,10 +431,13 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
             </span>
             <div className="min-w-0">
               <div className="text-[13px] font-semibold leading-tight" style={{ color: "var(--cut-heading)" }}>
-                Cut Skills Studio
+                {l("Cut 技能工作坊", "Cut Skills Studio")}
               </div>
               <div className="text-[10.5px] cut-mono truncate" style={{ color: "var(--cut-text-tertiary)" }}>
-                .agents/skills · Hot-reloaded into composer slash commands & every project
+                {l(
+                  ".agents/skills · 热加载至输入框斜杠命令与所有项目",
+                  ".agents/skills · Hot-reloaded into composer slash commands & every project",
+                )}
               </div>
             </div>
           </div>
@@ -385,20 +447,20 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
               type="button"
               onClick={handleLaunchSkillCreator}
               data-testid="launch-skill-creator-btn"
-              className="cut-btn-secondary h-7 px-2.5 text-[11px] inline-flex items-center gap-1.5"
+              className="cut-btn-secondary h-7 px-2.5 text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap"
               style={{
                 borderColor: "var(--cut-accent-purple-border)",
                 color: "var(--cut-accent-purple)",
               }}
             >
               <Sparkle size={12} weight="fill" />
-              Author with /skill-creator
+              {l("用 /skill-creator 辅助编写", "Author with /skill-creator")}
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Cut Skills Studio"
+              aria-label={l("关闭技能工作坊", "Close Cut Skills Studio")}
               className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center"
             >
               <X size={15} />
@@ -427,8 +489,8 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Filter skills…"
-                  aria-label="Filter skills"
+                  placeholder={l("筛选技能…", "Filter skills…")}
+                  aria-label={l("筛选技能", "Filter skills")}
                   className="cut-input w-full h-7 pl-7 pr-2 text-[11.5px]"
                 />
               </div>
@@ -437,10 +499,10 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                 type="button"
                 onClick={handleStartNewSkill}
                 data-testid="new-skill-btn"
-                className="cut-btn-primary w-full h-7 px-2.5 text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5"
+                className="cut-btn-primary w-full h-7 px-2.5 text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <Plus size={12} weight="bold" />
-                New Custom Skill
+                {l("新建自定义技能", "New Custom Skill")}
               </button>
             </div>
 
@@ -475,12 +537,16 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                               color: "var(--cut-text-tertiary)",
                             }}
                           >
-                            core
+                            {l("内置", "core")}
                           </span>
                         )}
                         <span
                           className="w-1.5 h-1.5 rounded-full"
-                          title={sk.lintValid !== false ? "Valid SKILL.md" : "Lint errors"}
+                          title={
+                            sk.lintValid !== false
+                              ? l("SKILL.md 校验通过", "Valid SKILL.md")
+                              : l("存在校验错误", "Lint errors")
+                          }
                           style={{
                             background:
                               sk.lintValid !== false
@@ -494,7 +560,8 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                       className="text-[10.5px] line-clamp-2 leading-snug"
                       style={{ color: "var(--cut-text-tertiary)" }}
                     >
-                      {sk.description || "No description"}
+                      {localizeSkillDescription(sk.name, sk.description, locale) ||
+                        l("暂无描述", "No description")}
                     </p>
                   </button>
                 );
@@ -520,7 +587,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                       value={newSkillName}
                       onChange={(e) => handleNewSkillNameChange(e.target.value)}
                       placeholder="script-designer"
-                      aria-label="New skill name"
+                      aria-label={l("新技能名称", "New skill name")}
                       data-testid="new-skill-name-input"
                       className="cut-input h-7 px-2 text-[12px] cut-mono w-[210px]"
                     />
@@ -533,14 +600,14 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                     </span>
                     {detail?.isSystem && (
                       <span
-                        className="text-[10px] cut-mono px-1.5 py-0.5 rounded"
+                        className="text-[10px] cut-mono px-1.5 py-0.5 rounded whitespace-nowrap"
                         style={{
                           background: "var(--cut-surface2)",
                           border: "1px solid var(--cut-border)",
                           color: "var(--cut-text-secondary)",
                         }}
                       >
-                        System Skill
+                        {l("系统技能", "System Skill")}
                       </span>
                     )}
                   </div>
@@ -554,7 +621,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                     disabled={deleting}
                     onClick={() => void handleDelete()}
                     data-testid="delete-skill-btn"
-                    className="h-7 px-2.5 rounded-md text-[11px] inline-flex items-center gap-1 transition-colors"
+                    className="h-7 px-2.5 rounded-md text-[11px] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                     style={{
                       background: "var(--cut-accent-red-light)",
                       border: "1px solid var(--cut-accent-red-border)",
@@ -562,7 +629,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                     }}
                   >
                     {deleting ? <SpinnerGap size={11} className="animate-spin" /> : <Trash size={12} />}
-                    Delete
+                    {l("删除", "Delete")}
                   </button>
                 )}
 
@@ -571,10 +638,10 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                   disabled={saving || !lintValid || (isCreatingNew && !SKILL_NAME_RE.test(newSkillName.trim()))}
                   onClick={() => void handleSave()}
                   data-testid="save-skill-btn"
-                  className="cut-btn-primary h-7 px-3 text-[11.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-45"
+                  className="cut-btn-primary h-7 px-3 text-[11.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
                 >
                   {saving && <SpinnerGap size={12} className="animate-spin" />}
-                  {isCreatingNew ? "Create Skill" : "Save Changes"}
+                  {isCreatingNew ? l("创建技能", "Create Skill") : l("保存修改", "Save Changes")}
                 </button>
               </div>
             </div>
@@ -624,7 +691,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                     <button
                       type="button"
                       onClick={() => handleRemoveReference(ref.path)}
-                      aria-label={`Remove ${ref.path}`}
+                      aria-label={isZh ? `移除 ${ref.path}` : `Remove ${ref.path}`}
                       className="h-6 px-1 hover:opacity-80"
                       style={{ color: "var(--cut-text-tertiary)" }}
                     >
@@ -641,6 +708,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                     value={newRefName}
                     onChange={(e) => setNewRefName(e.target.value)}
                     onKeyDown={(e) => {
+                      if (isImeComposing(e)) return;
                       if (e.key === "Enter") handleAddReference();
                       if (e.key === "Escape") setNewRefPromptOpen(false);
                     }}
@@ -651,19 +719,19 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                   <button
                     type="button"
                     onClick={handleAddReference}
-                    className="cut-btn-secondary h-6 px-2 text-[10.5px]"
+                    className="cut-btn-secondary h-6 px-2 text-[10.5px] whitespace-nowrap"
                   >
-                    Add
+                    {l("添加", "Add")}
                   </button>
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={() => setNewRefPromptOpen(true)}
-                  className="cut-btn-ghost h-6 px-2 text-[10.5px] cut-mono inline-flex items-center gap-1 shrink-0"
+                  className="cut-btn-ghost h-6 px-2 text-[10.5px] cut-mono inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                 >
                   <FilePlus size={11} />
-                  + Reference
+                  {l("+ 参考文档", "+ Reference")}
                 </button>
               )}
             </div>
@@ -673,7 +741,9 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
               {loadingDetail ? (
                 <div className="flex-1 flex items-center justify-center gap-2 text-[12px]">
                   <SpinnerGap size={15} className="animate-spin" />
-                  <span style={{ color: "var(--cut-text-secondary)" }}>Loading skill…</span>
+                  <span style={{ color: "var(--cut-text-secondary)" }}>
+                    {l("正在加载技能…", "Loading skill…")}
+                  </span>
                 </div>
               ) : (
                 <textarea
@@ -689,7 +759,13 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                     }
                   }}
                   spellCheck={false}
-                  aria-label={activeTab === "SKILL.md" ? "SKILL.md editor" : `Reference ${activeTab} editor`}
+                  aria-label={
+                    activeTab === "SKILL.md"
+                      ? l("SKILL.md 编辑器", "SKILL.md editor")
+                      : isZh
+                        ? `参考文档 ${activeTab} 编辑器`
+                        : `Reference ${activeTab} editor`
+                  }
                   data-testid="skill-markdown-editor"
                   className="flex-1 w-full p-4 bg-transparent text-[12px] leading-[1.6] cut-mono resize-none focus:outline-none cut-scroll"
                   style={{ color: "var(--cut-text)" }}
@@ -721,8 +797,12 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                     }}
                   >
                     {lintValid
-                      ? `Valid SKILL.md · 0 errors${warningCount > 0 ? `, ${warningCount} warning(s)` : ""}`
-                      : `${errorCount} lint error(s) — fix before saving`}
+                      ? isZh
+                        ? `SKILL.md 校验通过 · 0 错误${warningCount > 0 ? `，${warningCount} 条警告` : ""}`
+                        : `Valid SKILL.md · 0 errors${warningCount > 0 ? `, ${warningCount} warning(s)` : ""}`
+                      : isZh
+                        ? `存在 ${errorCount} 处校验错误 — 请修复后再保存`
+                        : `${errorCount} lint error(s) — fix before saving`}
                   </span>
                 </div>
 
@@ -736,7 +816,11 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                           : "var(--cut-accent-red)",
                     }}
                   >
-                    {statusMessage.text}
+                    {statusMessage.tone === "error"
+                      ? localizeServerError(statusMessage.text, locale)
+                      : isZh
+                        ? (statusMessage.zhText ?? statusMessage.text)
+                        : statusMessage.text}
                   </span>
                 )}
               </div>
@@ -759,7 +843,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                       }}
                     >
                       <span className="shrink-0 font-semibold">L{issue.line}</span>
-                      <span className="leading-snug">{issue.message}</span>
+                      <span className="leading-snug">{localizeSkillLintMessage(issue.message, locale)}</span>
                     </div>
                   ))}
                 </div>

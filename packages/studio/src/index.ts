@@ -34,6 +34,18 @@ export { Dock } from "./components/dock/Dock";
 export { useDockLayoutStore } from "./components/dock/dockLayoutStore";
 export type { DockController } from "./components/dock/dockLayoutStore";
 export { PANEL_DEFINITIONS, type PanelId } from "./components/dock/panelRegistry";
+export {
+  getPanelTitle,
+  getStudioLocale,
+  setStudioLocale,
+  studioText,
+  STUDIO_PANEL_TITLES_EN,
+  STUDIO_PANEL_TITLES_ZH,
+  subscribeStudioLocale,
+  useStudioLocale,
+  type StudioLocale,
+} from "./i18n/studioLocale";
+export { translateStudioText } from "./i18n/studioZhDictionary";
 
 // Player (preview, timeline, playback controls)
 export {

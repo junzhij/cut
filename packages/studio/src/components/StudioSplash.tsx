@@ -1,18 +1,33 @@
+import { useStudioLocale } from "../i18n/studioLocale";
+
 export function StudioSplash({ waiting }: { waiting?: boolean }) {
+  const locale = useStudioLocale();
+  const isZh = locale === "zh-CN";
   return (
     <div className="h-full w-full bg-neutral-950 flex items-center justify-center">
       {waiting ? (
         <div className="flex flex-col items-center gap-3 text-center px-6" role="status">
           <div className="w-4 h-4 rounded-full border-2 border-neutral-700 border-t-neutral-500 animate-spin motion-reduce:animate-none" />
           <p className="text-xs text-neutral-600">
-            Waiting for preview server… run{" "}
-            <code className="text-neutral-500 font-mono">npm run dev</code>
+            {isZh ? (
+              <>
+                正在等待预览服务启动… 请运行{" "}
+                <code className="text-neutral-500 font-mono">npm run dev</code>
+              </>
+            ) : (
+              <>
+                Waiting for preview server… run{" "}
+                <code className="text-neutral-500 font-mono">npm run dev</code>
+              </>
+            )}
           </p>
         </div>
       ) : (
         <div className="flex flex-col items-center gap-3 text-center px-6" role="status">
           <div className="w-4 h-4 rounded-full bg-studio-accent animate-pulse motion-reduce:animate-none" />
-          <p className="text-xs text-neutral-600">Connecting to project…</p>
+          <p className="text-xs text-neutral-600">
+            {isZh ? "正在连接项目…" : "Connecting to project…"}
+          </p>
         </div>
       )}
     </div>

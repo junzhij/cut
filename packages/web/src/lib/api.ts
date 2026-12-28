@@ -259,8 +259,9 @@ export const api = {
   },
 
   // ── Agents & Sessions ───────────────────────────────────────────────────
-  getAgentsStatus(): Promise<{ agents: AgentStatusInfo[] }> {
-    return requestJson<{ agents: AgentStatusInfo[] }>("/api/agents/status");
+  getAgentsStatus(refresh = false): Promise<{ agents: AgentStatusInfo[] }> {
+    const qs = refresh ? "?refresh=1" : "";
+    return requestJson<{ agents: AgentStatusInfo[] }>(`/api/agents/status${qs}`);
   },
 
   listProjectSessions(projectId: string): Promise<{ sessions: ChatSession[] }> {

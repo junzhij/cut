@@ -65,6 +65,7 @@ import { useTimelineAddAtPlayhead } from "./hooks/useTimelineAddAtPlayhead";
 import { readStudioUrlStateFromWindow, resolveMasterCompositionPath } from "./utils/studioUrlState";
 import { useActiveComposition } from "./hooks/useActiveComposition";
 import { requestPreviewReload } from "./player/previewReloading";
+import { StudioLocaleBridge } from "./i18n/StudioLocaleBridge";
 const getTimelineSelectionSet = () => usePlayerStore.getState().selectedElementIds;
 
 export interface StudioAppProps {
@@ -108,6 +109,7 @@ export function StudioApp({
   const [previewDocumentVersion, refreshPreviewDocumentVersion] = usePreviewDocumentVersion();
   const [blockPreview, setBlockPreview] = useState<BlockPreviewInfo | null>(null);
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const studioLocaleRootRef = useRef<HTMLDivElement | null>(null);
   const captionEditMode = useCaptionStore((s) => s.isEditMode);
   const captionHasSelection = useCaptionStore((s) => s.selectedSegmentIds.size > 0);
   const timelineElements = usePlayerStore((s) => s.elements);
@@ -596,10 +598,13 @@ export function StudioApp({
           <FileManagerProvider value={fileManager}>
             <DomEditProvider value={domEditSession}>
               <div
+                ref={studioLocaleRootRef}
+                data-studio-locale-root="true"
                 className="flex flex-col h-full w-full bg-neutral-950 relative"
                 onDragOver={fileDrop.onDragOver}
                 onDrop={fileDrop.onDrop}
               >
+                <StudioLocaleBridge rootRef={studioLocaleRootRef} />
                 {!hideHeader && (
                   <StudioHeader
                     captureFrameHref={frameCapture.captureFrameHref}

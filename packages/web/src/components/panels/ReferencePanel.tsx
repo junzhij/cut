@@ -13,8 +13,10 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
+import { localizeServerError, useI18n } from "../../lib/i18n";
 import { broadcastPlayheadSeek } from "../../lib/windowSync";
 import { useSessionStore } from "../../stores/sessionStore";
+import { useUiStore } from "../../stores/uiStore";
 
 interface ReferencePanelProps {
   projectId: string;
@@ -33,6 +35,7 @@ export function ReferencePanel({
   onFloat,
   onPopOut,
 }: ReferencePanelProps) {
+  const { locale, isZh, l } = useI18n();
   const addPendingEdit = useSessionStore((s) => s.addPendingEdit);
   const currentTime = usePlayerStore((s) => s.currentTime);
 
@@ -54,7 +57,14 @@ export function ReferencePanel({
       const data = await api.getReferenceAnalysis(projectId);
       setRefData(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load reference video");
+      const zh = useUiStore.getState().locale === "zh-CN";
+      setError(
+        err instanceof Error
+          ? err.message
+          : zh
+            ? "加载参考视频失败"
+            : "Failed to load reference video",
+      );
     } finally {
       setLoading(false);
     }
@@ -87,7 +97,7 @@ export function ReferencePanel({
       const data = await api.analyzeReferenceVideo(projectId);
       setRefData(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to analyze reference video");
+      setError(err instanceof Error ? err.message : l("解析参考视频失败", "Failed to analyze reference video"));
     } finally {
       setAnalyzing(false);
     }
@@ -101,7 +111,7 @@ export function ReferencePanel({
       const analyzed = await api.analyzeReferenceVideo(projectId);
       setRefData(analyzed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      setError(err instanceof Error ? err.message : l("上传失败", "Upload failed"));
     } finally {
       setUploading(false);
     }
@@ -120,11 +130,15 @@ export function ReferencePanel({
   };
 
   const handleStageNote = async () => {
-    const text = noteDraft.trim() || `Match reference framing and motion beat around ${currentTime.toFixed(2)}s.`;
+    const text =
+      noteDraft.trim() ||
+      (isZh
+        ? `对齐参考视频在 ${currentTime.toFixed(2)}s 处的构图与动效节奏。`
+        : `Match reference framing and motion beat around ${currentTime.toFixed(2)}s.`);
     await addPendingEdit({
       kind: "comment",
       time: currentTime,
-      note: `[Reference] ${text}`,
+      note: isZh ? `[参考对比] ${text}` : `[Reference] ${text}`,
     });
     setNoteDraft("");
   };
@@ -142,8 +156,8 @@ export function ReferencePanel({
         >
           <div className="flex items-center gap-2 min-w-0">
             <FilmStrip size={15} style={{ color: "var(--cut-accent-blue)" }} />
-            <span className="text-[12.5px] font-semibold" style={{ color: "var(--cut-heading)" }}>
-              Reference
+            <span className="text-[12.5px] font-semibold whitespace-nowrap" style={{ color: "var(--cut-heading)" }}>
+              {l("参考视频", "Reference")}
             </span>
             {refData?.exists && (
               <span
@@ -168,18 +182,18 @@ export function ReferencePanel({
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="cut-btn-ghost h-6 px-2 text-[10.5px] inline-flex items-center gap-1"
+              className="cut-btn-ghost h-6 px-2 text-[10.5px] inline-flex items-center gap-1 whitespace-nowrap"
             >
               {uploading ? <SpinnerGap size={11} className="animate-spin" /> : <UploadSimple size={11} />}
-              {refData?.exists ? "Replace" : "Upload"}
+              {refData?.exists ? l("替换", "Replace") : l("上传", "Upload")}
             </button>
             {onFloat && (
               <button
                 type="button"
                 onClick={onFloat}
                 className="cut-btn-ghost h-6 w-6 hidden lg:inline-flex items-center justify-center"
-                title="Detach Reference as floating window"
-                aria-label="Float Reference panel"
+                title={l("分离参考视频为悬浮窗口", "Detach Reference as floating window")}
+                aria-label={l("悬浮参考视频面板", "Float Reference panel")}
               >
                 <AppWindow size={13} />
               </button>
@@ -189,8 +203,8 @@ export function ReferencePanel({
                 type="button"
                 onClick={onPopOut}
                 className="cut-btn-ghost h-6 w-6 hidden lg:inline-flex items-center justify-center"
-                title="Pop out Reference to separate window"
-                aria-label="Pop out Reference panel"
+                title={l("在独立窗口中打开参考视频", "Pop out Reference to separate window")}
+                aria-label={l("独立窗口打开参考视频", "Pop out Reference panel")}
               >
                 <ArrowSquareOut size={13} />
               </button>
@@ -199,7 +213,7 @@ export function ReferencePanel({
               type="button"
               onClick={onClose}
               className="cut-btn-ghost h-6 w-6 inline-flex items-center justify-center"
-              aria-label="Close Reference panel"
+              aria-label={l("关闭参考视频面板", "Close Reference panel")}
             >
               <X size={13} />
             </button>
@@ -225,7 +239,9 @@ export function ReferencePanel({
         {loading ? (
           <div className="py-12 flex items-center justify-center gap-2 text-[12px]">
             <SpinnerGap size={14} className="animate-spin" />
-            <span style={{ color: "var(--cut-text-secondary)" }}>Checking reference…</span>
+            <span style={{ color: "var(--cut-text-secondary)" }}>
+              {l("正在检查参考视频…", "Checking reference…")}
+            </span>
           </div>
         ) : !refData?.exists ? (
           <div
@@ -238,13 +254,16 @@ export function ReferencePanel({
           >
             <FilmStrip size={22} className="mx-auto" style={{ color: "var(--cut-text-tertiary)" }} />
             <div className="text-[12.5px] font-medium" style={{ color: "var(--cut-heading)" }}>
-              No reference video yet
+              {l("尚未上传参考视频", "No reference video yet")}
             </div>
             <p className="text-[11px] leading-relaxed" style={{ color: "var(--cut-text-secondary)" }}>
-              Upload a reference clip to extract keyframe contact sheets and compare side by side on the same clock.
+              {l(
+                "上传参考样片后，将自动抽取关键帧接触表并与当前 Studio 播放头同频同步，便于逐帧复刻对比。",
+                "Upload a reference clip to extract keyframe contact sheets and compare side by side on the same clock.",
+              )}
             </p>
             <button type="button" className="cut-btn-secondary h-7 px-3 text-[11.5px]">
-              Upload Reference MP4
+              {l("上传参考 MP4 视频", "Upload Reference MP4")}
             </button>
           </div>
         ) : (
@@ -270,14 +289,14 @@ export function ReferencePanel({
             {/* Metadata + Sync toggle */}
             <div className="flex items-center justify-between gap-2">
               <div className="text-[10.5px] cut-mono truncate" style={{ color: "var(--cut-text-secondary)" }}>
-                {refData.width && refData.height ? `${refData.width}×${refData.height}` : "video"}
+                {refData.width && refData.height ? `${refData.width}×${refData.height}` : l("视频", "video")}
                 {refData.fps ? ` · ${refData.fps}fps` : ""}
                 {refData.duration ? ` · ${refData.duration.toFixed(1)}s` : ""}
               </div>
               <button
                 type="button"
                 onClick={() => setSyncPlayhead((v) => !v)}
-                className="h-6 px-2 rounded text-[10.5px] cut-mono inline-flex items-center gap-1 shrink-0"
+                className="h-6 px-2 rounded text-[10.5px] cut-mono inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                 style={{
                   background: syncPlayhead ? "var(--cut-accent-green-light)" : "var(--cut-bg)",
                   border: `1px solid ${syncPlayhead ? "var(--cut-accent-green-border)" : "var(--cut-border)"}`,
@@ -285,7 +304,7 @@ export function ReferencePanel({
                 }}
               >
                 <LinkIcon size={11} />
-                Sync Playhead
+                {l("同步播放头", "Sync Playhead")}
               </button>
             </div>
 
@@ -296,16 +315,16 @@ export function ReferencePanel({
                   className="text-[10.5px] font-medium uppercase tracking-wider"
                   style={{ color: "var(--cut-text-secondary)" }}
                 >
-                  Keyframe Strip
+                  {l("关键帧抽帧条", "Keyframe Strip")}
                 </span>
                 <button
                   type="button"
                   disabled={analyzing}
                   onClick={() => void handleAnalyze()}
-                  className="cut-btn-ghost h-6 px-2 text-[10.5px] inline-flex items-center gap-1"
+                  className="cut-btn-ghost h-6 px-2 text-[10.5px] inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <ArrowsClockwise size={11} className={analyzing ? "animate-spin" : ""} />
-                  {refData.keyframes.length > 0 ? "Re-extract" : "Extract frames"}
+                  {refData.keyframes.length > 0 ? l("重新抽帧", "Re-extract") : l("抽取关键帧", "Extract frames")}
                 </button>
               </div>
 
@@ -324,7 +343,7 @@ export function ReferencePanel({
                     >
                       <img
                         src={kf.url}
-                        alt={`Keyframe at ${kf.time.toFixed(1)}s`}
+                        alt={isZh ? `${kf.time.toFixed(1)}s 处关键帧` : `Keyframe at ${kf.time.toFixed(1)}s`}
                         className="w-full aspect-video object-cover"
                       />
                       <div
@@ -344,7 +363,7 @@ export function ReferencePanel({
                   className="cut-btn-secondary w-full h-8 text-[11.5px] inline-flex items-center justify-center gap-1.5"
                 >
                   {analyzing && <SpinnerGap size={12} className="animate-spin" />}
-                  Extract 6 Keyframe Thumbnails
+                  {l("抽取 6 张关键帧缩略图", "Extract 6 Keyframe Thumbnails")}
                 </button>
               )}
             </section>
@@ -355,13 +374,17 @@ export function ReferencePanel({
                 className="text-[10.5px] font-medium uppercase tracking-wider"
                 style={{ color: "var(--cut-text-secondary)" }}
               >
-                Stage Comparison Note
+                {l("暂存复刻对比批注", "Stage Comparison Note")}
               </div>
               <textarea
                 rows={2}
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
-                placeholder={`Note at ${currentTime.toFixed(2)}s (e.g. match title slam easing)…`}
+                placeholder={
+                  isZh
+                    ? `记录 ${currentTime.toFixed(2)}s 处的复刻要点（例如：对齐主标题砸入缓动）…`
+                    : `Note at ${currentTime.toFixed(2)}s (e.g. match title slam easing)…`
+                }
                 className="cut-input w-full p-2 text-[11.5px] resize-none"
               />
               <button
@@ -370,7 +393,7 @@ export function ReferencePanel({
                 className="cut-btn-secondary w-full h-7 text-[11.5px] inline-flex items-center justify-center gap-1"
               >
                 <Plus size={12} />
-                Add to Pending Edits
+                {l("加入待发批注", "Add to Pending Edits")}
               </button>
             </section>
           </>
@@ -385,7 +408,7 @@ export function ReferencePanel({
               color: "var(--cut-accent-red)",
             }}
           >
-            {error}
+            {localizeServerError(error, locale)}
           </div>
         )}
       </div>

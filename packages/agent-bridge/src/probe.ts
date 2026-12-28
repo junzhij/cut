@@ -2,6 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentProviderId, AgentStatusInfo } from "@cut/shared";
+import {
+  resolveAntigravityModels,
+  resolveClaudeModels,
+  resolveCodexModels,
+  resolveOpenCodeModels,
+} from "./modelCatalog.js";
+import type { ProbeAgentOptions } from "./types.js";
 
 export function resolveBinaryPath(name: string): string | undefined {
   const fromPath = Bun.which(name);
@@ -74,7 +81,81 @@ function fileNonEmpty(path: string): boolean {
   }
 }
 
-export async function probeClaudeStatus(): Promise<AgentStatusInfo> {
+export async function probeAntigravityStatus(
+  options: ProbeAgentOptions = {},
+): Promise<AgentStatusInfo> {
+  const binaryPath = resolveBinaryPath("agy");
+  const installed = Boolean(binaryPath);
+  let version: string | undefined;
+  let authenticated = false;
+  let authDetail = installed
+    ? "Not authenticated — run `agy login` or set GEMINI_API_KEY"
+    : "Antigravity CLI ('agy') not found on host";
+
+  const shouldQueryModels =
+    Boolean(binaryPath) && (process.env.NODE_ENV !== "test" || Boolean(options.forceRefresh));
+
+  const modelsPromise = resolveAntigravityModels({
+    forceRefresh: options.forceRefresh,
+    envOverrides: options.envOverrides,
+    binaryPath: shouldQueryModels ? binaryPath : undefined,
+    execCmd: shouldQueryModels ? execQuick : undefined,
+  });
+
+  if (binaryPath) {
+    const verRes = await execQuick([binaryPath, "--version"]);
+    if (verRes && verRes.exitCode === 0 && verRes.stdout) {
+      version = verRes.stdout.split("\n")[0]?.trim();
+    }
+
+    const geminiKey = options.envOverrides?.GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+    const googleKey = options.envOverrides?.GOOGLE_API_KEY || process.env.GOOGLE_API_KEY;
+    const appCreds =
+      options.envOverrides?.GOOGLE_APPLICATION_CREDENTIALS ||
+      process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    const home = homedir();
+    const cliTokenPath = join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified");
+    const appTokenPath = join(home, ".gemini", "antigravity", "antigravity-oauth-token-unified");
+
+    if (geminiKey || googleKey) {
+      authenticated = true;
+      authDetail = geminiKey
+        ? "Authenticated via GEMINI_API_KEY"
+        : "Authenticated via GOOGLE_API_KEY";
+    } else if (fileNonEmpty(cliTokenPath)) {
+      authenticated = true;
+      authDetail = "Authenticated via ~/.gemini/antigravity-cli/antigravity-oauth-token-unified";
+    } else if (fileNonEmpty(appTokenPath)) {
+      authenticated = true;
+      authDetail = "Authenticated via ~/.gemini/antigravity/antigravity-oauth-token-unified";
+    } else if (appCreds && fileNonEmpty(appCreds)) {
+      authenticated = true;
+      authDetail = "Authenticated via GOOGLE_APPLICATION_CREDENTIALS";
+    }
+  }
+
+  const catalog = await modelsPromise;
+
+  return {
+    id: "antigravity",
+    name: "Antigravity (ACP)",
+    tagline: "Google Antigravity coding agent over ACP stdio with native MCP support",
+    installed,
+    binaryPath,
+    version,
+    authenticated,
+    authDetail,
+    models: catalog.models,
+    modelSource: catalog.source,
+    modelsUpdatedAt: catalog.updatedAt,
+    installCommand: "Install Google Antigravity CLI (agy)",
+    loginCommand: "agy login",
+  };
+}
+
+export async function probeClaudeStatus(
+  options: ProbeAgentOptions = {},
+): Promise<AgentStatusInfo> {
   const binaryPath = resolveBinaryPath("claude");
   const installed = Boolean(binaryPath);
   let version: string | undefined;
@@ -83,13 +164,19 @@ export async function probeClaudeStatus(): Promise<AgentStatusInfo> {
     ? "Not authenticated — run `claude login` or set ANTHROPIC_API_KEY"
     : "Claude Code CLI not found on host";
 
+  const modelsPromise = resolveClaudeModels({
+    forceRefresh: options.forceRefresh,
+    envOverrides: options.envOverrides,
+    binaryPath,
+  });
+
   if (binaryPath) {
     const verRes = await execQuick([binaryPath, "--version"]);
     if (verRes && verRes.exitCode === 0 && verRes.stdout) {
       version = verRes.stdout.split("\n")[0]?.trim();
     }
 
-    if (process.env.ANTHROPIC_API_KEY) {
+    if (process.env.ANTHROPIC_API_KEY || options.envOverrides?.ANTHROPIC_API_KEY) {
       authenticated = true;
       authDetail = "Authenticated via ANTHROPIC_API_KEY";
     } else {
@@ -130,6 +217,8 @@ export async function probeClaudeStatus(): Promise<AgentStatusInfo> {
     }
   }
 
+  const catalog = await modelsPromise;
+
   return {
     id: "claude",
     name: "Claude Code",
@@ -139,18 +228,17 @@ export async function probeClaudeStatus(): Promise<AgentStatusInfo> {
     version,
     authenticated,
     authDetail,
-    models: [
-      { id: "default", label: "Default (Claude Sonnet)", recommended: true },
-      { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
-      { id: "claude-opus-4-1", label: "Claude Opus 4.1" },
-      { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
-    ],
+    models: catalog.models,
+    modelSource: catalog.source,
+    modelsUpdatedAt: catalog.updatedAt,
     installCommand: "npm install -g @anthropic-ai/claude-code",
     loginCommand: "claude login",
   };
 }
 
-export async function probeCodexStatus(): Promise<AgentStatusInfo> {
+export async function probeCodexStatus(
+  options: ProbeAgentOptions = {},
+): Promise<AgentStatusInfo> {
   const binaryPath = resolveBinaryPath("codex");
   const installed = Boolean(binaryPath);
   let version: string | undefined;
@@ -159,13 +247,19 @@ export async function probeCodexStatus(): Promise<AgentStatusInfo> {
     ? "Not authenticated — run `codex login` or set OPENAI_API_KEY"
     : "Codex CLI not found on host";
 
+  const modelsPromise = resolveCodexModels({
+    forceRefresh: options.forceRefresh,
+    envOverrides: options.envOverrides,
+    binaryPath,
+  });
+
   if (binaryPath) {
     const verRes = await execQuick([binaryPath, "--version"]);
     if (verRes && verRes.exitCode === 0 && verRes.stdout) {
       version = verRes.stdout.split("\n")[0]?.trim();
     }
 
-    if (process.env.OPENAI_API_KEY) {
+    if (process.env.OPENAI_API_KEY || options.envOverrides?.OPENAI_API_KEY) {
       authenticated = true;
       authDetail = "Authenticated via OPENAI_API_KEY";
     } else {
@@ -184,6 +278,8 @@ export async function probeCodexStatus(): Promise<AgentStatusInfo> {
     }
   }
 
+  const catalog = await modelsPromise;
+
   return {
     id: "codex",
     name: "Codex CLI",
@@ -193,18 +289,17 @@ export async function probeCodexStatus(): Promise<AgentStatusInfo> {
     version,
     authenticated,
     authDetail,
-    models: [
-      { id: "default", label: "Default (GPT-5 Codex)", recommended: true },
-      { id: "gpt-5.4", label: "GPT-5.4" },
-      { id: "gpt-5-codex", label: "GPT-5 Codex" },
-      { id: "o4-mini", label: "o4-mini" },
-    ],
+    models: catalog.models,
+    modelSource: catalog.source,
+    modelsUpdatedAt: catalog.updatedAt,
     installCommand: "npm install -g @openai/codex",
     loginCommand: "codex login",
   };
 }
 
-export async function probeOpenCodeStatus(): Promise<AgentStatusInfo> {
+export async function probeOpenCodeStatus(
+  options: ProbeAgentOptions = {},
+): Promise<AgentStatusInfo> {
   const binaryPath = resolveBinaryPath("opencode");
   const installed = Boolean(binaryPath);
   let version: string | undefined;
@@ -212,6 +307,13 @@ export async function probeOpenCodeStatus(): Promise<AgentStatusInfo> {
   let authDetail = installed
     ? "Not authenticated — run `opencode auth login` or set provider API key"
     : "OpenCode CLI not found on host";
+
+  const modelsPromise = resolveOpenCodeModels({
+    forceRefresh: options.forceRefresh,
+    envOverrides: options.envOverrides,
+    binaryPath,
+    execCmd: execQuick,
+  });
 
   if (binaryPath) {
     const verRes = await execQuick([binaryPath, "--version"]);
@@ -222,7 +324,10 @@ export async function probeOpenCodeStatus(): Promise<AgentStatusInfo> {
     if (
       process.env.ANTHROPIC_API_KEY ||
       process.env.OPENAI_API_KEY ||
-      process.env.GEMINI_API_KEY
+      process.env.GEMINI_API_KEY ||
+      options.envOverrides?.ANTHROPIC_API_KEY ||
+      options.envOverrides?.OPENAI_API_KEY ||
+      options.envOverrides?.GEMINI_API_KEY
     ) {
       authenticated = true;
       authDetail = "Authenticated via provider API key environment variable";
@@ -242,6 +347,8 @@ export async function probeOpenCodeStatus(): Promise<AgentStatusInfo> {
     }
   }
 
+  const catalog = await modelsPromise;
+
   return {
     id: "opencode",
     name: "OpenCode",
@@ -251,12 +358,9 @@ export async function probeOpenCodeStatus(): Promise<AgentStatusInfo> {
     version,
     authenticated,
     authDetail,
-    models: [
-      { id: "default", label: "Default (Configured Provider)", recommended: true },
-      { id: "anthropic/claude-sonnet-4-5", label: "Anthropic Claude Sonnet 4.5" },
-      { id: "openai/gpt-5", label: "OpenAI GPT-5" },
-      { id: "google/gemini-2.5-pro", label: "Google Gemini 2.5 Pro" },
-    ],
+    models: catalog.models,
+    modelSource: catalog.source,
+    modelsUpdatedAt: catalog.updatedAt,
     installCommand: "npm install -g opencode-ai",
     loginCommand: "opencode auth login",
   };
@@ -281,25 +385,77 @@ export function getSandboxStatus(): AgentStatusInfo {
   };
 }
 
-export async function probeAgentStatus(agentId: AgentProviderId): Promise<AgentStatusInfo> {
+export async function probeAgentStatus(
+  agentId: AgentProviderId,
+  options: ProbeAgentOptions = {},
+): Promise<AgentStatusInfo> {
   switch (agentId) {
+    case "antigravity":
+      return probeAntigravityStatus(options);
     case "claude":
-      return probeClaudeStatus();
+      return probeClaudeStatus(options);
     case "codex":
-      return probeCodexStatus();
+      return probeCodexStatus(options);
     case "opencode":
-      return probeOpenCodeStatus();
+      return probeOpenCodeStatus(options);
     case "sandbox":
       return getSandboxStatus();
   }
 }
 
-export async function probeAllAgents(): Promise<AgentStatusInfo[]> {
-  const [sandbox, claude, codex, opencode] = await Promise.all([
-    Promise.resolve(getSandboxStatus()),
-    probeClaudeStatus(),
-    probeCodexStatus(),
-    probeOpenCodeStatus(),
+export function isSandboxEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const override = env.CUT_ENABLE_SANDBOX?.trim().toLowerCase();
+  if (override === "1" || override === "true") return true;
+  if (override === "0" || override === "false") return false;
+  return (
+    env.NODE_ENV === "development" ||
+    env.NODE_ENV === "test" ||
+    env.CUT_ENV === "development"
+  );
+}
+
+export function resolveDefaultAgentId(
+  agents: readonly AgentStatusInfo[],
+  options: { sandboxEnabled?: boolean; preferSandboxInTest?: boolean } = {},
+): AgentProviderId {
+  const sandboxEnabled = options.sandboxEnabled ?? isSandboxEnabled();
+  const preferSandboxInTest =
+    options.preferSandboxInTest ?? (process.env.NODE_ENV === "test" && sandboxEnabled);
+
+  if (preferSandboxInTest && agents.some((a) => a.id === "sandbox")) {
+    return "sandbox";
+  }
+
+  const realAgents = agents.filter((a) => a.id !== "sandbox");
+  const authed = realAgents.find((a) => a.authenticated);
+  if (authed) return authed.id;
+
+  const installed = realAgents.find((a) => a.installed);
+  if (installed) return installed.id;
+
+  if (sandboxEnabled && agents.some((a) => a.id === "sandbox")) {
+    return "sandbox";
+  }
+
+  return "claude";
+}
+
+export async function probeAllAgents(
+  options: ProbeAgentOptions & { includeSandbox?: boolean } = {},
+): Promise<AgentStatusInfo[]> {
+  const includeSandbox = options.includeSandbox ?? isSandboxEnabled();
+  const probeOpts: ProbeAgentOptions = {
+    forceRefresh: options.forceRefresh,
+    envOverrides: options.envOverrides,
+  };
+  const [antigravity, claude, codex, opencode] = await Promise.all([
+    probeAntigravityStatus(probeOpts),
+    probeClaudeStatus(probeOpts),
+    probeCodexStatus(probeOpts),
+    probeOpenCodeStatus(probeOpts),
   ]);
-  return [sandbox, claude, codex, opencode];
+  if (includeSandbox) {
+    return [getSandboxStatus(), antigravity, claude, codex, opencode];
+  }
+  return [antigravity, claude, codex, opencode];
 }

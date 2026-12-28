@@ -18,6 +18,7 @@ import type {
 } from "@cut/shared";
 import { create } from "zustand";
 import { api, type CreatePendingEditInput } from "../lib/api";
+import { getLocale, L, localizePermissionDescription, localizeServerError } from "../lib/i18n";
 import { buildAuthenticatedWsUrl } from "../lib/ws";
 import { useProjectStore } from "./projectStore";
 
@@ -40,7 +41,7 @@ interface SessionState {
   error: string | null;
 
   // Actions
-  loadAgentsStatus: () => Promise<AgentStatusInfo[]>;
+  loadAgentsStatus: (refresh?: boolean) => Promise<AgentStatusInfo[]>;
   openProjectWorkspace: (projectId: string) => Promise<void>;
   closeProjectWorkspace: () => void;
   selectSession: (sessionId: string) => Promise<void>;
@@ -142,7 +143,11 @@ function applyStreamEventToState(state: SessionState, event: AgentStreamEvent): 
       const turnId = event.turnId ?? (event.payload.turnId as string | undefined);
       if (turnId && !turns.some((t) => t.id === turnId)) {
         const prompt = typeof event.payload.prompt === "string" ? event.payload.prompt : "";
-        const agentId = (event.payload.agentId as AgentProviderId | undefined) ?? "sandbox";
+        const agentId =
+          (event.payload.agentId as AgentProviderId | undefined) ??
+          state.sessions.find((s) => s.id === state.activeSessionId)?.agentId ??
+          state.agents[0]?.id ??
+          "claude";
         const model = typeof event.payload.model === "string" ? event.payload.model : null;
         const pendingEdits = Array.isArray(event.payload.pendingEdits)
           ? (event.payload.pendingEdits as PendingVideoEdit[])
@@ -218,7 +223,11 @@ function applyStreamEventToState(state: SessionState, event: AgentStreamEvent): 
     case "turn_failed": {
       setSessionRunning(false);
       const turnId = event.turnId;
-      const errMsg = typeof event.payload.error === "string" ? event.payload.error : "Turn failed";
+      const loc = getLocale();
+      const errMsg =
+        typeof event.payload.error === "string" && event.payload.error.trim()
+          ? localizeServerError(event.payload.error, loc)
+          : L(loc, "本轮执行失败", "Turn failed");
       if (turnId) {
         turns = turns.map((t) =>
           t.id === turnId
@@ -259,7 +268,10 @@ function applyStreamEventToState(state: SessionState, event: AgentStreamEvent): 
         toolName: String(event.payload.toolName ?? "tool"),
         command: typeof event.payload.command === "string" ? event.payload.command : undefined,
         filePath: typeof event.payload.filePath === "string" ? event.payload.filePath : undefined,
-        description: String(event.payload.description ?? "Approval required"),
+        description: localizePermissionDescription(
+          typeof event.payload.description === "string" ? event.payload.description : undefined,
+          getLocale(),
+        ),
         riskLevel: event.payload.riskLevel === "high" ? "high" : "medium",
         status: "pending",
       };
@@ -407,10 +419,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   sending: false,
   error: null,
 
-  loadAgentsStatus: async () => {
+  loadAgentsStatus: async (refresh = false) => {
     set({ loadingAgents: true });
     try {
-      const { agents } = await api.getAgentsStatus();
+      const { agents } = await api.getAgentsStatus(refresh);
       set({ agents, loadingAgents: false });
       return agents;
     } catch {
@@ -464,9 +476,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       await get().selectSession(active.id);
     } catch (err) {
       if (get().projectId === projectId) {
+        const loc = getLocale();
         set({
           loadingHistory: false,
-          error: err instanceof Error ? err.message : "Failed to initialize session",
+          error:
+            err instanceof Error
+              ? localizeServerError(err.message, loc)
+              : L(loc, "初始化对话会话失败", "Failed to initialize session"),
         });
       }
     }
@@ -523,9 +539,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       void connectSessionWs(sessionId, lastSeq, nonce);
     } catch (err) {
       if (get().activeSessionId === sessionId) {
+        const loc = getLocale();
         set({
           loadingHistory: false,
-          error: err instanceof Error ? err.message : "Failed to load session history",
+          error:
+            err instanceof Error
+              ? localizeServerError(err.message, loc)
+              : L(loc, "加载会话历史记录失败", "Failed to load session history"),
         });
       }
     }
@@ -561,7 +581,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         sessions: s.sessions.map((sess) => (sess.id === session.id ? session : sess)),
       }));
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : "Failed to update session settings" });
+      const loc = getLocale();
+      set({
+        error:
+          err instanceof Error
+            ? localizeServerError(err.message, loc)
+            : L(loc, "更新会话配置失败", "Failed to update session settings"),
+      });
     }
   },
 
@@ -620,9 +646,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
       set({ sending: false });
     } catch (err) {
+      const loc = getLocale();
       set({
         sending: false,
-        error: err instanceof Error ? err.message : "Failed to send message",
+        error:
+          err instanceof Error
+            ? localizeServerError(err.message, loc)
+            : L(loc, "发送消息失败", "Failed to send message"),
       });
     }
   },
@@ -633,7 +663,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await api.cancelSession(sessionId);
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : "Failed to cancel turn" });
+      const loc = getLocale();
+      set({
+        error:
+          err instanceof Error
+            ? localizeServerError(err.message, loc)
+            : L(loc, "取消当前执行轮次失败", "Failed to cancel turn"),
+      });
     }
   },
 
@@ -654,7 +690,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         set({ turns: hist.turns });
       }
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : "Undo failed" });
+      const loc = getLocale();
+      set({
+        error:
+          err instanceof Error
+            ? localizeServerError(err.message, loc)
+            : L(loc, "撤销本轮修改失败", "Undo failed"),
+      });
     }
   },
 
@@ -669,7 +711,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await api.resolvePermission(sessionId, requestId, decision);
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : "Failed to submit permission decision" });
+      const loc = getLocale();
+      set({
+        error:
+          err instanceof Error
+            ? localizeServerError(err.message, loc)
+            : L(loc, "提交权限审批结果失败", "Failed to submit permission decision"),
+      });
     }
   },
 
@@ -695,7 +743,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       set((s) => ({ pendingEdits: [...s.pendingEdits, edit] }));
       return edit;
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : "Failed to save pending edit" });
+      const loc = getLocale();
+      set({
+        error:
+          err instanceof Error
+            ? localizeServerError(err.message, loc)
+            : L(loc, "保存待发送编辑失败", "Failed to save pending edit"),
+      });
       return null;
     }
   },

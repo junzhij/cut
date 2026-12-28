@@ -298,7 +298,7 @@ describe("Browser E2E Acceptance (Headless Chromium CDP)", () => {
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
 
     // 1. Login screen: wrong token error, then valid login + reload persistence
-    await page.goto(srv.origin, { waitUntil: "networkidle0" });
+    await page.goto(`${srv.origin}/?lang=en`, { waitUntil: "networkidle0" });
     await page.waitForSelector("#cut-auth-token", { timeout: 15_000 });
     await page.screenshot({ path: join(SCREENSHOT_DIR, "01-login.png") });
 

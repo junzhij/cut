@@ -179,7 +179,7 @@ describe("Phase 4 Browser E2E & Visual Aesthetic Verification", () => {
   });
 
   it("completes full Phase 4 workflow in real Chromium across Dark Studio, Warm Paper, and Mobile", async () => {
-    await page.goto(baseUrl, { waitUntil: "networkidle2" });
+    await page.goto(`${baseUrl}/?lang=en`, { waitUntil: "networkidle2" });
     await page.waitForSelector('input[type="password"]');
     await page.type('input[type="password"]', "p4-e2e-token");
     await clickButtonByText(page, "Unlock Studio");

@@ -322,7 +322,10 @@ export function DomEditCropHandles({
   const [state, setState] = useState(() => cropStateFor(selection));
   const presetBarTarget = useCropPresetBarStore((s) => s.openFor);
   const closePresetBar = useCropPresetBarStore((s) => s.close);
-  const showPresetBar = isCropBarTarget(selection.element, presetBarTarget);
+  const showPresetBar = isCropBarTarget(selection.element, presetBarTarget, {
+    hfId: selection.hfId ?? selection.dataAttributes?.["data-hf-id"] ?? undefined,
+    id: selection.id ?? undefined,
+  });
 
   // Re-sync when the selection targets a different element (reselect, or an
   // undo/redo that re-keys the node).

@@ -692,7 +692,7 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
 
   it("verifies unified 40px header, lockUserCanvasEdits, extraAgentTools, offline Catalog, SkillStudioModal, and 6 multi-viewport screenshots", async () => {
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    await page.goto(`${baseUrl}/#project/${encodeURIComponent(projectId)}`, {
+    await page.goto(`${baseUrl}/?lang=en#project/${encodeURIComponent(projectId)}`, {
       waitUntil: "domcontentloaded",
     });
 

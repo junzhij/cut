@@ -13,7 +13,7 @@ interface CropPresetBarProps {
 }
 
 const CHIP =
-  "rounded-sm border border-white/20 px-1.5 py-0.5 text-[10px] text-white/85 hover:bg-white/10";
+  "shrink-0 whitespace-nowrap rounded-sm border border-white/20 px-1.5 py-0.5 text-[10px] text-white/85 hover:bg-white/10";
 
 /** Free · aspect presets · Reset · Done, floating above the element being cropped. */
 export function CropPresetBar({
@@ -37,7 +37,7 @@ export function CropPresetBar({
       role="toolbar"
       aria-label="Crop presets"
       data-dom-edit-crop-bar="true"
-      className="pointer-events-auto absolute z-20 flex gap-1 rounded-md border border-white/15 bg-neutral-900/95 p-1 shadow-lg"
+      className="pointer-events-auto absolute z-20 flex w-max whitespace-nowrap gap-1 rounded-md border border-white/15 bg-neutral-900/95 p-1 shadow-lg"
       style={{ left, top: Math.max(4, top - 34), transform: "translateX(-50%)" }}
       onPointerDown={(event) => event.stopPropagation()}
     >
@@ -59,7 +59,7 @@ export function CropPresetBar({
       </button>
       <button
         type="button"
-        className="rounded-sm border border-studio-accent bg-studio-accent px-1.5 py-0.5 text-[10px] font-semibold text-black"
+        className="shrink-0 whitespace-nowrap rounded-sm border border-studio-accent bg-studio-accent px-1.5 py-0.5 text-[10px] font-semibold text-black"
         onClick={onDone}
       >
         Done

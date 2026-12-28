@@ -79,17 +79,25 @@ function buildStarterIndexHtml(opts: {
 }): string {
   const safeTitle = escapeHtml(opts.title);
   return `<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=${opts.width}, height=${opts.height}" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
       :root {
         --ground: #0a0a0a;
         --ink: #f5f5f5;
         --accent: #22c55e;
-        --font-display: Inter, system-ui, -apple-system, sans-serif;
+        --font-display: Inter, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
       }
       * {
         margin: 0;

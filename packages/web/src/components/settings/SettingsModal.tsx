@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { SettingsResponse } from "@cut/shared";
+import type { CutLocale, SettingsResponse } from "@cut/shared";
 import {
   ArrowsClockwise,
   CheckCircle,
+  Globe,
   Key,
   SpinnerGap,
   TerminalWindow,
@@ -11,6 +12,13 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
+import {
+  localizeAgentAuthDetail,
+  localizeMediaHealthItem,
+  localizeProviderFullName,
+  localizeServerError,
+  useI18n,
+} from "../../lib/i18n";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
 
@@ -21,8 +29,9 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalProps) {
+  const { locale, l } = useI18n();
   const { agents, loadAgentsStatus } = useSessionStore();
-  const { theme, setTheme } = useUiStore();
+  const { theme, setTheme, setLocale } = useUiStore();
 
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -47,7 +56,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
         setLoading(false);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : "Failed to load settings");
+        setError(err instanceof Error ? err.message : l("加载设置失败", "Failed to load settings"));
         setLoading(false);
       });
   }, [open, loadAgentsStatus]);
@@ -63,13 +72,18 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
 
   if (!open) return null;
 
+  const handleLocaleSelect = (next: CutLocale) => {
+    setLocale(next);
+    void api.updateSettings({ locale: next }).then(setSettings).catch(() => {});
+  };
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError(null);
     setSavedNotice(false);
     try {
-      const payload: Record<string, unknown> = { theme };
+      const payload: Record<string, unknown> = { theme, locale };
       if (anthropicKey.trim()) payload.anthropicApiKey = anthropicKey.trim();
       if (openaiKey.trim()) payload.openaiApiKey = openaiKey.trim();
       if (geminiKey.trim()) payload.geminiApiKey = geminiKey.trim();
@@ -84,7 +98,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
       setSavedNotice(true);
       await loadAgentsStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save settings");
+      setError(err instanceof Error ? err.message : l("保存设置失败", "Failed to save settings"));
     } finally {
       setSaving(false);
     }
@@ -123,6 +137,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
 
   return (
     <div
+      data-cut-web-ui="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "rgba(0, 0, 0, 0.65)", backdropFilter: "blur(4px)" }}
       onMouseDown={(e) => {
@@ -132,7 +147,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Studio Settings"
+        aria-label={l("工作台设置", "Studio Settings")}
         className="w-full max-w-[640px] max-h-[85vh] flex flex-col rounded-xl overflow-hidden"
         style={{
           background: "var(--cut-surface)",
@@ -149,17 +164,20 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
               className="text-[14px] font-semibold tracking-[-0.01em]"
               style={{ color: "var(--cut-heading)" }}
             >
-              Studio Settings
+              {l("工作台设置", "Studio Settings")}
             </h2>
             <p className="text-[11.5px]" style={{ color: "var(--cut-text-secondary)" }}>
-              Encrypted API keys, coding agent CLIs, and local media binaries
+              {l(
+                "界面语言、外观主题、加密 API 密钥、编程智能体 CLI 与本地媒体组件",
+                "Interface language, theme, encrypted API keys, coding agent CLIs, and local media binaries",
+              )}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="cut-btn-ghost p-1.5"
-            aria-label="Close settings"
+            aria-label={l("关闭设置", "Close settings")}
           >
             <X size={16} />
           </button>
@@ -170,23 +188,98 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
           {loading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-[12.5px]">
               <SpinnerGap size={16} className="animate-spin" />
-              <span style={{ color: "var(--cut-text-secondary)" }}>Loading configuration…</span>
+              <span style={{ color: "var(--cut-text-secondary)" }}>
+                {l("正在加载配置…", "Loading configuration…")}
+              </span>
             </div>
           ) : (
             <>
+              {/* Interface Language */}
+              <section className="space-y-2">
+                <div
+                  className="flex items-center gap-1.5 text-[11.5px] font-medium uppercase tracking-wider"
+                  style={{ color: "var(--cut-text-secondary)" }}
+                >
+                  <Globe size={13} />
+                  {l("界面语言", "Interface Language")}
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      {
+                        id: "zh-CN" as const,
+                        label: "简体中文",
+                        desc: "全量中文界面与 Studio 动效工作台（默认）",
+                      },
+                      {
+                        id: "en" as const,
+                        label: "English",
+                        desc: "Full English workspace & HyperFrames Studio",
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = locale === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`settings-locale-${opt.id}`}
+                        onClick={() => handleLocaleSelect(opt.id)}
+                        className="text-left p-3 rounded-lg transition-colors"
+                        style={{
+                          background: active ? "var(--cut-surface2)" : "var(--cut-bg)",
+                          border: `1px solid ${
+                            active ? "var(--cut-border-light)" : "var(--cut-border)"
+                          }`,
+                        }}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span
+                            className="text-[12.5px] font-medium"
+                            style={{ color: "var(--cut-heading)" }}
+                          >
+                            {opt.label}
+                          </span>
+                          {active && (
+                            <span
+                              className="w-2 h-2 rounded-full"
+                              style={{ background: "var(--cut-accent-green)" }}
+                            />
+                          )}
+                        </div>
+                        <div
+                          className="text-[11px] mt-0.5"
+                          style={{ color: "var(--cut-text-secondary)" }}
+                        >
+                          {opt.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
               {/* Theme selector */}
               <section className="space-y-2">
                 <div
                   className="text-[11.5px] font-medium uppercase tracking-wider"
                   style={{ color: "var(--cut-text-secondary)" }}
                 >
-                  Appearance
+                  {l("外观主题", "Appearance")}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   {(
                     [
-                      { id: "dark", label: "Dark Studio", desc: "#0a0a0a neutral obsidian" },
-                      { id: "paper", label: "Warm Paper", desc: "#f6f5f1 editorial light" },
+                      {
+                        id: "dark",
+                        label: l("深色工作台", "Dark Studio"),
+                        desc: l("#0a0a0a 黑曜石暗色", "#0a0a0a neutral obsidian"),
+                      },
+                      {
+                        id: "paper",
+                        label: l("暖白纸张", "Warm Paper"),
+                        desc: l("#f6f5f1 编辑部暖白", "#f6f5f1 editorial light"),
+                      },
                     ] as const
                   ).map((opt) => {
                     const active = theme === opt.id;
@@ -237,14 +330,14 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                     style={{ color: "var(--cut-text-secondary)" }}
                   >
                     <Key size={13} />
-                    Encrypted Provider Keys (AES-256-GCM)
+                    {l("加密模型密钥（AES-256-GCM）", "Encrypted Provider Keys (AES-256-GCM)")}
                   </div>
                   {savedNotice && (
                     <span
                       className="text-[11px] cut-mono"
                       style={{ color: "var(--cut-accent-green)" }}
                     >
-                      Saved securely
+                      {l("已安全保存", "Saved securely")}
                     </span>
                   )}
                 </div>
@@ -254,7 +347,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                     [
                       {
                         field: "anthropicApiKey",
-                        label: "Anthropic API Key",
+                        label: l("Anthropic API 密钥", "Anthropic API Key"),
                         isSet: settings?.anthropicApiKeySet,
                         value: anthropicKey,
                         onChange: setAnthropicKey,
@@ -262,7 +355,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                       },
                       {
                         field: "openaiApiKey",
-                        label: "OpenAI API Key",
+                        label: l("OpenAI API 密钥", "OpenAI API Key"),
                         isSet: settings?.openaiApiKeySet,
                         value: openaiKey,
                         onChange: setOpenaiKey,
@@ -270,7 +363,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                       },
                       {
                         field: "geminiApiKey",
-                        label: "Gemini API Key",
+                        label: l("Gemini API 密钥", "Gemini API Key"),
                         isSet: settings?.geminiApiKeySet,
                         value: geminiKey,
                         onChange: setGeminiKey,
@@ -278,11 +371,11 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                       },
                       {
                         field: "heygenApiKey",
-                        label: "HeyGen API Key (Optional)",
+                        label: l("HeyGen API 密钥（可选）", "HeyGen API Key (Optional)"),
                         isSet: settings?.heygenApiKeySet,
                         value: heygenKey,
                         onChange: setHeygenKey,
-                        placeholder: "Optional avatar/TTS key…",
+                        placeholder: l("可选数字人/配音密钥…", "Optional avatar/TTS key…"),
                       },
                     ] as const
                   ).map((k) => (
@@ -304,30 +397,30 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                         {k.isSet ? (
                           <div className="flex items-center gap-1.5">
                             <span
-                              className="text-[10px] cut-mono px-1.5 py-0.5 rounded"
+                              className="text-[10px] cut-mono px-1.5 py-0.5 rounded whitespace-nowrap"
                               style={{
                                 background: "var(--cut-accent-green-light)",
                                 border: "1px solid var(--cut-accent-green-border)",
                                 color: "var(--cut-accent-green)",
                               }}
                             >
-                              Configured
+                              {l("已配置", "Configured")}
                             </span>
                             <button
                               type="button"
                               onClick={() => void handleClearKey(k.field)}
-                              className="text-[10.5px] hover:underline"
+                              className="text-[10.5px] hover:underline whitespace-nowrap"
                               style={{ color: "var(--cut-text-tertiary)" }}
                             >
-                              Clear
+                              {l("清除", "Clear")}
                             </button>
                           </div>
                         ) : (
                           <span
-                            className="text-[10px] cut-mono"
+                            className="text-[10px] cut-mono whitespace-nowrap"
                             style={{ color: "var(--cut-text-tertiary)" }}
                           >
-                            Not set
+                            {l("未配置", "Not set")}
                           </span>
                         )}
                       </div>
@@ -335,7 +428,11 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                         type="password"
                         value={k.value}
                         onChange={(e) => k.onChange(e.target.value)}
-                        placeholder={k.isSet ? "Enter new key to replace…" : k.placeholder}
+                        placeholder={
+                          k.isSet
+                            ? l("输入新密钥以替换…", "Enter new key to replace…")
+                            : k.placeholder
+                        }
                         className="cut-input w-full h-8 px-2.5 text-[12px] cut-mono"
                       />
                     </div>
@@ -352,7 +449,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                     }}
                   >
                     <WarningCircle size={14} />
-                    <span>{error}</span>
+                    <span>{localizeServerError(error, locale)}</span>
                   </div>
                 )}
 
@@ -360,10 +457,10 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                   <button
                     type="submit"
                     disabled={saving}
-                    className="cut-btn-primary h-8 px-3.5 text-[12px] inline-flex items-center gap-1.5"
+                    className="cut-btn-primary h-8 px-3.5 text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
                     {saving && <SpinnerGap size={13} className="animate-spin" />}
-                    Save Keys
+                    {l("保存密钥与偏好", "Save Keys")}
                   </button>
                 </div>
               </form>
@@ -374,7 +471,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                   className="text-[11.5px] font-medium uppercase tracking-wider"
                   style={{ color: "var(--cut-text-secondary)" }}
                 >
-                  Coding Agent Providers
+                  {l("编程智能体后端", "Coding Agent Providers")}
                 </div>
                 <div
                   className="rounded-lg overflow-hidden divide-y"
@@ -406,7 +503,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                             className="text-[12.5px] font-medium"
                             style={{ color: "var(--cut-heading)" }}
                           >
-                            {agent.name}
+                            {localizeProviderFullName(agent, locale)}
                           </span>
                           {agent.version && (
                             <span
@@ -421,7 +518,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                           className="text-[11px] mt-0.5 truncate"
                           style={{ color: "var(--cut-text-secondary)" }}
                         >
-                          {agent.authDetail}
+                          {localizeAgentAuthDetail(agent.authDetail, locale)}
                         </div>
                       </div>
 
@@ -432,22 +529,24 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                             onClose();
                             onOpenTerminal();
                           }}
-                          className="cut-btn-secondary h-7 px-2.5 text-[11px] inline-flex items-center gap-1.5 shrink-0"
+                          className="cut-btn-secondary h-7 px-2.5 text-[11px] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
                         >
                           <TerminalWindow size={13} />
-                          {agent.installed ? "Open Terminal to Login" : "Open Terminal"}
+                          {agent.installed
+                            ? l("打开终端登录", "Open Terminal to Login")
+                            : l("打开终端", "Open Terminal")}
                         </button>
                       )}
                       {agent.authenticated && (
                         <span
-                          className="text-[10.5px] cut-mono px-2 py-0.5 rounded shrink-0"
+                          className="text-[10.5px] cut-mono px-2 py-0.5 rounded shrink-0 whitespace-nowrap"
                           style={{
                             background: "var(--cut-accent-green-light)",
                             border: "1px solid var(--cut-accent-green-border)",
                             color: "var(--cut-accent-green)",
                           }}
                         >
-                          Ready
+                          {l("已就绪", "Ready")}
                         </span>
                       )}
                     </div>
@@ -463,16 +562,16 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                     style={{ color: "var(--cut-text-secondary)" }}
                   >
                     <Wrench size={13} />
-                    Media Pipeline Health Center
+                    {l("媒体流水线健康中心", "Media Pipeline Health Center")}
                   </div>
                   <button
                     type="button"
                     disabled={probing}
                     onClick={() => void handleRefreshProbe()}
-                    className="cut-btn-ghost h-6 px-2 text-[11px] inline-flex items-center gap-1"
+                    className="cut-btn-ghost h-6 px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     <ArrowsClockwise size={12} className={probing ? "animate-spin" : ""} />
-                    Refresh
+                    {l("重新检测", "Refresh")}
                   </button>
                 </div>
 
@@ -525,6 +624,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                     }}
                   >
                     {aiMedia.map((item) => {
+                      const loc = localizeMediaHealthItem(item, locale);
                       const color =
                         item.status === "ready"
                           ? "var(--cut-accent-green)"
@@ -552,20 +652,20 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-[12px] font-medium" style={{ color: "var(--cut-heading)" }}>
-                                {item.label}
+                                {loc.label}
                               </span>
                               <span
-                                className="text-[10px] cut-mono px-1.5 py-0.2 rounded capitalize"
+                                className="text-[10px] cut-mono px-1.5 py-0.2 rounded capitalize whitespace-nowrap"
                                 style={{ background: bg, border: `1px solid ${border}`, color }}
                               >
-                                {item.status === "missing" ? "not installed" : item.status}
+                                {loc.statusLabel}
                               </span>
                             </div>
                             <div
                               className="text-[10.5px] truncate mt-0.5"
                               style={{ color: "var(--cut-text-secondary)" }}
                             >
-                              {item.detail}
+                              {loc.detail}
                             </div>
                           </div>
                           {item.status !== "ready" && onOpenTerminal && (
@@ -575,10 +675,10 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                                 onClose();
                                 onOpenTerminal();
                               }}
-                              className="cut-btn-secondary h-6 px-2 text-[10.5px] inline-flex items-center gap-1 shrink-0"
+                              className="cut-btn-secondary h-6 px-2 text-[10.5px] inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                             >
                               <TerminalWindow size={11} />
-                              Install
+                              {l("安装", "Install")}
                             </button>
                           )}
                         </div>
@@ -591,6 +691,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                 {cloudMedia.length > 0 && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {cloudMedia.map((item) => {
+                      const loc = localizeMediaHealthItem(item, locale);
                       const ok = item.status === "ready";
                       return (
                         <div
@@ -603,7 +704,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span className="text-[10.5px] font-medium truncate" style={{ color: "var(--cut-text)" }}>
-                              {item.label}
+                              {loc.label}
                             </span>
                             <span
                               className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -613,7 +714,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                             />
                           </div>
                           <div className="text-[10px] cut-mono" style={{ color: "var(--cut-text-tertiary)" }}>
-                            {ok ? "configured" : "optional"}
+                            {loc.statusLabel}
                           </div>
                         </div>
                       );

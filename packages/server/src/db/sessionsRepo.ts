@@ -1,3 +1,4 @@
+import { isSandboxEnabled } from "@cut/agent-bridge";
 import type { Database } from "bun:sqlite";
 import type {
   AgentProviderId,
@@ -292,7 +293,7 @@ export class SessionsRepo {
         id,
         input.projectId,
         input.title ?? "New Session",
-        input.agentId ?? "sandbox",
+        input.agentId ?? (isSandboxEnabled() ? "sandbox" : "claude"),
         input.model ?? "default",
         input.permissionMode ?? "auto",
         input.thinkingEffort ?? "medium",
@@ -307,6 +308,14 @@ export class SessionsRepo {
     const existing = this.getById(sessionId);
     if (!existing) return null;
     const updatedAt = Date.now();
+    const nextAgentId = patch.agentId ?? existing.agentId;
+    const agentChanged = patch.agentId !== undefined && patch.agentId !== existing.agentId;
+    const nextCliSessionId =
+      patch.cliSessionId !== undefined
+        ? patch.cliSessionId
+        : agentChanged
+          ? null
+          : (existing.cliSessionId ?? null);
     this.db
       .query(
         `UPDATE chat_sessions
@@ -323,11 +332,11 @@ export class SessionsRepo {
       )
       .run(
         patch.title ?? existing.title,
-        patch.agentId ?? existing.agentId,
+        nextAgentId,
         patch.model ?? existing.model,
         patch.permissionMode ?? existing.permissionMode,
         patch.thinkingEffort ?? existing.thinkingEffort,
-        patch.cliSessionId !== undefined ? patch.cliSessionId : (existing.cliSessionId ?? null),
+        nextCliSessionId,
         JSON.stringify(patch.activeSkills ?? existing.activeSkills),
         (patch.isRunning ?? existing.isRunning) ? 1 : 0,
         updatedAt,

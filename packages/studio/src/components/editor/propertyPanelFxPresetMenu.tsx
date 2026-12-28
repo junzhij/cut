@@ -142,8 +142,7 @@ export function FxPresetMenu({
               <span className="block truncate font-mono text-[9px] text-panel-text-2">
                 <span className="hf-fx-preset-name">{preset.label}</span>
                 <span className="hf-fx-preset-count">
-                  {" · "}
-                  {preset.nodes.length} effect{preset.nodes.length === 1 ? "" : "s"}
+                  {` · ${preset.nodes.length} effect${preset.nodes.length === 1 ? "" : "s"}`}
                 </span>
               </span>
               {/* Hovering a preset plays it, and playing is otherwise invisible:

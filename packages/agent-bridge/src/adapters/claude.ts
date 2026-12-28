@@ -1,6 +1,11 @@
 import type { AgentStatusInfo, TurnUsage } from "@cut/shared";
 import { probeClaudeStatus, resolveBinaryPath } from "../probe.js";
-import type { AgentExecutionContext, AgentTurnResult, CodingAgentAdapter } from "../types.js";
+import type {
+  AgentExecutionContext,
+  AgentTurnResult,
+  CodingAgentAdapter,
+  ProbeAgentOptions,
+} from "../types.js";
 
 const AUTO_ALLOWED_TOOLS = [
   "Read",
@@ -17,6 +22,52 @@ const AUTO_ALLOWED_TOOLS = [
   "Bash(ls:*)",
 ].join(",");
 
+const CLAUDE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidClaudeSessionId(id: string | null | undefined): id is string {
+  return typeof id === "string" && CLAUDE_UUID_RE.test(id.trim());
+}
+
+export function extractClaudeResultError(
+  event: Record<string, unknown>,
+  stderrText = "",
+): string {
+  const cleanStderr = stderrText.trim();
+  let primary = "";
+
+  if (typeof event.result === "string" && event.result.trim()) {
+    primary = event.result.trim();
+  } else if (Array.isArray(event.errors) && event.errors.length > 0) {
+    const parts = event.errors
+      .map((item) => {
+        if (typeof item === "string") return item.trim();
+        if (isRecord(item) && typeof item.message === "string") return item.message.trim();
+        try {
+          return JSON.stringify(item);
+        } catch {
+          return String(item);
+        }
+      })
+      .filter(Boolean);
+    if (parts.length > 0) primary = parts.join("; ");
+  } else if (typeof event.error === "string" && event.error.trim()) {
+    primary = event.error.trim();
+  } else if (isRecord(event.error) && typeof event.error.message === "string" && event.error.message.trim()) {
+    primary = event.error.message.trim();
+  } else if (typeof event.subtype === "string" && event.subtype.trim()) {
+    primary = `Claude Code execution failed (${event.subtype.trim()})`;
+  }
+
+  if (!primary) {
+    return cleanStderr || "Claude Code execution failed";
+  }
+  if (cleanStderr && !primary.includes(cleanStderr)) {
+    const compactStderr = cleanStderr.length > 400 ? `${cleanStderr.slice(0, 397)}...` : cleanStderr;
+    return `${primary} (${compactStderr})`;
+  }
+  return primary;
+}
+
 export function buildClaudeArgs(ctx: AgentExecutionContext): string[] {
   const args = [
     "-p",
@@ -29,8 +80,8 @@ export function buildClaudeArgs(ctx: AgentExecutionContext): string[] {
     ctx.mcpConfigPath,
   ];
 
-  if (ctx.session.cliSessionId) {
-    args.push("--resume", ctx.session.cliSessionId);
+  if (isValidClaudeSessionId(ctx.session.cliSessionId)) {
+    args.push("--resume", ctx.session.cliSessionId.trim());
   }
   if (ctx.session.model && ctx.session.model !== "default") {
     args.push("--model", ctx.session.model);
@@ -94,8 +145,8 @@ function terminateProcessGracefully(proc: ReturnType<typeof Bun.spawn>): void {
 export class ClaudeAdapter implements CodingAgentAdapter {
   readonly id = "claude" as const;
 
-  async probeStatus(): Promise<AgentStatusInfo> {
-    return probeClaudeStatus();
+  async probeStatus(options?: ProbeAgentOptions): Promise<AgentStatusInfo> {
+    return probeClaudeStatus(options);
   }
 
   async runTurn(ctx: AgentExecutionContext): Promise<AgentTurnResult> {
@@ -128,9 +179,11 @@ export class ClaudeAdapter implements CodingAgentAdapter {
     };
     ctx.abortSignal.addEventListener("abort", onAbort, { once: true });
 
-    let cliSessionId: string | null | undefined = ctx.session.cliSessionId;
+    let cliSessionId: string | null | undefined = isValidClaudeSessionId(ctx.session.cliSessionId)
+      ? ctx.session.cliSessionId.trim()
+      : null;
     let usage: TurnUsage | null = null;
-    let resultError: string | null = null;
+    let resultEvent: Record<string, unknown> | null = null;
     let sawStreamDeltas = false;
     const stderrChunks: string[] = [];
 
@@ -166,7 +219,11 @@ export class ClaudeAdapter implements CodingAgentAdapter {
       const eventType = typeof event.type === "string" ? event.type : "";
 
       if (typeof event.session_id === "string" && event.session_id) {
-        cliSessionId = event.session_id;
+        const nextId = event.session_id.trim();
+        if (nextId && nextId !== cliSessionId) {
+          cliSessionId = nextId;
+          ctx.onCliSessionId?.(nextId);
+        }
       }
 
       if (eventType === "stream_event" && isRecord(event.event)) {
@@ -286,8 +343,7 @@ export class ClaudeAdapter implements CodingAgentAdapter {
           usage = { inputTokens, outputTokens, costUsd };
         }
         if (event.is_error === true) {
-          resultError =
-            typeof event.result === "string" ? event.result : "Claude Code execution failed";
+          resultEvent = event;
         }
         // Close stdin once final result arrives so process exits cleanly
         try {
@@ -339,14 +395,14 @@ export class ClaudeAdapter implements CodingAgentAdapter {
       }
 
       const [exitCode] = await Promise.all([proc.exited, stderrPromise]);
+      const stderrText = stderrChunks.join("").trim();
       if (ctx.abortSignal.aborted) {
         throw new DOMException("Turn aborted", "AbortError");
       }
-      if (resultError) {
-        throw new Error(resultError);
+      if (resultEvent) {
+        throw new Error(extractClaudeResultError(resultEvent, stderrText));
       }
       if (exitCode !== 0) {
-        const stderrText = stderrChunks.join("").trim();
         throw new Error(stderrText || `Claude Code exited with code ${exitCode}`);
       }
 

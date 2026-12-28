@@ -15,17 +15,19 @@ import type {
   QueuedTurnItem,
   SkillInfo,
 } from "@cut/shared";
+import { AntigravityAcpAdapter } from "./adapters/antigravity.js";
 import { ClaudeAdapter } from "./adapters/claude.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import { OpenCodeAdapter } from "./adapters/opencode.js";
 import { SandboxAdapter } from "./adapters/sandbox.js";
-import { probeAllAgents } from "./probe.js";
+import { isSandboxEnabled, probeAllAgents } from "./probe.js";
 import { buildAgentPrompt } from "./promptBuilder.js";
 import type {
   AgentOrchestratorOptions,
   CodingAgentAdapter,
   EnqueueOrRunResult,
   OrchestratorSendInput,
+  ProbeAgentOptions,
   ProjectExecutionContext,
 } from "./types.js";
 
@@ -68,13 +70,23 @@ export class AgentOrchestrator {
     this.options = options;
     this.adapters = new Map<AgentProviderId, CodingAgentAdapter>([
       ["sandbox", options.adapters?.sandbox ?? new SandboxAdapter()],
+      ["antigravity", options.adapters?.antigravity ?? new AntigravityAcpAdapter()],
       ["claude", options.adapters?.claude ?? new ClaudeAdapter()],
       ["codex", options.adapters?.codex ?? new CodexAdapter()],
       ["opencode", options.adapters?.opencode ?? new OpenCodeAdapter()],
     ]);
   }
 
+  isSandboxAllowed(): boolean {
+    return this.options.enableSandbox ?? isSandboxEnabled();
+  }
+
   getAdapter(id: AgentProviderId): CodingAgentAdapter {
+    if (id === "sandbox" && !this.isSandboxAllowed()) {
+      throw new Error(
+        "Cut Sandbox is only available in development mode (start with bun run dev or set CUT_ENABLE_SANDBOX=1).",
+      );
+    }
     const adapter = this.adapters.get(id);
     if (!adapter) {
       throw new Error(`Unknown agent provider: ${id}`);
@@ -82,14 +94,23 @@ export class AgentOrchestrator {
     return adapter;
   }
 
-  async probeAgents(): Promise<AgentStatusInfo[]> {
-    const list = await Promise.all([
-      this.getAdapter("sandbox").probeStatus(),
-      this.getAdapter("claude").probeStatus(),
-      this.getAdapter("codex").probeStatus(),
-      this.getAdapter("opencode").probeStatus(),
-    ]);
-    return list.length > 0 ? list : probeAllAgents();
+  async probeAgents(options: ProbeAgentOptions = {}): Promise<AgentStatusInfo[]> {
+    const includeSandbox = this.isSandboxAllowed();
+    const probeOpts: ProbeAgentOptions = {
+      forceRefresh: options.forceRefresh,
+      envOverrides: options.envOverrides ?? this.options.getEnvOverrides?.(),
+    };
+    const probes = [
+      this.getAdapter("antigravity").probeStatus(probeOpts),
+      this.getAdapter("claude").probeStatus(probeOpts),
+      this.getAdapter("codex").probeStatus(probeOpts),
+      this.getAdapter("opencode").probeStatus(probeOpts),
+    ];
+    if (includeSandbox) {
+      probes.unshift(this.getAdapter("sandbox").probeStatus(probeOpts));
+    }
+    const list = await Promise.all(probes);
+    return list.length > 0 ? list : probeAllAgents({ ...probeOpts, includeSandbox });
   }
 
   isRunning(sessionId: string): boolean {
@@ -213,9 +234,19 @@ export class AgentOrchestrator {
       }
 
       // Apply optional session configuration overrides
+      const targetAgentId = input.agentId ?? session.agentId;
+      if (targetAgentId === "sandbox" && !this.isSandboxAllowed()) {
+        throw new Error(
+          "Cut Sandbox is only available in development mode (start with bun run dev or set CUT_ENABLE_SANDBOX=1).",
+        );
+      }
+
       const sessionPatch: Partial<ChatSession> = {};
       if (input.agentId && input.agentId !== session.agentId) {
         sessionPatch.agentId = input.agentId;
+        sessionPatch.cliSessionId = null;
+      } else if (targetAgentId !== "sandbox" && session.cliSessionId?.startsWith("sandbox-")) {
+        sessionPatch.cliSessionId = null;
       }
       if (input.model && input.model !== session.model) {
         sessionPatch.model = input.model;
@@ -344,6 +375,7 @@ export class AgentOrchestrator {
     const turnId = crypto.randomUUID();
     const abortController = new AbortController();
     let emitQueue: Promise<unknown> = Promise.resolve();
+    let cliSessionPersistQueue: Promise<unknown> = Promise.resolve();
     const unresolvedPermissionIds = new Set<string>();
     let shouldDrainOnSettle = false;
 
@@ -370,6 +402,13 @@ export class AgentOrchestrator {
         const pendingEdits: PendingVideoEdit[] = input.pendingEdits ?? [];
         const mentions = input.mentions ?? [];
         const skillsCatalog: SkillInfo[] = (await this.options.getSkills?.()) ?? [];
+
+        // Fetch prior conversation history BEFORE creating the current turn when CLI native resume
+        // is unavailable (e.g. first turn after an interrupted turn or after switching agent providers).
+        const conversationHistory =
+          !session.cliSessionId && this.options.store.getConversationHistory
+            ? await this.options.store.getConversationHistory(session.id, 8)
+            : undefined;
 
         preSnapshotOid = this.options.snapshots
           ? await this.options.snapshots.capturePreTurnSnapshot(
@@ -422,6 +461,7 @@ export class AgentOrchestrator {
           skillsCatalog,
           playheadTime: input.playheadTime ?? projectCtx.playhead,
           compositionPath: input.compositionPath ?? projectCtx.compositionPath,
+          conversationHistory,
         });
 
         const adapter = this.getAdapter(session.agentId);
@@ -500,6 +540,21 @@ export class AgentOrchestrator {
               )
           : undefined;
 
+        let persistedCliSessionId: string | null = session.cliSessionId ?? null;
+        const persistCliSessionId = (nextId: string) => {
+          const clean = nextId.trim();
+          if (!clean || clean === persistedCliSessionId) return;
+          persistedCliSessionId = clean;
+          cliSessionPersistQueue = cliSessionPersistQueue
+            .then(() =>
+              this.options.store.updateSession(session.id, {
+                cliSessionId: clean,
+                updatedAt: Date.now(),
+              }),
+            )
+            .catch(() => {});
+        };
+
         const envOverrides = this.options.getEnvOverrides?.();
         const result = await adapter.runTurn({
           projectId: session.projectId,
@@ -518,15 +573,14 @@ export class AgentOrchestrator {
           invokeMcpTool,
           requestPermission,
           emit: enqueueEmit,
+          onCliSessionId: persistCliSessionId,
         });
 
         await emitQueue;
-
-        if (result.cliSessionId && result.cliSessionId !== session.cliSessionId) {
-          await this.options.store.updateSession(session.id, {
-            cliSessionId: result.cliSessionId,
-          });
+        if (result.cliSessionId && result.cliSessionId !== persistedCliSessionId) {
+          persistCliSessionId(result.cliSessionId);
         }
+        await cliSessionPersistQueue;
 
         if (this.options.snapshots) {
           const snap = await this.options.snapshots.capturePostTurnSnapshot(
@@ -572,6 +626,7 @@ export class AgentOrchestrator {
         });
       } catch (err) {
         await emitQueue;
+        await cliSessionPersistQueue;
 
         const isAborted =
           abortController.signal.aborted ||

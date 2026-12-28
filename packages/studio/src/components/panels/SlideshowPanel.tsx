@@ -19,6 +19,7 @@ import {
   BranchTree,
   HotspotTool,
 } from "./SlideshowSubPanels";
+import { useStudioLocale } from "../../i18n/studioLocale";
 
 // Re-export pure helpers so the test file can import from "./SlideshowPanel".
 export {
@@ -182,6 +183,7 @@ export function SlideshowPanel({
   onPersist,
   onPersistNotes,
 }: SlideshowPanelProps) {
+  const locale = useStudioLocale();
   const [manifest, setManifest] = useState<SlideshowManifest>(() => {
     if (baseline?.draft) return baseline.draft.manifest;
     if (!compHtml) return { slides: [] };
@@ -492,7 +494,9 @@ export function SlideshowPanel({
         expanded={expandedSections.has("slides")}
         onToggle={() => toggleSection("slides")}
       >
-        Slides ({manifest.slides.length})
+        {locale === "zh-CN"
+          ? `幻灯片 (${manifest.slides.length})`
+          : `Slides (${manifest.slides.length})`}
       </SectionHeader>
       {expandedSections.has("slides") && (
         <div className="py-1">
@@ -539,7 +543,9 @@ export function SlideshowPanel({
         expanded={expandedSections.has("branches")}
         onToggle={() => toggleSection("branches")}
       >
-        Branches ({sequences.length})
+        {locale === "zh-CN"
+          ? `分支 (${sequences.length})`
+          : `Branches (${sequences.length})`}
       </SectionHeader>
       {expandedSections.has("branches") && (
         <BranchTree

@@ -1,4 +1,4 @@
-import type { ToolRehearsalMode } from "@cut/shared";
+import type { CutLocale, ToolRehearsalMode } from "@cut/shared";
 import type { RehearsalDescriptor } from "./rehearsalDescriptor";
 
 const CHANNEL_NAME = "cut-studio-sync";
@@ -7,6 +7,12 @@ interface PlayheadSyncMessage {
   type: "seek";
   projectId: string;
   time: number;
+  senderId: string;
+}
+
+interface LocaleSyncMessage {
+  type: "locale";
+  locale: CutLocale;
   senderId: string;
 }
 
@@ -97,6 +103,35 @@ function getChannel(): SyncChannelLike | null {
     }
   }
   return sharedChannel;
+}
+
+export function broadcastLocaleChange(locale: CutLocale): void {
+  const ch = getChannel();
+  if (!ch) return;
+  const msg: LocaleSyncMessage = {
+    type: "locale",
+    locale,
+    senderId: SENDER_ID,
+  };
+  try {
+    ch.postMessage(msg);
+  } catch {
+    // ignore channel errors
+  }
+}
+
+export function subscribeLocaleSync(onLocale: (locale: CutLocale) => void): () => void {
+  const ch = getChannel();
+  if (!ch) return () => {};
+  const handler = (ev: MessageEvent) => {
+    const data = ev.data as Partial<LocaleSyncMessage> | null;
+    if (!data || data.type !== "locale" || data.senderId === SENDER_ID) return;
+    if (data.locale === "zh-CN" || data.locale === "en") {
+      onLocale(data.locale);
+    }
+  };
+  ch.addEventListener("message", handler);
+  return () => ch.removeEventListener("message", handler);
 }
 
 export function broadcastPlayheadSeek(projectId: string, time: number): void {

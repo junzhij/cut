@@ -18,9 +18,14 @@ export const useCropPresetBarStore = create<CropPresetBarState>((set) => ({
   close: () => set({ openFor: null }),
 }));
 
-export function isCropBarTarget(element: Element, target: CropPresetBarTarget | null): boolean {
+export function isCropBarTarget(
+  element: Element,
+  target: CropPresetBarTarget | null,
+  fallback?: CropPresetBarTarget,
+): boolean {
   if (!target) return false;
-  const hfId = element.getAttribute("data-hf-id");
+  const hfId = element.getAttribute("data-hf-id") || fallback?.hfId;
   if (target.hfId && hfId) return target.hfId === hfId;
-  return Boolean(target.id) && element.id === target.id;
+  const id = element.id || fallback?.id;
+  return Boolean(target.id) && id === target.id;
 }

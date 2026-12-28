@@ -1,3 +1,5 @@
+import type { CutLocale } from "@cut/shared";
+
 export interface RehearsalTargetBox {
   x: number;
   y: number;
@@ -507,4 +509,100 @@ export function buildRehearsalDescriptor(
         chips: [],
       };
   }
+}
+
+export function localizeRehearsalVerb(
+  toolName: string,
+  fallbackVerb: string,
+  locale: CutLocale,
+): string {
+  if (locale !== "zh-CN") return fallbackVerb;
+  switch (toolName) {
+    case "studio_set_text":
+      return "修改文字";
+    case "studio_set_style":
+      return "修改样式";
+    case "studio_transform":
+      return "位置与变换";
+    case "studio_select":
+      return "选中元素";
+    case "studio_seek":
+      return "跳转播放头";
+    case "studio_add_animation":
+      return "添加动效";
+    case "studio_update_animation":
+      return "调整动效";
+    case "studio_add_keyframe":
+      return "添加关键帧";
+    case "studio_delete_animation":
+      return "移除动效";
+    default:
+      return fallbackVerb;
+  }
+}
+
+export function localizeRehearsalTargetLabel(label: string, locale: CutLocale): string {
+  if (locale !== "zh-CN") return label;
+  if (label === "Timeline") return "时间轴";
+  if (label === "element") return "元素";
+  return label;
+}
+
+export function localizeRehearsalChipLabel(label: string, locale: CutLocale): string {
+  if (locale !== "zh-CN") return label;
+  const map: Record<string, string> = {
+    text: "文本",
+    move: "位移",
+    size: "尺寸",
+    rotate: "旋转",
+    target: "目标",
+    time: "时间",
+    gsap: "动效",
+    dur: "时长",
+    ease: "缓动",
+    at: "起点",
+    kf: "关键帧",
+    remove: "移除",
+  };
+  return map[label] ?? label;
+}
+
+export function localizeRehearsalSummary(desc: RehearsalDescriptor, locale: CutLocale): string {
+  if (locale !== "zh-CN") return desc.summary;
+  const target = localizeRehearsalTargetLabel(desc.targetLabel, locale);
+  switch (desc.toolName) {
+    case "studio_select":
+      return `选中 ${target}${desc.target?.tagName ? ` <${desc.target.tagName}>` : ""}`;
+    case "studio_seek":
+      if (desc.seek) {
+        return `播放头 ${desc.seek.fromTime.toFixed(2)}s → ${desc.seek.toTime.toFixed(2)}s`;
+      }
+      return desc.summary;
+    case "studio_set_style":
+      return desc.summary.endsWith(" style") ? `${target} 样式` : desc.summary;
+    case "studio_transform":
+      return desc.summary.endsWith("→ transform") ? `${target} → 几何变换` : desc.summary;
+    case "studio_update_animation":
+      return desc.summary.endsWith("· motion")
+        ? `${target} · 调整动效`
+        : desc.summary
+            .replace(/\bdur /g, "时长 ")
+            .replace(/\bease /g, "缓动 ")
+            .replace(/\bat /g, "起点 ");
+    case "studio_add_keyframe":
+      return desc.summary.replace("· KF @ ", "· 关键帧 @ ");
+    case "studio_delete_animation":
+      return `移除 ${target} 上的动效`;
+    default:
+      return desc.summary;
+  }
+}
+
+export function localizeRehearsalTelemetryLabel(label: string, locale: CutLocale): string {
+  if (locale !== "zh-CN") return label;
+  const lower = label.toLowerCase();
+  if (lower.includes("scan") || lower.includes("look")) return "正在扫描画布";
+  if (lower.includes("inspect")) return "正在检视元素";
+  if (lower.includes("frame") || lower.includes("captur")) return "正在截取画面";
+  return label;
 }

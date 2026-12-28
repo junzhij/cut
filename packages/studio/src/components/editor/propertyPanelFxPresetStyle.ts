@@ -37,24 +37,26 @@ export interface FxPresetStyle {
   family?: string;
 }
 
+const CJK_FALLBACK = '"PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei"';
+
 /** Faces that ship with macOS and/or Windows, grouped by what they read as. */
 const FACE = {
   /** Narrow industrial caps — signage, stencils, equipment panels. */
-  condensed: '"Haettenschweiler", "Arial Narrow", Impact, sans-serif',
+  condensed: `"Haettenschweiler", "Arial Narrow", Impact, ${CJK_FALLBACK}, sans-serif`,
   /** Geometric and mechanical; reads as a machine rather than a voice. */
-  geometric: '"Futura", "Century Gothic", "Avenir Next", sans-serif',
+  geometric: `"Futura", "Century Gothic", "Avenir Next", ${CJK_FALLBACK}, sans-serif`,
   /** Typewriter — struck, worn, slightly irregular. */
-  typewriter: '"American Typewriter", "Courier New", Courier, monospace',
+  typewriter: `"American Typewriter", "Courier New", Courier, ${CJK_FALLBACK}, monospace`,
   /** High-contrast editorial serif; broadcast and print authority. */
-  editorial: '"Didot", "Bodoni 72", "Playfair Display", Georgia, serif',
+  editorial: `"Didot", "Bodoni 72", "Playfair Display", Georgia, ${CJK_FALLBACK}, serif`,
   /** Old-style serif with real warmth — books, not headlines. */
-  bookish: '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
+  bookish: `"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, ${CJK_FALLBACK}, serif`,
   /** Display face with no restraint at all. Theatrical, and a bit absurd. */
-  theatrical: '"Luminari", "Papyrus", "Comic Sans MS", fantasy',
+  theatrical: `"Luminari", "Papyrus", "Comic Sans MS", ${CJK_FALLBACK}, fantasy`,
   /** Engraved caps — plaques, institutions, things bolted to walls. */
-  engraved: '"Copperplate", "Optima", "Perpetua Titling MT", serif',
+  engraved: `"Copperplate", "Optima", "Perpetua Titling MT", ${CJK_FALLBACK}, serif`,
   /** Terminal type: fixed, plain, no personality of its own. */
-  terminal: '"SF Mono", Consolas, Menlo, ui-monospace, monospace',
+  terminal: `"SF Mono", Consolas, Menlo, ${CJK_FALLBACK}, ui-monospace, monospace`,
 } as const;
 
 /** Plain, and what any preset without its own entry gets. */

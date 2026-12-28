@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentProviderId, PermissionMode, ThinkingEffort } from "@cut/shared";
+import type {
+  AgentModelInfo,
+  AgentModelSource,
+  AgentProviderId,
+  PermissionMode,
+  ThinkingEffort,
+} from "@cut/shared";
 import {
   AppWindow,
+  ArrowsClockwise,
   ArrowSquareOut,
   CaretDown,
+  CaretRight,
   Check,
   Cursor,
   Lightning,
@@ -13,6 +21,16 @@ import {
   Sparkle,
   TerminalWindow,
 } from "@phosphor-icons/react";
+import {
+  isImeComposing,
+  localizeAgentAuthDetail,
+  localizeModelDescription,
+  localizeModelLabel,
+  localizeProviderFullName,
+  localizeProviderShortName,
+  localizeSkillDescription,
+  useI18n,
+} from "../../lib/i18n";
 import { useProjectStore } from "../../stores/projectStore";
 import {
   REHEARSAL_DELAY_PRESETS,
@@ -23,30 +41,32 @@ import {
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
 
-const EFFORT_OPTIONS: Array<{ id: ThinkingEffort; label: string }> = [
-  { id: "low", label: "Low" },
-  { id: "medium", label: "Med" },
-  { id: "high", label: "High" },
-];
+function formatTokenCount(tokens?: number): string | null {
+  if (!tokens || !Number.isFinite(tokens) || tokens <= 0) return null;
+  if (tokens >= 1_000_000) {
+    const m = tokens / 1_000_000;
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    return `${Math.round(tokens / 1_000)}K`;
+  }
+  return String(tokens);
+}
 
-const PERMISSION_OPTIONS: Array<{ id: PermissionMode; label: string; desc: string }> = [
-  { id: "auto", label: "Auto", desc: "Project edits & studio MCP auto-approved" },
-  { id: "ask", label: "Ask", desc: "Prompt inline before sensitive actions" },
-  { id: "full_access", label: "Full Access", desc: "Unrestricted host execution" },
-];
-
-function conciseProviderLabel(id: AgentProviderId | undefined, fallback?: string): string {
-  switch (id) {
-    case "sandbox":
-      return "Sandbox";
-    case "claude":
-      return "Claude";
-    case "codex":
-      return "Codex";
-    case "opencode":
-      return "OpenCode";
+function formatModelSourceBadge(source: AgentModelSource | undefined, isZh: boolean): string | null {
+  switch (source) {
+    case "cli_catalog":
+      return isZh ? "CLI 实时" : "CLI Live";
+    case "provider_api":
+      return isZh ? "API 实时" : "API Live";
+    case "cli_command":
+      return isZh ? "CLI 实时" : "CLI Live";
+    case "models_dev":
+      return "models.dev";
+    case "fallback":
+      return isZh ? "离线列表" : "Offline";
     default:
-      return fallback ?? "Sandbox";
+      return null;
   }
 }
 
@@ -63,10 +83,35 @@ export function AgentControlsBar({
   onFloat,
   onPopOut,
 }: AgentControlsBarProps = {}) {
+  const { locale, isZh, l } = useI18n();
+  const effortOptions: Array<{ id: ThinkingEffort; label: string }> = [
+    { id: "low", label: l("低", "Low") },
+    { id: "medium", label: l("中", "Med") },
+    { id: "high", label: l("高", "High") },
+  ];
+  const permissionOptions: Array<{ id: PermissionMode; label: string; desc: string }> = [
+    {
+      id: "auto",
+      label: l("自动", "Auto"),
+      desc: l("项目编辑与 Studio MCP 自动放行", "Project edits & studio MCP auto-approved"),
+    },
+    {
+      id: "ask",
+      label: l("询问", "Ask"),
+      desc: l("敏感操作前在对话内弹窗确认", "Prompt inline before sensitive actions"),
+    },
+    {
+      id: "full_access",
+      label: l("完全权限", "Full Access"),
+      desc: l("允许无限制宿主机执行", "Unrestricted host execution"),
+    },
+  ];
   const {
     agents,
+    loadingAgents,
     sessions,
     activeSessionId,
+    loadAgentsStatus,
     selectSession,
     createNewSession,
     updateActiveSessionConfig,
@@ -84,15 +129,21 @@ export function AgentControlsBar({
 
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [showMoreModels, setShowMoreModels] = useState(false);
+  const [customModelDraft, setCustomModelDraft] = useState("");
   const [delayPopoverOpen, setDelayPopoverOpen] = useState(false);
   const skillsRef = useRef<HTMLDivElement | null>(null);
   const providerRef = useRef<HTMLDivElement | null>(null);
+  const modelRef = useRef<HTMLDivElement | null>(null);
   const delayRef = useRef<HTMLDivElement | null>(null);
+  const customModelComposingRef = useRef(false);
+  const customModelCompositionEndAtRef = useRef(0);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
   const activeAgent =
     agents.find((a) => a.id === activeSession?.agentId) ??
-    agents.find((a) => a.id === "sandbox") ??
+    agents.find((a) => a.authenticated) ??
     agents[0] ??
     null;
 
@@ -104,6 +155,9 @@ export function AgentControlsBar({
       if (providerRef.current && !providerRef.current.contains(e.target as Node)) {
         setProviderMenuOpen(false);
       }
+      if (modelRef.current && !modelRef.current.contains(e.target as Node)) {
+        setModelMenuOpen(false);
+      }
       if (delayRef.current && !delayRef.current.contains(e.target as Node)) {
         setDelayPopoverOpen(false);
       }
@@ -111,6 +165,21 @@ export function AgentControlsBar({
     document.addEventListener("mousedown", onDocDown);
     return () => document.removeEventListener("mousedown", onDocDown);
   }, []);
+
+  useEffect(() => {
+    if (!modelMenuOpen && !providerMenuOpen && !skillsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== "Escape") return;
+      if (customModelComposingRef.current || isImeComposing(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setModelMenuOpen(false);
+      setProviderMenuOpen(false);
+      setSkillsOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [modelMenuOpen, providerMenuOpen, skillsOpen]);
 
   useEffect(() => {
     if (rehearsalMode !== "turbo" && delayPopoverOpen) {
@@ -152,7 +221,7 @@ export function AgentControlsBar({
       {/* Row 1: Session selector + New session + Provider dropdown */}
       <div className="flex items-center gap-1.5">
         <select
-          aria-label="Chat session"
+          aria-label={l("对话会话", "Chat session")}
           value={activeSessionId ?? ""}
           onChange={(e) => {
             if (e.target.value) void selectSession(e.target.value);
@@ -161,7 +230,11 @@ export function AgentControlsBar({
         >
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.title}
+              {isZh && s.title === "Studio Session"
+                ? "工作台会话"
+                : isZh && /^Session \d+$/.test(s.title)
+                  ? `会话 ${s.title.slice(8)}`
+                  : s.title}
             </option>
           ))}
         </select>
@@ -169,8 +242,8 @@ export function AgentControlsBar({
         <button
           type="button"
           onClick={() => void createNewSession()}
-          title="New chat session"
-          aria-label="New chat session"
+          title={l("新建对话会话", "New chat session")}
+          aria-label={l("新建对话会话", "New chat session")}
           className="cut-btn-secondary h-7 w-7 inline-flex items-center justify-center shrink-0"
         >
           <Plus size={13} />
@@ -180,8 +253,8 @@ export function AgentControlsBar({
           <button
             type="button"
             onClick={onFloat}
-            title="Detach as floating window"
-            aria-label="Float Agent panel"
+            title={l("分离为悬浮窗口", "Detach as floating window")}
+            aria-label={l("悬浮智能体面板", "Float Agent panel")}
             className="cut-btn-ghost h-7 w-6 hidden lg:inline-flex items-center justify-center shrink-0"
           >
             <AppWindow size={13} />
@@ -191,8 +264,8 @@ export function AgentControlsBar({
           <button
             type="button"
             onClick={onPopOut}
-            title="Pop out to separate window"
-            aria-label="Pop out Agent panel"
+            title={l("弹出到独立窗口", "Pop out to separate window")}
+            aria-label={l("弹出智能体面板", "Pop out Agent panel")}
             className="cut-btn-ghost h-7 w-6 hidden lg:inline-flex items-center justify-center shrink-0"
           >
             <ArrowSquareOut size={13} />
@@ -216,7 +289,7 @@ export function AgentControlsBar({
                     : "var(--cut-text-tertiary)",
               }}
             />
-            <span>{conciseProviderLabel(activeAgent?.id, activeAgent?.name)}</span>
+            <span>{localizeProviderShortName(activeAgent?.id, activeAgent?.name, locale)}</span>
             <CaretDown size={11} />
           </button>
 
@@ -267,7 +340,7 @@ export function AgentControlsBar({
                             className="text-[12px] font-medium"
                             style={{ color: "var(--cut-heading)" }}
                           >
-                            {ag.name}
+                            {localizeProviderFullName(ag, locale)}
                           </span>
                           {ag.version && (
                             <span
@@ -282,7 +355,7 @@ export function AgentControlsBar({
                           className="text-[10.5px] mt-0.5 leading-snug"
                           style={{ color: "var(--cut-text-secondary)" }}
                         >
-                          {ag.authDetail}
+                          {localizeAgentAuthDetail(ag.authDetail, locale)}
                         </div>
                       </div>
                       {selected && (
@@ -304,7 +377,9 @@ export function AgentControlsBar({
                         className="mt-1.5 w-full cut-btn-secondary h-6 px-2 text-[10.5px] inline-flex items-center justify-center gap-1"
                       >
                         <TerminalWindow size={11} />
-                        {ag.installed ? "Open Terminal to Login" : "Open Terminal"}
+                        {ag.installed
+                          ? l("打开终端完成登录", "Open Terminal to Login")
+                          : l("打开终端", "Open Terminal")}
                       </button>
                     )}
                   </div>
@@ -325,38 +400,270 @@ export function AgentControlsBar({
             color: "var(--cut-accent-amber)",
           }}
         >
-          <span className="truncate">{activeAgent.name} needs authentication</span>
+          <span className="truncate">
+            {l(
+              `${localizeProviderFullName(activeAgent, locale)} 尚未登录认证`,
+              `${activeAgent.name} needs authentication`,
+            )}
+          </span>
           <button
             type="button"
             onClick={() => setTerminalOpen(true)}
             className="inline-flex items-center gap-1 font-medium underline underline-offset-2 shrink-0"
           >
             <TerminalWindow size={11} />
-            Login in Terminal
+            {l("在终端登录", "Login in Terminal")}
           </button>
         </div>
       )}
 
       {/* Row 2: Model · Thinking Effort · Permission Mode · Skills */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {/* Model */}
-        <select
-          aria-label="Model"
-          value={activeSession?.model ?? "default"}
-          onChange={(e) => void updateActiveSessionConfig({ model: e.target.value })}
-          className="cut-input h-6 px-1.5 text-[11px] cut-mono max-w-[130px] truncate"
-        >
-          {(activeAgent?.models ?? [{ id: "default", label: "Default" }]).map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
+        {/* Model Card Popover */}
+        {(() => {
+          const allModels: AgentModelInfo[] =
+            activeAgent?.models && activeAgent.models.length > 0
+              ? activeAgent.models
+              : [{ id: "default", label: l("默认模型", "Default"), recommended: true, section: "main" }];
+          const currentModelId = activeSession?.model ?? "default";
+          const currentModel = allModels.find((m) => m.id === currentModelId) ?? null;
+          const mainModels = allModels.filter((m) => m.section !== "more");
+          const moreModels = allModels.filter((m) => m.section === "more");
+          const sourceBadge = formatModelSourceBadge(activeAgent?.modelSource, isZh);
+
+          const renderModelRow = (m: AgentModelInfo) => {
+            const selected = m.id === currentModelId;
+            const ctxLabel = formatTokenCount(m.contextWindow);
+            const outLabel = formatTokenCount(m.maxOutputTokens);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  void updateActiveSessionConfig({ model: m.id });
+                  setModelMenuOpen(false);
+                }}
+                className="w-full text-left px-2 py-1.5 rounded-md flex items-start justify-between gap-2 transition-colors hover:opacity-95"
+                style={{
+                  background: selected ? "var(--cut-surface2)" : "transparent",
+                  border: `1px solid ${selected ? "var(--cut-border-light)" : "transparent"}`,
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="text-[11.5px] font-medium truncate"
+                      style={{ color: "var(--cut-heading)" }}
+                    >
+                      {localizeModelLabel(m.label, locale)}
+                    </span>
+                    {ctxLabel && (
+                      <span
+                        className="text-[9.5px] cut-mono px-1 py-0.5 rounded shrink-0"
+                        style={{
+                          background: "var(--cut-bg)",
+                          border: "1px solid var(--cut-border)",
+                          color: "var(--cut-text-tertiary)",
+                        }}
+                      >
+                        {ctxLabel}
+                        {outLabel ? `/${outLabel}` : ""}
+                      </span>
+                    )}
+                  </div>
+                  {m.id !== "default" && (
+                    <div
+                      className="text-[10px] cut-mono truncate mt-0.5"
+                      style={{ color: "var(--cut-text-tertiary)" }}
+                    >
+                      {m.id}
+                    </div>
+                  )}
+                  {m.description && (
+                    <div
+                      className="text-[10px] leading-snug line-clamp-1 mt-0.5"
+                      style={{ color: "var(--cut-text-secondary)" }}
+                    >
+                      {localizeModelDescription(m.description, locale)}
+                    </div>
+                  )}
+                </div>
+                {selected && (
+                  <Check
+                    size={12}
+                    className="shrink-0 mt-0.5"
+                    style={{ color: "var(--cut-accent-green)" }}
+                  />
+                )}
+              </button>
+            );
+          };
+
+          return (
+            <div ref={modelRef} className="relative">
+              <button
+                type="button"
+                aria-label={l("模型", "Model")}
+                aria-expanded={modelMenuOpen}
+                data-model-picker-trigger="true"
+                onClick={() => {
+                  setModelMenuOpen((v) => !v);
+                  setShowMoreModels(false);
+                }}
+                title={
+                  currentModel
+                    ? `${localizeModelLabel(currentModel.label, locale)} (${currentModel.id})`
+                    : currentModelId
+                }
+                className="cut-input h-6 px-1.5 text-[11px] cut-mono max-w-[146px] inline-flex items-center gap-1"
+              >
+                <span className="truncate">
+                  {currentModel ? localizeModelLabel(currentModel.label, locale) : currentModelId}
+                </span>
+                <CaretDown size={10} className="shrink-0" style={{ color: "var(--cut-text-tertiary)" }} />
+              </button>
+
+              {modelMenuOpen && (
+                <div
+                  data-model-picker-popover="true"
+                  className="absolute left-0 top-7 z-50 w-[300px] max-h-[380px] flex flex-col rounded-lg overflow-hidden"
+                  style={{
+                    background: "var(--cut-surface)",
+                    border: "1px solid var(--cut-border-light)",
+                    boxShadow: "0 12px 32px rgba(0,0,0,0.48)",
+                  }}
+                >
+                  <div
+                    className="px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0"
+                    style={{ borderBottom: "1px solid var(--cut-border)" }}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="text-[10.5px] font-medium uppercase tracking-wider"
+                        style={{ color: "var(--cut-text-secondary)" }}
+                      >
+                        {l("模型列表", "Models")}
+                      </span>
+                      {sourceBadge && (
+                        <span
+                          className="text-[9.5px] cut-mono px-1.5 py-0.5 rounded"
+                          style={{
+                            background: "var(--cut-surface2)",
+                            border: "1px solid var(--cut-border)",
+                            color: "var(--cut-text-tertiary)",
+                          }}
+                        >
+                          {sourceBadge}
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={loadingAgents}
+                      onClick={() => void loadAgentsStatus(true)}
+                      title={l("刷新最新模型列表", "Refresh latest models")}
+                      aria-label={l("刷新模型", "Refresh models")}
+                      className="cut-btn-ghost h-5 px-1.5 text-[10px] cut-mono inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <ArrowsClockwise
+                        size={11}
+                        className={loadingAgents ? "animate-spin" : ""}
+                      />
+                      <span>{l("刷新", "Refresh")}</span>
+                    </button>
+                  </div>
+
+                  <div className="overflow-y-auto cut-scroll p-1.5 space-y-0.5">
+                    {mainModels.map(renderModelRow)}
+
+                    {moreModels.length > 0 && (
+                      <div className="pt-1 mt-1" style={{ borderTop: "1px solid var(--cut-border)" }}>
+                        <button
+                          type="button"
+                          onClick={() => setShowMoreModels((v) => !v)}
+                          className="w-full px-2 py-1 text-[10.5px] cut-mono flex items-center gap-1 hover:opacity-90"
+                          style={{ color: "var(--cut-text-tertiary)" }}
+                        >
+                          {showMoreModels ? <CaretDown size={10} /> : <CaretRight size={10} />}
+                          <span>
+                            {l(`更多模型（${moreModels.length}）`, `More models (${moreModels.length})`)}
+                          </span>
+                        </button>
+                        {showMoreModels && (
+                          <div className="space-y-0.5 mt-0.5">
+                            {moreModels.map(renderModelRow)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (
+                        customModelComposingRef.current ||
+                        Date.now() - customModelCompositionEndAtRef.current < 50
+                      ) {
+                        return;
+                      }
+                      const trimmed = customModelDraft.trim();
+                      if (!trimmed) return;
+                      void updateActiveSessionConfig({ model: trimmed });
+                      setCustomModelDraft("");
+                      setModelMenuOpen(false);
+                    }}
+                    className="p-1.5 flex items-center gap-1 shrink-0"
+                    style={{
+                      background: "var(--cut-bg)",
+                      borderTop: "1px solid var(--cut-border)",
+                    }}
+                  >
+                    <input
+                      type="text"
+                      data-testid="custom-model-input"
+                      value={customModelDraft}
+                      onChange={(e) => setCustomModelDraft(e.target.value)}
+                      onCompositionStart={() => {
+                        customModelComposingRef.current = true;
+                      }}
+                      onCompositionEnd={() => {
+                        customModelComposingRef.current = false;
+                        customModelCompositionEndAtRef.current = Date.now();
+                      }}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === "Enter" &&
+                          (customModelComposingRef.current ||
+                            isImeComposing(e) ||
+                            Date.now() - customModelCompositionEndAtRef.current < 50)
+                        ) {
+                          e.preventDefault();
+                        }
+                      }}
+                      placeholder={l("输入自定义模型 ID…", "Custom model ID…")}
+                      aria-label={l("自定义模型 ID", "Custom model ID")}
+                      className="cut-input h-6 px-2 text-[10.5px] cut-mono flex-1 min-w-0"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!customModelDraft.trim()}
+                      className="cut-btn-secondary h-6 px-2 text-[10.5px] cut-mono disabled:opacity-40 whitespace-nowrap"
+                    >
+                      {l("使用", "Use")}
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Thinking Effort */}
         <div
           className="inline-flex items-center h-6 rounded px-0.5 gap-0.5"
-          title="Thinking effort"
+          title={l("推理思考深度", "Thinking effort")}
           style={{
             background: "var(--cut-bg)",
             border: "1px solid var(--cut-border)",
@@ -367,7 +674,7 @@ export function AgentControlsBar({
             className="ml-1"
             style={{ color: "var(--cut-text-tertiary)" }}
           />
-          {EFFORT_OPTIONS.map((eff) => {
+          {effortOptions.map((eff) => {
             const active = (activeSession?.thinkingEffort ?? "medium") === eff.id;
             return (
               <button
@@ -390,7 +697,7 @@ export function AgentControlsBar({
         <div className="inline-flex items-center gap-1">
           <ShieldCheck size={12} style={{ color: "var(--cut-text-tertiary)" }} />
           <select
-            aria-label="Permission mode"
+            aria-label={l("权限模式", "Permission mode")}
             value={activeSession?.permissionMode ?? "auto"}
             onChange={(e) =>
               void updateActiveSessionConfig({
@@ -399,7 +706,7 @@ export function AgentControlsBar({
             }
             className="cut-input h-6 px-1.5 text-[11px] cut-mono"
           >
-            {PERMISSION_OPTIONS.map((opt) => (
+            {permissionOptions.map((opt) => (
               <option key={opt.id} value={opt.id} title={opt.desc}>
                 {opt.label}
               </option>
@@ -412,7 +719,7 @@ export function AgentControlsBar({
           <button
             type="button"
             onClick={() => setSkillsOpen((v) => !v)}
-            className="cut-btn-secondary h-6 px-2 text-[10.5px] cut-mono inline-flex items-center gap-1"
+            className="cut-btn-secondary h-6 px-2 text-[10.5px] cut-mono inline-flex items-center gap-1 whitespace-nowrap"
             style={
               activeSkills.length > 0
                 ? {
@@ -423,12 +730,13 @@ export function AgentControlsBar({
             }
           >
             <Sparkle size={11} />
-            Skills{activeSkills.length > 0 ? ` (${activeSkills.length})` : ""}
+            {l("技能", "Skills")}
+            {activeSkills.length > 0 ? ` (${activeSkills.length})` : ""}
           </button>
 
           {skillsOpen && (
             <div
-              className="absolute right-0 top-7 z-50 w-[300px] max-h-[320px] overflow-y-auto cut-scroll rounded-lg p-1.5 space-y-0.5"
+              className="absolute right-0 top-7 z-50 w-[304px] max-h-[320px] overflow-y-auto cut-scroll rounded-lg p-1.5 space-y-0.5"
               style={{
                 background: "var(--cut-surface)",
                 border: "1px solid var(--cut-border-light)",
@@ -440,7 +748,7 @@ export function AgentControlsBar({
                   className="text-[10.5px] font-medium uppercase tracking-wider"
                   style={{ color: "var(--cut-text-secondary)" }}
                 >
-                  Cut Skills (.agents/skills)
+                  {l("Cut 技能库 (.agents/skills)", "Cut Skills (.agents/skills)")}
                 </span>
                 <button
                   type="button"
@@ -449,10 +757,10 @@ export function AgentControlsBar({
                     setSkillsOpen(false);
                     setSkillStudioOpen(true);
                   }}
-                  className="cut-btn-secondary h-5 px-1.5 text-[10px] cut-mono inline-flex items-center gap-1 shrink-0"
+                  className="cut-btn-secondary h-5 px-1.5 text-[10px] cut-mono inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                   style={{ color: "var(--cut-accent-purple)" }}
                 >
-                  Manage / + New
+                  {l("管理 / + 新建", "Manage / + New")}
                 </button>
               </div>
               {skills.length === 0 ? (
@@ -460,7 +768,7 @@ export function AgentControlsBar({
                   className="px-2 py-3 text-[11.5px]"
                   style={{ color: "var(--cut-text-tertiary)" }}
                 >
-                  No skills discovered.
+                  {l("暂未发现可用技能。", "No skills discovered.")}
                 </div>
               ) : (
                 skills.map((sk) => {
@@ -498,7 +806,7 @@ export function AgentControlsBar({
                           className="text-[10.5px] line-clamp-2 leading-snug"
                           style={{ color: "var(--cut-text-secondary)" }}
                         >
-                          {sk.description}
+                          {localizeSkillDescription(sk.name, sk.description, locale)}
                         </div>
                       </div>
                     </button>
@@ -532,7 +840,7 @@ export function AgentControlsBar({
           />
           <div
             role="radiogroup"
-            aria-label="AI tool rehearsal mode"
+            aria-label={l("AI 工具预演模式", "AI tool rehearsal mode")}
             className="inline-flex items-center h-6 rounded-md p-0.5 gap-0.5 shrink-0"
             style={{
               background: "var(--cut-bg)",
@@ -545,8 +853,11 @@ export function AgentControlsBar({
               aria-checked={rehearsalMode === "turbo"}
               data-rehearsal-mode-btn="turbo"
               onClick={() => setRehearsalMode("turbo")}
-              className="h-5 px-2 rounded text-[10.5px] cut-mono inline-flex items-center gap-1 transition-colors"
-              title="Turbo Rehearsal: preview translucent ghost on canvas with controllable delay before auto-executing; press D or Esc to quickly decline"
+              className="h-5 px-2 rounded text-[10.5px] cut-mono inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              title={l(
+                "极速预演：先在画布显示半透明效果预览并按可控倒计时自动执行；随时按 D 或 Esc 快速拒绝",
+                "Turbo Rehearsal: preview translucent ghost on canvas with controllable delay before auto-executing; press D or Esc to quickly decline",
+              )}
               style={{
                 background:
                   rehearsalMode === "turbo" ? "var(--cut-accent-green-light)" : "transparent",
@@ -558,7 +869,7 @@ export function AgentControlsBar({
               }}
             >
               <Lightning size={10} weight={rehearsalMode === "turbo" ? "fill" : "regular"} />
-              <span>Turbo</span>
+              <span>{l("极速预演", "Turbo")}</span>
             </button>
 
             <button
@@ -567,8 +878,11 @@ export function AgentControlsBar({
               aria-checked={rehearsalMode === "approve"}
               data-rehearsal-mode-btn="approve"
               onClick={() => setRehearsalMode("approve")}
-              className="h-5 px-2 rounded text-[10.5px] cut-mono inline-flex items-center gap-1 transition-colors"
-              title="Approval Rehearsal: pause on every AI Studio operation preview; press A to accept or D to decline"
+              className="h-5 px-2 rounded text-[10.5px] cut-mono inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              title={l(
+                "逐步审批：每次 AI 画布操作都会先暂停展示预览；按 A 接受执行，按 D 拒绝",
+                "Approval Rehearsal: pause on every AI Studio operation preview; press A to accept or D to decline",
+              )}
               style={{
                 background:
                   rehearsalMode === "approve" ? "var(--cut-accent-amber-light)" : "transparent",
@@ -580,7 +894,7 @@ export function AgentControlsBar({
               }}
             >
               <Check size={10} weight="bold" />
-              <span>Approve</span>
+              <span>{l("逐步审批", "Approve")}</span>
             </button>
           </div>
         </div>
@@ -592,8 +906,8 @@ export function AgentControlsBar({
               type="button"
               disabled={turboDelaySec <= REHEARSAL_MIN_DELAY_SEC}
               onClick={() => stepTurboDelay(-0.5)}
-              aria-label="Decrease turbo rehearsal delay"
-              title="Decrease delay by 0.5s"
+              aria-label={l("减少极速预演延迟", "Decrease turbo rehearsal delay")}
+              title={l("延迟减少 0.5 秒", "Decrease delay by 0.5s")}
               className="cut-btn-ghost h-6 w-5 inline-flex items-center justify-center disabled:opacity-35"
             >
               <Minus size={10} />
@@ -603,8 +917,8 @@ export function AgentControlsBar({
               type="button"
               data-rehearsal-delay-trigger="true"
               onClick={() => setDelayPopoverOpen((v) => !v)}
-              aria-label="Turbo rehearsal delay seconds"
-              title="Configure Turbo preview delay (seconds) before execution"
+              aria-label={l("极速预演延迟秒数", "Turbo rehearsal delay seconds")}
+              title={l("调整极速预演在自动执行前的等待秒数", "Configure Turbo preview delay (seconds) before execution")}
               className="cut-btn-secondary h-6 px-1.5 text-[10.5px] cut-mono inline-flex items-center gap-1"
               style={{ color: "var(--cut-heading)" }}
             >
@@ -616,8 +930,8 @@ export function AgentControlsBar({
               type="button"
               disabled={turboDelaySec >= REHEARSAL_MAX_DELAY_SEC}
               onClick={() => stepTurboDelay(0.5)}
-              aria-label="Increase turbo rehearsal delay"
-              title="Increase delay by 0.5s"
+              aria-label={l("增加极速预演延迟", "Increase turbo rehearsal delay")}
+              title={l("延迟增加 0.5 秒", "Increase delay by 0.5s")}
               className="cut-btn-ghost h-6 w-5 inline-flex items-center justify-center disabled:opacity-35"
             >
               <Plus size={10} />
@@ -626,7 +940,7 @@ export function AgentControlsBar({
             {delayPopoverOpen && (
               <div
                 data-rehearsal-delay-popover="true"
-                className="absolute right-0 top-7 z-50 w-[238px] rounded-lg p-2.5 space-y-2.5"
+                className="absolute right-0 top-7 z-50 w-[244px] rounded-lg p-2.5 space-y-2.5"
                 style={{
                   background: "var(--cut-surface)",
                   border: "1px solid var(--cut-border-light)",
@@ -635,7 +949,7 @@ export function AgentControlsBar({
               >
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-medium" style={{ color: "var(--cut-heading)" }}>
-                    Turbo Preview Delay
+                    {l("极速预演等待时长", "Turbo Preview Delay")}
                   </span>
                   <span
                     className="cut-mono font-semibold"
@@ -647,7 +961,7 @@ export function AgentControlsBar({
 
                 <input
                   type="range"
-                  aria-label="Turbo preview delay slider"
+                  aria-label={l("极速预演延迟滑块", "Turbo preview delay slider")}
                   min={REHEARSAL_MIN_DELAY_SEC}
                   max={REHEARSAL_MAX_DELAY_SEC}
                   step={0.5}
@@ -686,26 +1000,36 @@ export function AgentControlsBar({
                 </div>
 
                 <p className="text-[10px] leading-snug" style={{ color: "var(--cut-text-tertiary)" }}>
-                  Shows a translucent canvas preview before applying. Press{" "}
-                  <kbd className="cut-kbd">D</kbd> or <kbd className="cut-kbd">Esc</kbd> anytime to
-                  quickly decline, or <kbd className="cut-kbd">A</kbd> to apply immediately.
+                  {isZh ? (
+                    <>
+                      执行前在画布显示半透明预演。随时按 <kbd className="cut-kbd">D</kbd> 或{" "}
+                      <kbd className="cut-kbd">Esc</kbd> 快速拒绝，按 <kbd className="cut-kbd">A</kbd>{" "}
+                      立即应用。
+                    </>
+                  ) : (
+                    <>
+                      Shows a translucent canvas preview before applying. Press{" "}
+                      <kbd className="cut-kbd">D</kbd> or <kbd className="cut-kbd">Esc</kbd> anytime
+                      to quickly decline, or <kbd className="cut-kbd">A</kbd> to apply immediately.
+                    </>
+                  )}
                 </p>
               </div>
             )}
           </div>
         ) : (
           <div
-            className="inline-flex items-center gap-1.5 text-[10px] cut-mono shrink-0"
+            className="inline-flex items-center gap-1.5 text-[10px] cut-mono shrink-0 whitespace-nowrap"
             style={{ color: "var(--cut-text-secondary)" }}
           >
             <span className="inline-flex items-center gap-1">
               <kbd className="cut-kbd">A</kbd>
-              <span>Accept</span>
+              <span>{l("接受", "Accept")}</span>
             </span>
             <span style={{ color: "var(--cut-text-tertiary)" }}>·</span>
             <span className="inline-flex items-center gap-1">
               <kbd className="cut-kbd">D</kbd>
-              <span>Decline</span>
+              <span>{l("拒绝", "Decline")}</span>
             </span>
           </div>
         )}

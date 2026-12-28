@@ -15,6 +15,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { useViewportMetrics } from "../../hooks/useViewportMetrics";
+import { useI18n } from "../../lib/i18n";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
 import { ResizeSplitter } from "../workspace/ResizeSplitter";
@@ -24,39 +25,40 @@ interface PendingEditsTrayProps {
   disabled?: boolean;
 }
 
-function kindMeta(edit: PendingVideoEdit) {
+function kindMeta(edit: PendingVideoEdit, l: (zh: string, en: string) => string) {
   switch (edit.kind) {
     case "select":
-      return { label: "Element", icon: Crosshair, color: "var(--cut-accent-blue)" };
+      return { label: l("元素", "Element"), icon: Crosshair, color: "var(--cut-accent-blue)" };
     case "draw":
-      return { label: "Draw", icon: PencilSimple, color: "var(--cut-accent-purple)" };
+      return { label: l("涂鸦", "Draw"), icon: PencilSimple, color: "var(--cut-accent-purple)" };
     case "comment":
-      return { label: "Comment", icon: MapPin, color: "var(--cut-accent-amber)" };
+      return { label: l("批注", "Comment"), icon: MapPin, color: "var(--cut-accent-amber)" };
     case "timeline_range":
-      return { label: "Range", icon: Clock, color: "var(--cut-accent-green)" };
+      return { label: l("时间段", "Range"), icon: Clock, color: "var(--cut-accent-green)" };
     case "script_edit": {
       const action = edit.scriptEdit?.action ?? "cut";
       if (action === "cut") {
-        return { label: "Script Cut", icon: Scissors, color: "var(--cut-accent-red)" };
+        return { label: l("脚本剪除", "Script Cut"), icon: Scissors, color: "var(--cut-accent-red)" };
       }
       if (action === "restore") {
-        return { label: "Restore", icon: TextAa, color: "var(--cut-accent-green)" };
+        return { label: l("恢复片段", "Restore"), icon: TextAa, color: "var(--cut-accent-green)" };
       }
       if (action === "add_broll") {
-        return { label: "B-Roll", icon: FilmSlate, color: "var(--cut-accent-purple)" };
+        return { label: l("空镜 B-Roll", "B-Roll"), icon: FilmSlate, color: "var(--cut-accent-purple)" };
       }
       if (action === "add_zoom") {
-        return { label: "Zoom In", icon: Crosshair, color: "var(--cut-accent-blue)" };
+        return { label: l("推镜放大", "Zoom In"), icon: Crosshair, color: "var(--cut-accent-blue)" };
       }
       if (action === "add_title") {
-        return { label: "Title Card", icon: TextAa, color: "var(--cut-accent-amber)" };
+        return { label: l("标题卡", "Title Card"), icon: TextAa, color: "var(--cut-accent-amber)" };
       }
-      return { label: "Script Note", icon: TextAa, color: "var(--cut-accent-amber)" };
+      return { label: l("脚本备注", "Script Note"), icon: TextAa, color: "var(--cut-accent-amber)" };
     }
   }
 }
 
 export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProps) {
+  const { isZh, l } = useI18n();
   const { pendingEdits, updatePendingEditNote, removePendingEdit, clearPendingEdits } =
     useSessionStore();
   const { pendingTrayHeight, setPendingTrayHeight } = useUiStore();
@@ -98,7 +100,7 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
           testId="splitter-pending-tray"
           onDelta={(dy) => setPendingTrayHeight(useUiStore.getState().pendingTrayHeight - dy)}
           onReset={() => setPendingTrayHeight(164)}
-          title="Drag to resize pending edits · Double-click to reset"
+          title={l("拖动调整待编辑列表高度 · 双击重置", "Drag to resize pending edits · Double-click to reset")}
           className="-top-1 left-0 right-0"
         />
       )}
@@ -125,7 +127,9 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
             <CaretDown size={12} className="shrink-0" />
           )}
           <span className="truncate">
-            {vp.isCompactWidth ? "Pending Edits" : "Pending Video Edits"}
+            {vp.isCompactWidth
+              ? l("待发编辑", "Pending Edits")
+              : l("待发送视频编辑", "Pending Video Edits")}
           </span>
           <span
             className="cut-mono text-[10.5px] px-1.5 py-0.2 rounded shrink-0"
@@ -144,10 +148,10 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
             type="button"
             onClick={() => void clearPendingEdits()}
             className="cut-btn-ghost px-1.5 py-0.5 text-[10.5px] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Clear all pending edits"
+            title={l("清空全部待发送编辑", "Clear all pending edits")}
           >
             <Trash size={11} className="shrink-0" />
-            Clear
+            {l("清空", "Clear")}
           </button>
           <button
             type="button"
@@ -156,7 +160,9 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
             className="cut-btn-primary h-6 px-2.5 text-[11px] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <PaperPlaneRight size={11} weight="fill" className="shrink-0" />
-            Send {pendingEdits.length} {pendingEdits.length === 1 ? "edit" : "edits"}
+            {isZh
+              ? `发送 ${pendingEdits.length} 项编辑`
+              : `Send ${pendingEdits.length} ${pendingEdits.length === 1 ? "edit" : "edits"}`}
           </button>
         </div>
       </div>
@@ -167,7 +173,7 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
           style={{ maxHeight: `${effectiveMaxHeight}px` }}
         >
           {pendingEdits.map((edit, idx) => {
-            const meta = kindMeta(edit);
+            const meta = kindMeta(edit, l);
             const Icon = meta.icon;
             const timeLabel =
               (edit.kind === "timeline_range" || edit.kind === "script_edit") &&
@@ -188,7 +194,7 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
                   {edit.annotationImageUrl ? (
                     <img
                       src={edit.annotationImageUrl}
-                      alt={`Annotation #${idx + 1}`}
+                      alt={l(`批注 #${idx + 1}`, `Annotation #${idx + 1}`)}
                       className="w-10 h-7 object-cover rounded shrink-0"
                       style={{ border: "1px solid var(--cut-border)" }}
                     />
@@ -250,7 +256,7 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
                   <button
                     type="button"
                     onClick={() => void removePendingEdit(edit.id)}
-                    aria-label="Remove pending edit"
+                    aria-label={l("移除待发送编辑", "Remove pending edit")}
                     className="cut-btn-ghost p-1 shrink-0"
                   >
                     <X size={12} />
@@ -261,7 +267,10 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
                   type="text"
                   value={edit.note}
                   onChange={(e) => void updatePendingEditNote(edit.id, e.target.value)}
-                  placeholder="Add instruction for agent (e.g. make gold, enlarge 20%)…"
+                  placeholder={l(
+                    "补充修改说明给智能体（例如：改成金色、放大 20%）…",
+                    "Add instruction for agent (e.g. make gold, enlarge 20%)…",
+                  )}
                   className="cut-input w-full h-7 px-2 text-[11.5px]"
                 />
               </div>

@@ -1,4 +1,5 @@
 import { useState, type MouseEvent } from "react";
+import { useI18n } from "../../lib/i18n";
 import { useUiStore } from "../../stores/uiStore";
 
 interface ResizeSplitterProps {
@@ -20,6 +21,7 @@ export function ResizeSplitter({
   className = "",
   testId,
 }: ResizeSplitterProps) {
+  const { l } = useI18n();
   const [dragging, setDragging] = useState(false);
 
   const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
@@ -78,7 +80,12 @@ export function ResizeSplitter({
         e.stopPropagation();
         onReset();
       }}
-      title={title ?? (onReset ? "Drag to resize · Double-click to reset" : "Drag to resize")}
+      title={
+        title ??
+        (onReset
+          ? l("拖拽调整尺寸 · 双击恢复默认", "Drag to resize · Double-click to reset")
+          : l("拖拽调整尺寸", "Drag to resize"))
+      }
       className={`cut-splitter cut-splitter-${orientation} ${className}`}
     >
       <span className="cut-splitter-line" aria-hidden="true" />

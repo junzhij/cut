@@ -21,6 +21,7 @@ import {
   Play,
   Prohibit,
   ShieldWarning,
+  Sparkle,
   SpinnerGap,
   Terminal,
   WarningCircle,
@@ -28,8 +29,23 @@ import {
   X,
   XCircle,
 } from "@phosphor-icons/react";
+import {
+  CHAT_STARTERS_EN,
+  CHAT_STARTERS_ZH,
+  localizePermissionDecision,
+  localizePermissionDescription,
+  localizeServerError,
+  localizeTurnStatus,
+  useI18n,
+} from "../../lib/i18n";
+import {
+  localizeRehearsalChipLabel,
+  localizeRehearsalTargetLabel,
+  localizeRehearsalVerb,
+} from "../../lib/rehearsalDescriptor";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { useUiStore } from "../../stores/uiStore";
 import { MarkdownView } from "./MarkdownView";
 
 interface ToolCallItem {
@@ -162,7 +178,7 @@ function buildTurnData(
           toolName: String(ev.payload.toolName ?? "tool"),
           command: typeof ev.payload.command === "string" ? ev.payload.command : undefined,
           filePath: typeof ev.payload.filePath === "string" ? ev.payload.filePath : undefined,
-          description: String(ev.payload.description ?? "Approval required"),
+          description: typeof ev.payload.description === "string" ? ev.payload.description : "",
           riskLevel: ev.payload.riskLevel === "high" ? "high" : "medium",
           status: "pending",
         });
@@ -192,6 +208,7 @@ function buildTurnData(
 }
 
 function ToolCallCapsule({ item }: { item: ToolCallItem }) {
+  const { l } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -255,7 +272,7 @@ function ToolCallCapsule({ item }: { item: ToolCallItem }) {
                 color: "var(--cut-accent-amber)",
               }}
             >
-              declined
+              {l("已拒绝", "declined")}
             </span>
           )}
           {typeof item.durationMs === "number" && (
@@ -278,7 +295,7 @@ function ToolCallCapsule({ item }: { item: ToolCallItem }) {
           {item.args !== undefined && (
             <div>
               <div className="text-[10px] uppercase mb-0.5" style={{ color: "var(--cut-text-tertiary)" }}>
-                Input
+                {l("输入参数", "Input")}
               </div>
               <pre className="m-0 whitespace-pre-wrap break-all">
                 {typeof item.args === "string" ? item.args : JSON.stringify(item.args, null, 2)}
@@ -288,7 +305,7 @@ function ToolCallCapsule({ item }: { item: ToolCallItem }) {
           {item.output !== undefined && (
             <div>
               <div className="text-[10px] uppercase mb-0.5" style={{ color: "var(--cut-text-tertiary)" }}>
-                Output
+                {l("返回结果", "Output")}
               </div>
               <pre className="m-0 whitespace-pre-wrap break-all max-h-[160px] overflow-y-auto cut-scroll">
                 {typeof item.output === "string"
@@ -310,6 +327,7 @@ function PermissionApprovalCard({
   req: PermissionRequestPayload;
   onResolve: (decision: PermissionDecision) => void;
 }) {
+  const { locale, l } = useI18n();
   const isPending = req.status === "pending";
   const isHigh = req.riskLevel === "high";
 
@@ -337,12 +355,12 @@ function PermissionApprovalCard({
             }}
           />
           <span className="text-[12px] font-semibold" style={{ color: "var(--cut-heading)" }}>
-            Permission Required · <span className="cut-mono">{req.toolName}</span>
+            {l("需要权限审批", "Permission Required")} · <span className="cut-mono">{req.toolName}</span>
           </span>
         </div>
 
         <span
-          className="text-[10px] cut-mono px-1.5 py-0.5 rounded uppercase"
+          className="text-[10px] cut-mono px-1.5 py-0.5 rounded uppercase shrink-0"
           style={{
             background: isPending
               ? isHigh
@@ -356,12 +374,16 @@ function PermissionApprovalCard({
               : "var(--cut-text-secondary)",
           }}
         >
-          {isPending ? `${req.riskLevel} risk` : req.status.replace("_", " ")}
+          {isPending
+            ? isHigh
+              ? l("高风险", "high risk")
+              : l("中风险", "medium risk")
+            : localizePermissionDecision(req.status, locale)}
         </span>
       </div>
 
       <p className="text-[12px]" style={{ color: "var(--cut-text)" }}>
-        {req.description}
+        {localizePermissionDescription(req.description, locale)}
       </p>
 
       {(req.command || req.filePath) && (
@@ -385,14 +407,14 @@ function PermissionApprovalCard({
             onClick={() => onResolve("allow_once")}
             className="cut-btn-primary h-7 px-2.5 text-[11.5px]"
           >
-            Allow Once
+            {l("允许本次", "Allow Once")}
           </button>
           <button
             type="button"
             onClick={() => onResolve("allow_session")}
             className="cut-btn-secondary h-7 px-2.5 text-[11.5px]"
           >
-            Allow for Session
+            {l("本会话允许", "Allow for Session")}
           </button>
           <button
             type="button"
@@ -404,7 +426,7 @@ function PermissionApprovalCard({
               color: "var(--cut-accent-red)",
             }}
           >
-            Deny
+            {l("拒绝", "Deny")}
           </button>
         </div>
       )}
@@ -413,6 +435,17 @@ function PermissionApprovalCard({
 }
 
 function AttachedEditPreview({ edit, index }: { edit: PendingVideoEdit; index: number }) {
+  const { l } = useI18n();
+  const kindLabel =
+    edit.kind === "select"
+      ? l("元素", "select")
+      : edit.kind === "draw"
+        ? l("涂鸦", "draw")
+        : edit.kind === "comment"
+          ? l("批注", "comment")
+          : edit.kind === "timeline_range"
+            ? l("时间段", "timeline_range")
+            : l("脚本剪辑", "script_edit");
   return (
     <div
       className="flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px]"
@@ -424,7 +457,7 @@ function AttachedEditPreview({ edit, index }: { edit: PendingVideoEdit; index: n
       {edit.annotationImageUrl && (
         <img
           src={edit.annotationImageUrl}
-          alt={`Annotation ${index + 1}`}
+          alt={l(`画面批注 ${index + 1}`, `Annotation ${index + 1}`)}
           className="w-10 h-7 rounded object-cover shrink-0"
           style={{ border: "1px solid var(--cut-border)" }}
         />
@@ -432,7 +465,7 @@ function AttachedEditPreview({ edit, index }: { edit: PendingVideoEdit; index: n
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className="cut-mono font-medium" style={{ color: "var(--cut-accent-green)" }}>
-            #{index + 1} {edit.kind}
+            #{index + 1} {kindLabel}
           </span>
           <span className="cut-mono text-[10px]" style={{ color: "var(--cut-text-tertiary)" }}>
             @ {edit.time.toFixed(2)}s
@@ -457,6 +490,7 @@ function AttachedEditPreview({ edit, index }: { edit: PendingVideoEdit; index: n
 }
 
 function InlineRehearsalCard() {
+  const { locale, l } = useI18n();
   const {
     mode,
     queue,
@@ -478,6 +512,7 @@ function InlineRehearsalCard() {
       ? Math.max(0, Math.min(1, remainingMs / totalDelayMs))
       : 1;
   const countdownSec = (Math.max(0, remainingMs) / 1000).toFixed(1);
+  const localizedVerb = localizeRehearsalVerb(active.descriptor.toolName, active.descriptor.verb, locale);
 
   return (
     <div
@@ -516,13 +551,13 @@ function InlineRehearsalCard() {
               className="text-[11px] font-semibold truncate"
               style={{ color: "var(--cut-heading)" }}
             >
-              {active.descriptor.verb}
+              {localizedVerb}
             </span>
             <span
               className="text-[10px] cut-mono truncate"
               style={{ color: "var(--cut-text-secondary)" }}
             >
-              {active.descriptor.targetLabel}
+              {localizeRehearsalTargetLabel(active.descriptor.targetLabel, locale)}
             </span>
             {queuedCount > 0 && (
               <span
@@ -532,7 +567,7 @@ function InlineRehearsalCard() {
                   border: "1px solid var(--cut-border)",
                   color: "var(--cut-text-secondary)",
                 }}
-                title={`${queuedCount} more operation(s) queued`}
+                title={l(`队列中还有 ${queuedCount} 项操作等待预演`, `${queuedCount} more operation(s) queued`)}
               >
                 +{queuedCount}
               </span>
@@ -540,7 +575,7 @@ function InlineRehearsalCard() {
           </div>
 
           <span
-            className="text-[9.5px] cut-mono uppercase px-1.5 py-0.5 rounded shrink-0"
+            className="text-[9.5px] cut-mono uppercase px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap"
             style={{
               background:
                 !isApplying && (mode === "approve" || paused)
@@ -553,12 +588,12 @@ function InlineRehearsalCard() {
             }}
           >
             {isApplying
-              ? "Applying…"
+              ? l("应用中…", "Applying…")
               : mode === "approve"
-                ? "Awaiting A"
+                ? l("等待按 A 确认", "Awaiting A")
                 : paused
-                  ? `Paused ${countdownSec}s`
-                  : `Turbo ${countdownSec}s`}
+                  ? l(`已暂停 ${countdownSec}s`, `Paused ${countdownSec}s`)
+                  : l(`极速 ${countdownSec}s`, `Turbo ${countdownSec}s`)}
           </span>
         </div>
 
@@ -574,7 +609,9 @@ function InlineRehearsalCard() {
                   color: "var(--cut-text-secondary)",
                 }}
               >
-                <span style={{ color: "var(--cut-text-tertiary)" }}>{chip.label}</span>
+                <span style={{ color: "var(--cut-text-tertiary)" }}>
+                  {localizeRehearsalChipLabel(chip.label, locale)}
+                </span>
                 {chip.swatch && (
                   <span
                     className="w-2.5 h-2.5 rounded-full inline-block border border-white/30"
@@ -595,8 +632,8 @@ function InlineRehearsalCard() {
                 data-thread-rehearsal-pause="true"
                 data-paused={paused ? "true" : "false"}
                 onClick={() => togglePause()}
-                title={paused ? "Resume countdown (P)" : "Pause countdown (P)"}
-                aria-label={paused ? "Resume turbo countdown" : "Pause turbo countdown"}
+                title={paused ? l("恢复倒计时 (P)", "Resume countdown (P)") : l("暂停倒计时 (P)", "Pause countdown (P)")}
+                aria-label={paused ? l("恢复极速倒计时", "Resume turbo countdown") : l("暂停极速倒计时", "Pause turbo countdown")}
                 className="cut-rehearsal-pause-btn h-6 px-1.5 rounded text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors"
               >
                 {paused ? <Play size={11} weight="fill" /> : <Pause size={11} weight="fill" />}
@@ -607,20 +644,20 @@ function InlineRehearsalCard() {
               type="button"
               data-thread-rehearsal-accept="true"
               onClick={() => acceptActive()}
-              className="cut-rehearsal-accept-btn h-6 px-2.5 rounded text-[11px] font-semibold inline-flex items-center gap-1.5 transition-opacity hover:opacity-90"
+              className="cut-rehearsal-accept-btn h-6 px-2.5 rounded text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity hover:opacity-90"
             >
               <Check size={11} weight="bold" />
-              <span>{mode === "turbo" ? "Apply Now" : "Accept"}</span>
+              <span>{mode === "turbo" ? l("立即应用", "Apply Now") : l("接受", "Accept")}</span>
               <kbd className="cut-kbd-accept">A</kbd>
             </button>
             <button
               type="button"
               data-thread-rehearsal-decline="true"
               onClick={() => declineActive()}
-              className="cut-rehearsal-decline-btn h-6 px-2.5 rounded text-[11px] font-medium inline-flex items-center gap-1.5 transition-opacity hover:opacity-90"
+              className="cut-rehearsal-decline-btn h-6 px-2.5 rounded text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity hover:opacity-90"
             >
               <X size={11} weight="bold" />
-              <span>Decline</span>
+              <span>{l("拒绝", "Decline")}</span>
               <kbd className="cut-kbd-decline">D</kbd>
             </button>
           </div>
@@ -666,6 +703,7 @@ function TurnItem({
   onUndo: (turnId: string) => void;
   onResolvePermission: (requestId: string, decision: PermissionDecision) => void;
 }) {
+  const { locale, isZh, l } = useI18n();
   const data = useMemo(
     () => buildTurnData(turn, events, pendingPermissions),
     [turn, events, pendingPermissions],
@@ -708,7 +746,7 @@ function TurnItem({
         )}
 
         <div className="text-[13px] whitespace-pre-wrap leading-relaxed" style={{ color: "var(--cut-heading)" }}>
-          {turn.prompt || "(Applied pending video edits)"}
+          {turn.prompt || l("（已提交待处理的视频编辑指令）", "(Applied pending video edits)")}
         </div>
 
         {turn.pendingEdits.length > 0 && (
@@ -739,7 +777,7 @@ function TurnItem({
             >
               <span className="inline-flex items-center gap-1.5 cut-mono">
                 <Brain size={12} />
-                Thinking
+                {l("思考过程", "Thinking")}
               </span>
               {thinkingOpen ? <CaretDown size={11} /> : <CaretRight size={11} />}
             </button>
@@ -786,7 +824,7 @@ function TurnItem({
         ) : isRunning ? (
           <div className="flex items-center gap-2 text-[12px] py-1" style={{ color: "var(--cut-text-secondary)" }}>
             <SpinnerGap size={13} className="animate-spin" style={{ color: "var(--cut-accent-green)" }} />
-            <span className="cut-mono">Agent working…</span>
+            <span className="cut-mono">{l("智能体正在创作中…", "Agent working…")}</span>
           </div>
         ) : null}
 
@@ -801,7 +839,7 @@ function TurnItem({
             }}
           >
             <WarningCircle size={14} className="shrink-0 mt-0.5" />
-            <span>{turn.error}</span>
+            <span>{localizeServerError(turn.error, locale)}</span>
           </div>
         )}
 
@@ -821,8 +859,9 @@ function TurnItem({
             >
               <span className="inline-flex items-center gap-1.5" style={{ color: "var(--cut-text)" }}>
                 <GitDiff size={12} style={{ color: "var(--cut-text-secondary)" }} />
-                {turn.diffSummary.files.length} file
-                {turn.diffSummary.files.length === 1 ? "" : "s"} changed
+                {isZh
+                  ? `已修改 ${turn.diffSummary.files.length} 个文件`
+                  : `${turn.diffSummary.files.length} file${turn.diffSummary.files.length === 1 ? "" : "s"} changed`}
               </span>
               <span className="flex items-center gap-2">
                 <span style={{ color: "var(--cut-accent-green)" }}>
@@ -872,7 +911,7 @@ function TurnItem({
                       : "var(--cut-text-secondary)",
                 }}
               >
-                {turn.status}
+                {localizeTurnStatus(turn.status, locale)}
               </span>
               {turn.usage?.inputTokens !== undefined && (
                 <span>
@@ -892,11 +931,11 @@ function TurnItem({
                   setUndoing(true);
                   void Promise.resolve(onUndo(turn.id)).finally(() => setUndoing(false));
                 }}
-                className="cut-btn-ghost h-6 px-2 text-[10.5px] inline-flex items-center gap-1"
-                title="Rollback project files to before this turn"
+                className="cut-btn-ghost h-6 px-2 text-[10.5px] inline-flex items-center gap-1 whitespace-nowrap"
+                title={l("将项目文件回滚到本轮修改之前", "Rollback project files to before this turn")}
               >
                 <ArrowCounterClockwise size={11} />
-                {undoing ? "Undoing…" : "Undo Turn"}
+                {undoing ? l("撤销中…", "Undoing…") : l("撤销本轮", "Undo Turn")}
               </button>
             )}
           </div>
@@ -907,15 +946,19 @@ function TurnItem({
 }
 
 export function ConversationThread() {
+  const { locale, isZh, l } = useI18n();
   const {
     turns,
     events,
     queue,
     pendingPermissions,
     loadingHistory,
+    error: sessionError,
     undoTurn,
     resolvePermission,
+    clearError,
   } = useSessionStore();
+  const requestComposerDraftInsert = useUiStore((s) => s.requestComposerDraftInsert);
   const rehearsalQueueLength = useRehearsalStore((s) => s.queue.length);
   const activeRunningTurnId = useMemo(() => {
     for (let i = turns.length - 1; i >= 0; i -= 1) {
@@ -925,6 +968,7 @@ export function ConversationThread() {
   }, [turns]);
   const showStandaloneRehearsalCard = rehearsalQueueLength > 0 && activeRunningTurnId === null;
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const starters = isZh ? CHAT_STARTERS_ZH : CHAT_STARTERS_EN;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -940,27 +984,84 @@ export function ConversationThread() {
 
   return (
     <div ref={scrollRef} className="flex-1 overflow-y-auto cut-scroll px-3 py-3 space-y-5">
+      {sessionError && (
+        <div
+          role="alert"
+          data-testid="session-error-banner"
+          className="flex items-start justify-between gap-2 rounded-md px-2.5 py-2 text-[12px]"
+          style={{
+            background: "var(--cut-accent-red-light)",
+            border: "1px solid var(--cut-accent-red-border)",
+            color: "var(--cut-accent-red)",
+          }}
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <WarningCircle size={14} className="shrink-0 mt-0.5" />
+            <span className="break-words">{localizeServerError(sessionError, locale)}</span>
+          </div>
+          <button
+            type="button"
+            onClick={clearError}
+            aria-label={l("关闭错误提示", "Dismiss error")}
+            className="shrink-0 p-0.5 rounded hover:opacity-80"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
       {loadingHistory && turns.length === 0 ? (
         <div className="py-12 flex items-center justify-center gap-2 text-[12px]">
           <SpinnerGap size={14} className="animate-spin" />
-          <span style={{ color: "var(--cut-text-secondary)" }}>Loading thread…</span>
+          <span style={{ color: "var(--cut-text-secondary)" }}>
+            {l("正在加载对话记录…", "Loading thread…")}
+          </span>
         </div>
       ) : turns.length === 0 ? (
         <div
-          className="rounded-lg p-4 text-center space-y-1.5 my-4"
+          className="rounded-lg p-4 space-y-3 my-3"
           style={{
             background: "var(--cut-bg)",
             border: "1px dashed var(--cut-border)",
           }}
         >
-          <div className="text-[12.5px] font-medium" style={{ color: "var(--cut-heading)" }}>
-            Ready to direct HyperFrames
+          <div className="text-center space-y-1">
+            <div className="text-[12.5px] font-medium" style={{ color: "var(--cut-heading)" }}>
+              {l("随时准备执导你的 HyperFrames 视频", "Ready to direct HyperFrames")}
+            </div>
+            <p className="text-[11.5px] leading-relaxed" style={{ color: "var(--cut-text-secondary)" }}>
+              {isZh ? (
+                <>
+                  在下方输入修改指令，输入 <span className="cut-mono">@</span> 引用图层/素材，
+                  <span className="cut-mono">#</span> 调用工作流工具，<span className="cut-mono">/</span>{" "}
+                  启用技能，或直接在右侧画布涂鸦与打点批注。
+                </>
+              ) : (
+                <>
+                  Type a prompt below, use <span className="cut-mono">@</span> for layers/assets,{" "}
+                  <span className="cut-mono">#</span> for tools, <span className="cut-mono">/</span>{" "}
+                  for skills, or annotate directly on the video canvas.
+                </>
+              )}
+            </p>
           </div>
-          <p className="text-[11.5px] leading-relaxed" style={{ color: "var(--cut-text-secondary)" }}>
-            Type a prompt below, use <span className="cut-mono">@</span> for layers/assets,{" "}
-            <span className="cut-mono">#</span> for tools, <span className="cut-mono">/</span> for
-            skills, or annotate directly on the video canvas.
-          </p>
+          <div className="grid grid-cols-1 gap-1.5" data-testid="chat-starter-prompts">
+            {starters.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => requestComposerDraftInsert(st.prompt)}
+                className="w-full text-left px-2.5 py-1.5 rounded-md text-[11.5px] flex items-center gap-2 transition-colors hover:opacity-95"
+                style={{
+                  background: "var(--cut-surface)",
+                  border: "1px solid var(--cut-border)",
+                  color: "var(--cut-text)",
+                }}
+              >
+                <Sparkle size={11} weight="fill" className="shrink-0" style={{ color: "var(--cut-accent-green)" }} />
+                <span className="truncate">{st.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       ) : (
         turns.map((turn) => (
@@ -990,7 +1091,7 @@ export function ConversationThread() {
             style={{ color: "var(--cut-text-secondary)" }}
           >
             <Clock size={11} />
-            Queued ({queue.length})
+            {l(`排队待执行（${queue.length}）`, `Queued (${queue.length})`)}
           </div>
           {queue.map((q) => (
             <div

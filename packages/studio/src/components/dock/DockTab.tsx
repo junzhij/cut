@@ -17,6 +17,13 @@ import {
 } from "@phosphor-icons/react";
 import type { IDockviewPanelHeaderProps } from "dockview-react";
 import { isPanelId, type PanelId } from "./panelRegistry";
+import {
+  getPanelTitle,
+  STUDIO_PANEL_TITLES_EN,
+  STUDIO_PANEL_TITLES_ZH,
+  useStudioLocale,
+} from "../../i18n/studioLocale";
+import { translateStudioText } from "../../i18n/studioZhDictionary";
 
 const TAB_ICONS: Record<PanelId, Icon> = {
   preview: Monitor,
@@ -38,6 +45,7 @@ const TAB_ICONS: Record<PanelId, Icon> = {
  * dockview's own tab class, so they swap in the frame the tab changes rather than a render later.
  */
 export function DockTab({ api }: IDockviewPanelHeaderProps) {
+  const locale = useStudioLocale();
   const subscribe = useCallback(
     (onChange: () => void) => {
       const subscription = api.onDidTitleChange(onChange);
@@ -45,7 +53,21 @@ export function DockTab({ api }: IDockviewPanelHeaderProps) {
     },
     [api],
   );
-  const title = useSyncExternalStore(subscribe, () => api.title ?? "");
+  const rawTitle = useSyncExternalStore(subscribe, () => api.title ?? "");
+  let title = rawTitle;
+  if (isPanelId(api.id)) {
+    const isDefaultTitle =
+      !rawTitle ||
+      rawTitle === STUDIO_PANEL_TITLES_EN[api.id] ||
+      rawTitle === STUDIO_PANEL_TITLES_ZH[api.id];
+    if (isDefaultTitle) {
+      title = getPanelTitle(api.id, locale);
+    } else if (locale === "zh-CN") {
+      title = translateStudioText(rawTitle);
+    }
+  } else if (locale === "zh-CN" && rawTitle) {
+    title = translateStudioText(rawTitle);
+  }
   const TypeIcon = isPanelId(api.id) ? TAB_ICONS[api.id] : null;
   return (
     <div className="hf-dock-tab">
@@ -55,7 +77,7 @@ export function DockTab({ api }: IDockviewPanelHeaderProps) {
       <div
         role="button"
         tabIndex={-1}
-        aria-label={`Close ${title}`}
+        aria-label={locale === "zh-CN" ? `关闭${title}` : `Close ${title}`}
         className="hf-dock-tab-close"
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => {

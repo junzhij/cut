@@ -3,6 +3,8 @@ import { isMacPlatform } from "@cut/core/key-combo";
 import { useMountEffect } from "../hooks/useMountEffect";
 import { type AgentModalAnchorPoint, clampNumber } from "../utils/studioHelpers";
 import { useDialogBehavior } from "./ui/useDialogBehavior";
+import { useStudioLocale } from "../i18n/studioLocale";
+import { isImeComposing } from "../utils/imeComposition";
 
 function getAgentModalPositionStyle(
   anchorPoint: AgentModalAnchorPoint | null,
@@ -41,6 +43,7 @@ export function AskAgentModal({
   onSubmit,
   onClose,
 }: AskAgentModalProps) {
+  const locale = useStudioLocale();
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -118,6 +121,7 @@ export function AskAgentModal({
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleSubmit();
               // Escape is handled at the document level by useDialogBehavior,
               // guarded against discarding a dirty draft.
@@ -136,7 +140,9 @@ export function AskAgentModal({
         </div>
         <div className="flex items-center justify-between px-5 py-3 border-t border-neutral-800/60">
           <span className="text-[11px] text-neutral-600">
-            {isMacPlatform() ? "⌘" : "Ctrl"}+Enter to copy
+            {locale === "zh-CN"
+              ? `按 ${isMacPlatform() ? "⌘" : "Ctrl"}+Enter 复制`
+              : `${isMacPlatform() ? "⌘" : "Ctrl"}+Enter to copy`}
           </span>
           <button
             className="px-4 py-1.5 rounded-lg bg-accent text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed"

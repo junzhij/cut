@@ -1,5 +1,7 @@
 import type { MediaToolingStatus } from "./media.js";
 
+export type CutLocale = "zh-CN" | "en";
+
 export interface LocalToolsStatus {
   ffmpeg: boolean;
   ffprobe: boolean;
@@ -14,6 +16,7 @@ export interface SettingsResponse {
   heygenApiKeySet: boolean;
   defaultAgent: string;
   theme: "dark" | "paper";
+  locale?: CutLocale;
   localTools: LocalToolsStatus;
   mediaTooling?: MediaToolingStatus;
 }
@@ -25,4 +28,5 @@ export interface UpdateSettingsRequest {
   heygenApiKey?: string | null;
   defaultAgent?: string;
   theme?: "dark" | "paper";
+  locale?: CutLocale;
 }

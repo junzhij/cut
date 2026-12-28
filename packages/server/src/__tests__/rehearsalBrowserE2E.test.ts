@@ -156,7 +156,7 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
   }
 
   it("verifies translucent ghost previews, gliding AI cursor, Turbo controllable delay + quick Decline, Approval A/D stepping, typing safety, and Dark/Paper visuals", async () => {
-    await page.goto(baseUrl, { waitUntil: "networkidle2" });
+    await page.goto(`${baseUrl}/?lang=en`, { waitUntil: "networkidle2" });
     await page.waitForSelector('input[type="password"]');
     await page.type('input[type="password"]', "rehearsal-e2e-token");
     await clickButtonByText(page, "Unlock Studio");
@@ -641,7 +641,7 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     const projectBStudioPage = await context.newPage();
     await projectBStudioPage.setViewport({ width: 1280, height: 800 });
     await projectBStudioPage.goto(
-      `${baseUrl}/#project/${encodeURIComponent(otherProjectId)}`,
+      `${baseUrl}/?lang=en#project/${encodeURIComponent(otherProjectId)}`,
       { waitUntil: "networkidle2" },
     );
     await waitForText(projectBStudioPage, "MCP: Browser", 25_000);
@@ -652,7 +652,7 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     const otherProjectStandalonePage = await context.newPage();
     await otherProjectStandalonePage.setViewport({ width: 440, height: 760 });
     await otherProjectStandalonePage.goto(
-      `${baseUrl}/#project/${encodeURIComponent(otherProjectId)}?standalone=chat`,
+      `${baseUrl}/?lang=en#project/${encodeURIComponent(otherProjectId)}?standalone=chat`,
       { waitUntil: "networkidle2" },
     );
     await otherProjectStandalonePage.waitForSelector('[data-rehearsal-controls="true"]', {
@@ -662,7 +662,7 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     const standalonePage = await context.newPage();
     await standalonePage.setViewport({ width: 440, height: 760 });
     await standalonePage.goto(
-      `${baseUrl}/#project/${encodeURIComponent(projectId)}?standalone=chat`,
+      `${baseUrl}/?lang=en#project/${encodeURIComponent(projectId)}?standalone=chat`,
       { waitUntil: "networkidle2" },
     );
     await standalonePage.waitForSelector('[data-rehearsal-controls="true"]', { timeout: 15_000 });

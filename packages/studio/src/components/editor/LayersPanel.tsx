@@ -49,6 +49,7 @@ import {
   previewStackingFamily,
 } from "./previewLayers";
 import { resolvePreviewSelection, selectionDataAttribute } from "./previewSelection";
+import { useStudioLocale } from "../../i18n/studioLocale";
 
 // Rows this panel renders before it stops. A display budget, not a document limit.
 const LAYERS_PANEL_MAX_ROWS = 80;
@@ -130,6 +131,8 @@ const layerTimelineKey = (
   });
 
 export const LayersPanel = memo(function LayersPanel({ host }: { host?: LayersPanelHost }) {
+  const locale = useStudioLocale();
+  const isZh = locale === "zh-CN";
   const {
     previewIframeRef,
     activeCompPath,
@@ -476,7 +479,9 @@ export const LayersPanel = memo(function LayersPanel({ host }: { host?: LayersPa
       onPointerLeave={() => handleLayerHover(null)}
     >
       <div className="border-b border-panel-border px-3 py-2 text-[11px] text-panel-text-3">
-        {layers.length} layer{layers.length === 1 ? "" : "s"}
+        {isZh
+          ? `共 ${layers.length} 个图层`
+          : `${layers.length} layer${layers.length === 1 ? "" : "s"}`}
       </div>
       <div
         ref={scrollContainerRef}

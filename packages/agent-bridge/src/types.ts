@@ -17,6 +17,14 @@ import type {
   TurnUsage,
 } from "@cut/shared";
 
+export interface ConversationHistoryTurn {
+  prompt: string;
+  assistantText?: string;
+  toolSummary?: string[];
+  status: AgentTurn["status"];
+  error?: string | null;
+}
+
 export interface AgentExecutionContext {
   projectId: string;
   projectDir: string;
@@ -36,6 +44,8 @@ export interface AgentExecutionContext {
     req: Omit<PermissionRequestPayload, "requestId" | "turnId" | "status">,
   ) => Promise<PermissionDecision>;
   emit: (type: AgentStreamEventType, payload: Record<string, unknown>) => void;
+  /** Called immediately when the CLI emits its native session/thread ID so it survives mid-turn crashes or restarts. */
+  onCliSessionId?: (cliSessionId: string) => void;
 }
 
 export interface AgentTurnResult {
@@ -43,9 +53,14 @@ export interface AgentTurnResult {
   usage?: TurnUsage | null;
 }
 
+export interface ProbeAgentOptions {
+  forceRefresh?: boolean;
+  envOverrides?: Record<string, string>;
+}
+
 export interface CodingAgentAdapter {
   readonly id: AgentProviderId;
-  probeStatus(): Promise<AgentStatusInfo>;
+  probeStatus(options?: ProbeAgentOptions): Promise<AgentStatusInfo>;
   runTurn(ctx: AgentExecutionContext): Promise<AgentTurnResult>;
 }
 
@@ -101,6 +116,11 @@ export interface SessionStoreAdapter {
     decision: PermissionDecision,
     resolvedAt: number,
   ): Promise<void> | void;
+  /** Returns recent prior turns (user prompt + assistant summary) for fallback context when CLI --resume ID is unavailable. */
+  getConversationHistory?(
+    sessionId: string,
+    limit?: number,
+  ): Promise<ConversationHistoryTurn[]> | ConversationHistoryTurn[];
 }
 
 export interface SnapshotAdapter {
@@ -146,6 +166,7 @@ export interface AgentOrchestratorOptions {
   getEnvOverrides?: () => Record<string, string>;
   onSessionEvent?: (event: AgentStreamEvent) => void;
   onProjectAbort?: (projectId: string, reason: string) => void;
+  enableSandbox?: boolean;
 }
 
 export interface EnqueueOrRunResult {

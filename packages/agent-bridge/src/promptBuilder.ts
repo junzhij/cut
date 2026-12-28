@@ -5,6 +5,7 @@ import {
   type PendingVideoEdit,
   type SkillInfo,
 } from "@cut/shared";
+import type { ConversationHistoryTurn } from "./types.js";
 
 export interface PromptBuildInput {
   prompt: string;
@@ -14,6 +15,8 @@ export interface PromptBuildInput {
   skillsCatalog?: SkillInfo[];
   playheadTime?: number;
   compositionPath?: string;
+  /** Recent prior turns injected as fallback when CLI native resume ID is absent (e.g. after restart or agent switch). */
+  conversationHistory?: ConversationHistoryTurn[];
 }
 
 function formatTime(seconds: number): string {
@@ -142,6 +145,48 @@ export function buildAgentPrompt(input: PromptBuildInput): string {
       if (cleanName && cleanName !== "clear" && cleanName !== "compact") {
         skillNames.add(cleanName);
       }
+    }
+  }
+
+  // 0. Prior Conversation History fallback (only supplied when CLI --resume ID was absent)
+  const history = (input.conversationHistory ?? []).filter(
+    (h) => h.prompt.trim().length > 0 || (h.assistantText && h.assistantText.trim().length > 0),
+  );
+  if (history.length > 0) {
+    const MAX_HISTORY_CHARS = 8000;
+    const clip = (text: string, max: number) => {
+      const t = text.trim();
+      return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+    };
+    const formatted: string[] = [];
+    let totalChars = 0;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const turn = history[i]!;
+      const lines: string[] = [`### Prior Turn ${i + 1} (${turn.status})`];
+      if (turn.prompt.trim()) {
+        lines.push(`User: ${clip(turn.prompt, 900)}`);
+      }
+      if (turn.toolSummary && turn.toolSummary.length > 0) {
+        lines.push(`Tools used: ${turn.toolSummary.slice(0, 12).join(", ")}`);
+      }
+      if (turn.assistantText && turn.assistantText.trim()) {
+        lines.push(`Assistant: ${clip(turn.assistantText, 1200)}`);
+      } else if (turn.error) {
+        lines.push(`Status note: interrupted (${clip(turn.error, 200)})`);
+      }
+      const chunk = lines.join("\n");
+      if (totalChars + chunk.length > MAX_HISTORY_CHARS && formatted.length > 0) break;
+      formatted.unshift(chunk);
+      totalChars += chunk.length;
+    }
+    if (formatted.length > 0) {
+      sections.push(
+        [
+          "## Prior Conversation History (Restored from Cut Session)",
+          "The CLI session was started fresh (for example after a server restart or agent switch). Continue seamlessly from the prior turns below:",
+          ...formatted,
+        ].join("\n\n"),
+      );
     }
   }
 

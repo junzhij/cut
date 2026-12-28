@@ -27,6 +27,7 @@ import { isScalarVariableValue as isScalar } from "@cut/core/variables";
 import { RENDER_VARIABLES_FILE } from "@cut/core/project-folders";
 import { renderHandoffCommand, saveRenderVariables } from "./renderHandoff";
 import type { RecordEditInput } from "../../utils/studioFileHistory";
+import { useStudioLocale } from "../../i18n/studioLocale";
 
 export interface StudioEditPersistenceProps {
   sdkSession: Composition | null;
@@ -239,6 +240,15 @@ function HandoffFooter({
   );
 }
 
+const EMPTY_STATE_ZH = (
+  <p className="text-[10px] leading-relaxed text-neutral-500">
+    尚未声明任何变量。变量可让合成内容动态参数化：在此声明（或写在{" "}
+    <code className="font-mono">data-composition-variables</code> 中），通过{" "}
+    <code className="font-mono">getVariables()</code> 读取，并在渲染时通过{" "}
+    <code className="font-mono">--variables</code> 传入自定义值。
+  </p>
+);
+
 const EMPTY_STATE = (
   <p className="text-[10px] leading-relaxed text-neutral-500">
     No variables declared. Variables make parts of this composition dynamic. Declare them here (or
@@ -256,6 +266,7 @@ export const VariablesPanel = memo(function VariablesPanel({
   reloadPreview,
   recordEdit,
 }: VariablesPanelProps) {
+  const locale = useStudioLocale();
   const { projectId, activeCompPath, showToast } = useStudioShellContext();
   const { refreshKey } = useStudioPlaybackContext();
   const { readProjectFile, writeProjectFile, compositions } = useFileManagerContext();
@@ -502,7 +513,7 @@ export const VariablesPanel = memo(function VariablesPanel({
           />
         )}
         <ValidationStrip issues={issues} />
-        {declarations.length === 0 && !addOpen && EMPTY_STATE}
+        {declarations.length === 0 && !addOpen && (locale === "zh-CN" ? EMPTY_STATE_ZH : EMPTY_STATE)}
         {/* fallow-ignore-next-line complexity */}
         {declarations.map((decl) => (
           <VariableRow

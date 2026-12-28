@@ -20,7 +20,17 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
+import {
+  isImeComposing,
+  localizeBrandPacing,
+  localizeBrandPreset,
+  localizeBrandPresetContent,
+  localizeColorRole,
+  localizeServerError,
+  useI18n,
+} from "../../lib/i18n";
 import { useSessionStore } from "../../stores/sessionStore";
+import { useUiStore } from "../../stores/uiStore";
 
 interface BrandKitPanelProps {
   projectId: string;
@@ -51,6 +61,7 @@ export function BrandKitPanel({
   onFloat,
   onPopOut,
 }: BrandKitPanelProps) {
+  const { locale, isZh, l } = useI18n();
   const sendMessage = useSessionStore((s) => s.sendMessage);
 
   const [kit, setKit] = useState<BrandKitDocument | null>(null);
@@ -71,7 +82,14 @@ export function BrandKitPanel({
       const { brandKit } = await api.getBrandKit(projectId);
       setKit(brandKit);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load brand kit");
+      const zh = useUiStore.getState().locale === "zh-CN";
+      setError(
+        err instanceof Error
+          ? err.message
+          : zh
+            ? "加载品牌规范失败"
+            : "Failed to load brand kit",
+      );
     } finally {
       setLoading(false);
     }
@@ -83,13 +101,14 @@ export function BrandKitPanel({
 
   const applyPreset = (preset: BrandKitPreset) => {
     if (!kit) return;
+    const content = localizeBrandPresetContent(preset, locale);
     setKit({
       ...kit,
-      tagline: preset.description,
-      colors: preset.colors.map((c) => ({ ...c })),
+      tagline: content.description,
+      colors: content.colors,
       typography: { ...preset.typography },
-      motion: { ...preset.motion },
-      rules: [...preset.rules],
+      motion: { ...preset.motion, notes: content.motionNotes },
+      rules: content.rules,
     });
     setSavedToast(null);
   };
@@ -111,10 +130,10 @@ export function BrandKitPanel({
         filePath: "frame.md",
       });
       setKit(brandKit);
-      setSavedToast("Saved");
+      setSavedToast(l("已保存", "Saved"));
       return brandKit;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save brand kit");
+      setError(err instanceof Error ? err.message : l("保存品牌规范失败", "Failed to save brand kit"));
       return null;
     } finally {
       setSaving(false);
@@ -125,7 +144,9 @@ export function BrandKitPanel({
     const saved = await handleSave();
     if (!saved) return;
     await sendMessage(
-      `Apply our Brand Kit from \`frame.md\` (${saved.name}) to the active composition: update ground, surface, ink, accent colors, typography, and motion pacing to match.`,
+      isZh
+        ? `请将 \`frame.md\` 中的品牌规范（${saved.name}）应用到当前视频合成：统一背景色、容器面、文字色、强调色、字体排版与动效节奏。`
+        : `Apply our Brand Kit from \`frame.md\` (${saved.name}) to the active composition: update ground, surface, ink, accent colors, typography, and motion pacing to match.`,
       {
         mode: "send",
         includePendingEdits: false,
@@ -134,20 +155,20 @@ export function BrandKitPanel({
             id: "mention-brand-kit",
             trigger: "@",
             kind: "brand_kit",
-            label: "Brand Kit (frame.md)",
+            label: l("品牌规范 (frame.md)", "Brand Kit (frame.md)"),
             value: "frame.md",
           },
           {
             id: "mention-tool-brand-kit",
             trigger: "#",
             kind: "tool",
-            label: "Brand Kit",
+            label: l("品牌规范", "Brand Kit"),
             value: "brand-kit",
           },
         ],
       },
     );
-    setSavedToast("Applied");
+    setSavedToast(l("已下发应用", "Applied"));
   };
 
   const handleUploadLogo = async (file: File) => {
@@ -164,9 +185,9 @@ export function BrandKitPanel({
             }
           : brandKit,
       );
-      setSavedToast("Logo ready");
+      setSavedToast(l("Logo 已就绪", "Logo ready"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Logo upload failed");
+      setError(err instanceof Error ? err.message : l("Logo 上传失败", "Logo upload failed"));
     } finally {
       setUploadingLogo(false);
     }
@@ -204,8 +225,8 @@ export function BrandKitPanel({
         >
           <div className="flex items-center gap-2 min-w-0">
             <Palette size={15} style={{ color: "var(--cut-accent-purple)" }} />
-            <span className="text-[12.5px] font-semibold" style={{ color: "var(--cut-heading)" }}>
-              Brand Kit
+            <span className="text-[12.5px] font-semibold whitespace-nowrap" style={{ color: "var(--cut-heading)" }}>
+              {l("品牌规范", "Brand Kit")}
             </span>
             <span
               className="text-[10px] cut-mono px-1.5 py-0.5 rounded"
@@ -223,7 +244,7 @@ export function BrandKitPanel({
               type="button"
               onClick={() => setShowMarkdown((v) => !v)}
               className="cut-btn-ghost h-6 px-2 text-[10.5px] cut-mono inline-flex items-center gap-1"
-              title="Toggle generated frame.md preview"
+              title={l("切换生成的 frame.md 源码预览", "Toggle generated frame.md preview")}
             >
               <Code size={12} />
               MD
@@ -233,8 +254,8 @@ export function BrandKitPanel({
                 type="button"
                 onClick={onFloat}
                 className="cut-btn-ghost h-6 w-6 hidden lg:inline-flex items-center justify-center"
-                title="Detach Brand Kit as floating window"
-                aria-label="Float Brand Kit panel"
+                title={l("分离品牌规范为悬浮窗口", "Detach Brand Kit as floating window")}
+                aria-label={l("悬浮品牌规范面板", "Float Brand Kit panel")}
               >
                 <AppWindow size={13} />
               </button>
@@ -244,8 +265,8 @@ export function BrandKitPanel({
                 type="button"
                 onClick={onPopOut}
                 className="cut-btn-ghost h-6 w-6 hidden lg:inline-flex items-center justify-center"
-                title="Pop out Brand Kit to separate window"
-                aria-label="Pop out Brand Kit panel"
+                title={l("在独立窗口中打开品牌规范", "Pop out Brand Kit to separate window")}
+                aria-label={l("独立窗口打开品牌规范", "Pop out Brand Kit panel")}
               >
                 <ArrowSquareOut size={13} />
               </button>
@@ -254,7 +275,7 @@ export function BrandKitPanel({
               type="button"
               onClick={onClose}
               className="cut-btn-ghost h-6 w-6 inline-flex items-center justify-center"
-              aria-label="Close Brand Kit panel"
+              aria-label={l("关闭品牌规范面板", "Close Brand Kit panel")}
             >
               <X size={13} />
             </button>
@@ -267,7 +288,9 @@ export function BrandKitPanel({
         {loading || !kit ? (
           <div className="py-12 flex items-center justify-center gap-2 text-[12px]">
             <SpinnerGap size={14} className="animate-spin" />
-            <span style={{ color: "var(--cut-text-secondary)" }}>Loading frame.md…</span>
+            <span style={{ color: "var(--cut-text-secondary)" }}>
+              {l("正在加载 frame.md…", "Loading frame.md…")}
+            </span>
           </div>
         ) : showMarkdown ? (
           <pre
@@ -295,7 +318,7 @@ export function BrandKitPanel({
                   {logoAsset && (
                     <img
                       src={logoAsset.url}
-                      alt="Brand logo"
+                      alt={l("品牌标志", "Brand logo")}
                       className="w-5 h-5 object-contain rounded shrink-0"
                     />
                   )}
@@ -307,7 +330,7 @@ export function BrandKitPanel({
                       border: `1px solid ${specimenAccent}55`,
                     }}
                   >
-                    {kit.motion.pacing} · {kit.motion.defaultEase}
+                    {localizeBrandPacing(kit.motion.pacing, locale)} · {kit.motion.defaultEase}
                   </span>
                 </div>
                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: specimenAccent }} />
@@ -316,18 +339,18 @@ export function BrandKitPanel({
                 className="text-[18px] leading-tight truncate"
                 style={{
                   color: specimenInk,
-                  fontFamily: `"${kit.typography.displayFont}", system-ui, sans-serif`,
+                  fontFamily: `"${kit.typography.displayFont}", var(--cut-font-body)`,
                   fontWeight: Number(kit.typography.headlineWeight) || 700,
                   letterSpacing: kit.typography.letterSpacing,
                 }}
               >
-                {kit.name || "Brand Headline"}
+                {kit.name || l("品牌主标题", "Brand Headline")}
               </div>
               <div
                 className="text-[11px] truncate"
                 style={{ color: specimenInk, opacity: 0.72 }}
               >
-                {kit.tagline || "Live frame.md visual specimen"}
+                {kit.tagline || l("frame.md 实时视觉样卡", "Live frame.md visual specimen")}
               </div>
             </div>
 
@@ -337,10 +360,11 @@ export function BrandKitPanel({
                 className="text-[10.5px] font-medium uppercase tracking-wider"
                 style={{ color: "var(--cut-text-secondary)" }}
               >
-                Quick Presets
+                {l("快速预设", "Quick Presets")}
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {BRAND_KIT_PRESETS.map((preset) => {
+                  const loc = localizeBrandPreset(preset, locale);
                   const bg = preset.colors.find((c) => c.role === "background")?.hex ?? "#0a0a0a";
                   const ink = preset.colors.find((c) => c.role === "text")?.hex ?? "#f5f5f5";
                   const acc = preset.colors.find((c) => c.role === "accent")?.hex ?? "#22c55e";
@@ -365,7 +389,7 @@ export function BrandKitPanel({
                         ))}
                       </div>
                       <div className="text-[11.5px] font-medium truncate" style={{ color: "var(--cut-heading)" }}>
-                        {preset.name}
+                        {loc.name}
                       </div>
                     </button>
                   );
@@ -380,7 +404,7 @@ export function BrandKitPanel({
                   className="text-[10.5px] font-medium uppercase tracking-wider"
                   style={{ color: "var(--cut-text-secondary)" }}
                 >
-                  Color Tokens
+                  {l("色板令牌", "Color Tokens")}
                 </div>
                 <button
                   type="button"
@@ -391,7 +415,7 @@ export function BrandKitPanel({
                         ...kit.colors,
                         {
                           id: `c-${Date.now()}`,
-                          name: "Highlight",
+                          name: l("高亮色", "Highlight"),
                           role: "secondary",
                           hex: "#3b82f6",
                         },
@@ -401,7 +425,7 @@ export function BrandKitPanel({
                   className="cut-btn-ghost h-6 px-1.5 text-[10.5px] inline-flex items-center gap-1"
                 >
                   <Plus size={11} />
-                  Add
+                  {l("新增", "Add")}
                 </button>
               </div>
               <div className="space-y-1.5">
@@ -419,7 +443,7 @@ export function BrandKitPanel({
                       value={/^#[0-9a-fA-F]{6}$/.test(c.hex) ? c.hex : "#22c55e"}
                       onChange={(e) => updateColor(c.id, { hex: e.target.value })}
                       className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer shrink-0 p-0"
-                      aria-label={`Color picker for ${c.name}`}
+                      aria-label={isZh ? `${c.name} 颜色选择器` : `Color picker for ${c.name}`}
                     />
                     <input
                       type="text"
@@ -434,7 +458,7 @@ export function BrandKitPanel({
                     >
                       {COLOR_ROLES.map((r) => (
                         <option key={r} value={r}>
-                          {r}
+                          {localizeColorRole(r, locale)}
                         </option>
                       ))}
                     </select>
@@ -454,7 +478,7 @@ export function BrandKitPanel({
                           })
                         }
                         className="cut-btn-ghost p-1 shrink-0"
-                        aria-label={`Remove ${c.name}`}
+                        aria-label={isZh ? `移除 ${c.name}` : `Remove ${c.name}`}
                       >
                         <Trash size={11} />
                       </button>
@@ -470,7 +494,7 @@ export function BrandKitPanel({
                 className="text-[10.5px] font-medium uppercase tracking-wider"
                 style={{ color: "var(--cut-text-secondary)" }}
               >
-                Logo & Brand Assets
+                {l("Logo 与品牌资产", "Logo & Brand Assets")}
               </div>
               <input
                 ref={logoInputRef}
@@ -494,7 +518,7 @@ export function BrandKitPanel({
                   {logoAsset ? (
                     <img
                       src={logoAsset.url}
-                      alt="Uploaded logo"
+                      alt={l("已上传的 Logo", "Uploaded logo")}
                       className="w-8 h-8 rounded object-contain shrink-0"
                       style={{
                         background: "var(--cut-surface2)",
@@ -515,7 +539,7 @@ export function BrandKitPanel({
                   )}
                   <div className="min-w-0">
                     <div className="text-[11.5px] truncate" style={{ color: "var(--cut-heading)" }}>
-                      {kit.logoPath ? kit.logoPath.split("/").pop() : "No logo uploaded"}
+                      {kit.logoPath ? kit.logoPath.split("/").pop() : l("尚未上传 Logo", "No logo uploaded")}
                     </div>
                     <div className="text-[10px] cut-mono" style={{ color: "var(--cut-text-tertiary)" }}>
                       assets/brand-kit/
@@ -526,10 +550,10 @@ export function BrandKitPanel({
                   type="button"
                   disabled={uploadingLogo}
                   onClick={() => logoInputRef.current?.click()}
-                  className="cut-btn-secondary h-7 px-2.5 text-[11px] inline-flex items-center gap-1 shrink-0"
+                  className="cut-btn-secondary h-7 px-2.5 text-[11px] inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                 >
                   {uploadingLogo ? <SpinnerGap size={12} className="animate-spin" /> : <UploadSimple size={12} />}
-                  Upload
+                  {l("上传", "Upload")}
                 </button>
               </div>
             </section>
@@ -540,12 +564,12 @@ export function BrandKitPanel({
                 className="text-[10.5px] font-medium uppercase tracking-wider"
                 style={{ color: "var(--cut-text-secondary)" }}
               >
-                Typography & Motion
+                {l("字体排版与动效", "Typography & Motion")}
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[10px] cut-mono" style={{ color: "var(--cut-text-tertiary)" }}>
-                    Display Font
+                    {l("展示字体", "Display Font")}
                   </label>
                   <input
                     type="text"
@@ -561,7 +585,7 @@ export function BrandKitPanel({
                 </div>
                 <div>
                   <label className="text-[10px] cut-mono" style={{ color: "var(--cut-text-tertiary)" }}>
-                    Default Ease
+                    {l("默认缓动", "Default Ease")}
                   </label>
                   <input
                     type="text"
@@ -585,7 +609,7 @@ export function BrandKitPanel({
                       key={p}
                       type="button"
                       onClick={() => setKit({ ...kit, motion: { ...kit.motion, pacing: p } })}
-                      className="h-7 rounded text-[10.5px] capitalize"
+                      className="h-7 rounded text-[10.5px] capitalize whitespace-nowrap"
                       style={{
                         background: active ? "var(--cut-surface2)" : "var(--cut-bg)",
                         border: `1px solid ${active ? "var(--cut-border-light)" : "var(--cut-border)"}`,
@@ -593,7 +617,7 @@ export function BrandKitPanel({
                         fontWeight: active ? 600 : 400,
                       }}
                     >
-                      {p}
+                      {localizeBrandPacing(p, locale)}
                     </button>
                   );
                 })}
@@ -606,7 +630,7 @@ export function BrandKitPanel({
                 className="text-[10.5px] font-medium uppercase tracking-wider"
                 style={{ color: "var(--cut-text-secondary)" }}
               >
-                Brand Rules
+                {l("品牌创作守则", "Brand Rules")}
               </div>
               <div className="space-y-1">
                 {kit.rules.map((rule, idx) => (
@@ -628,7 +652,7 @@ export function BrandKitPanel({
                         })
                       }
                       className="cut-btn-ghost p-0.5 shrink-0"
-                      aria-label="Remove rule"
+                      aria-label={l("移除规则", "Remove rule")}
                     >
                       <X size={11} />
                     </button>
@@ -641,13 +665,14 @@ export function BrandKitPanel({
                   value={newRule}
                   onChange={(e) => setNewRule(e.target.value)}
                   onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
                     if (e.key === "Enter" && newRule.trim()) {
                       e.preventDefault();
                       setKit({ ...kit, rules: [...kit.rules, newRule.trim()] });
                       setNewRule("");
                     }
                   }}
-                  placeholder="Add rule (e.g. Never use drop shadows)…"
+                  placeholder={l("添加规则（例如：禁止使用投影）…", "Add rule (e.g. Never use drop shadows)…")}
                   className="cut-input flex-1 h-7 px-2 text-[11.5px]"
                 />
                 <button
@@ -657,9 +682,9 @@ export function BrandKitPanel({
                     setKit({ ...kit, rules: [...kit.rules, newRule.trim()] });
                     setNewRule("");
                   }}
-                  className="cut-btn-secondary h-7 px-2 text-[11px]"
+                  className="cut-btn-secondary h-7 px-2 text-[11px] whitespace-nowrap"
                 >
-                  Add
+                  {l("添加", "Add")}
                 </button>
               </div>
             </section>
@@ -675,7 +700,7 @@ export function BrandKitPanel({
               color: "var(--cut-accent-red)",
             }}
           >
-            {error}
+            {localizeServerError(error, locale)}
           </div>
         )}
       </div>
@@ -694,10 +719,10 @@ export function BrandKitPanel({
               type="button"
               disabled={saving}
               onClick={() => void handleSave()}
-              className="cut-btn-secondary h-8 px-3 text-[11.5px] inline-flex items-center gap-1.5 shrink-0"
+              className="cut-btn-secondary h-8 px-3 text-[11.5px] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
               {saving ? <SpinnerGap size={12} className="animate-spin" /> : <FloppyDisk size={12} />}
-              Save
+              {l("保存", "Save")}
             </button>
             {savedToast && (
               <span
@@ -713,10 +738,10 @@ export function BrandKitPanel({
             type="button"
             disabled={saving}
             onClick={() => void handleApplyToVideo()}
-            className="cut-btn-primary h-8 px-3 text-[11.5px] inline-flex items-center gap-1.5 shrink-0"
+            className="cut-btn-primary h-8 px-3 text-[11.5px] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
           >
             <Sparkle size={12} weight="fill" />
-            Apply to Video
+            {l("应用到视频", "Apply to Video")}
           </button>
         </div>
       )}

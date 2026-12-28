@@ -1,6 +1,7 @@
 import type { CreateProjectRequest, ProjectRecord, SkillInfo } from "@cut/shared";
 import { create } from "zustand";
 import { api, type StudioFileItem } from "../lib/api";
+import { getLocale, L, localizeServerError } from "../lib/i18n";
 
 interface ProjectState {
   projects: ProjectRecord[];
@@ -34,9 +35,13 @@ export const useProjectStore = create<ProjectState>((set) => ({
       set({ projects, loading: false });
       return projects;
     } catch (err) {
+      const loc = getLocale();
       set({
         loading: false,
-        error: err instanceof Error ? err.message : "Failed to load projects",
+        error:
+          err instanceof Error
+            ? localizeServerError(err.message, loc)
+            : L(loc, "加载项目列表失败", "Failed to load projects"),
       });
       return [];
     }

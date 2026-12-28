@@ -153,7 +153,7 @@ describe("Workspace View Optimization, Separation, Resizing & Small-px Bottom Co
   });
 
   it("verifies docked split resize, floating detach/drag/resize, View presets, pop-out route, and small-px bottom compaction", async () => {
-    await page.goto(baseUrl, { waitUntil: "networkidle2" });
+    await page.goto(`${baseUrl}/?lang=en`, { waitUntil: "networkidle2" });
     await page.waitForSelector('input[type="password"]');
     await page.type('input[type="password"]', "vl-e2e-token");
     await clickButtonByText(page, "Unlock Studio");
@@ -170,6 +170,65 @@ describe("Workspace View Optimization, Separation, Resizing & Small-px Bottom Co
       return m ? decodeURIComponent(m[1]!) : "";
     });
     expect(projectId).toBeTruthy();
+
+    // 0. Regression guard: no overflow:hidden ancestor between .dv-shell and #root, and
+    //    programmatic scrollTop / scrollIntoView() cannot shift the workspace shell.
+    await page.waitForSelector(".dv-shell");
+    const overflowAudit = await page.evaluate(() => {
+      const shell = document.querySelector<HTMLElement>(".dv-shell");
+      if (!shell) return { found: false, hiddenAncestors: [] as string[], clippedChecked: 0, scrolledAncestors: [] as string[] };
+
+      const ancestors: HTMLElement[] = [];
+      let cur: HTMLElement | null = shell;
+      while (cur) {
+        ancestors.push(cur);
+        if (cur.id === "root") break;
+        cur = cur.parentElement;
+      }
+
+      const hiddenAncestors: string[] = [];
+      let clippedChecked = 0;
+      for (const el of ancestors) {
+        const oy = getComputedStyle(el).overflowY;
+        if (oy === "hidden") {
+          hiddenAncestors.push(`${el.tagName}#${el.id}.${el.className}`);
+        } else if (oy === "clip") {
+          clippedChecked += 1;
+        }
+      }
+
+      const probe = document.createElement("div");
+      probe.style.position = "absolute";
+      probe.style.top = "1400px";
+      probe.style.left = "0";
+      probe.style.width = "10px";
+      probe.style.height = "50px";
+      probe.style.visibility = "hidden";
+      shell.appendChild(probe);
+
+      const scrolledAncestors: string[] = [];
+      try {
+        for (const el of ancestors) {
+          el.scrollTop = 123;
+        }
+        const hiddenOverlay = document.querySelector<HTMLElement>('.dv-render-overlay[style*="visibility: hidden"]');
+        (hiddenOverlay ?? probe).scrollIntoView({ block: "end" });
+        probe.scrollIntoView({ block: "end" });
+        for (const el of ancestors) {
+          if (el.scrollTop !== 0) {
+            scrolledAncestors.push(`${el.tagName}#${el.id}.${el.className}=${el.scrollTop}`);
+          }
+        }
+      } finally {
+        probe.remove();
+      }
+
+      return { found: true, hiddenAncestors, clippedChecked, scrolledAncestors };
+    });
+    expect(overflowAudit.found).toBe(true);
+    expect(overflowAudit.hiddenAncestors).toEqual([]);
+    expect(overflowAudit.clippedChecked).toBeGreaterThanOrEqual(4);
+    expect(overflowAudit.scrolledAncestors).toEqual([]);
 
     // 1. Docked Split & Vertical Splitter Drag Resizing + localStorage persistence + double-click reset
     const beforeLeft = await page.$eval('[data-panel-dock="chat"]', (el) => el.getBoundingClientRect().width);
@@ -249,7 +308,7 @@ describe("Workspace View Optimization, Separation, Resizing & Small-px Bottom Co
     // Pop-out Standalone Script window test on second tab
     const popoutPage = await context.newPage();
     await popoutPage.setViewport({ width: 460, height: 700 });
-    await popoutPage.goto(`${baseUrl}/#project/${encodeURIComponent(projectId)}?standalone=script`, {
+    await popoutPage.goto(`${baseUrl}/?lang=en#project/${encodeURIComponent(projectId)}?standalone=script`, {
       waitUntil: "networkidle2",
     });
     await popoutPage.waitForSelector('[data-standalone-panel="script"]');

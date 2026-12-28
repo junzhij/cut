@@ -1,6 +1,11 @@
 import type { AgentStatusInfo, TurnUsage } from "@cut/shared";
 import { probeOpenCodeStatus, resolveBinaryPath } from "../probe.js";
-import type { AgentExecutionContext, AgentTurnResult, CodingAgentAdapter } from "../types.js";
+import type {
+  AgentExecutionContext,
+  AgentTurnResult,
+  CodingAgentAdapter,
+  ProbeAgentOptions,
+} from "../types.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -16,10 +21,16 @@ export function getOpenCodeConfigPath(mcpConfigPath: string): string {
   return `${mcpConfigPath}.opencode.json`;
 }
 
+export function isValidOpenCodeSessionId(id: string | null | undefined): id is string {
+  if (typeof id !== "string") return false;
+  const trimmed = id.trim();
+  return trimmed.length > 0 && !trimmed.startsWith("sandbox-");
+}
+
 export function buildOpenCodeArgs(ctx: AgentExecutionContext): string[] {
   const args = ["run", "--format", "json"];
-  if (ctx.session.cliSessionId) {
-    args.push("--session", ctx.session.cliSessionId);
+  if (isValidOpenCodeSessionId(ctx.session.cliSessionId)) {
+    args.push("--session", ctx.session.cliSessionId.trim());
   }
   if (ctx.session.model && ctx.session.model !== "default") {
     args.push("--model", ctx.session.model);
@@ -57,8 +68,8 @@ function terminateProcessGracefully(proc: ReturnType<typeof Bun.spawn>): void {
 export class OpenCodeAdapter implements CodingAgentAdapter {
   readonly id = "opencode" as const;
 
-  async probeStatus(): Promise<AgentStatusInfo> {
-    return probeOpenCodeStatus();
+  async probeStatus(options?: ProbeAgentOptions): Promise<AgentStatusInfo> {
+    return probeOpenCodeStatus(options);
   }
 
   async runTurn(ctx: AgentExecutionContext): Promise<AgentTurnResult> {
@@ -106,7 +117,9 @@ export class OpenCodeAdapter implements CodingAgentAdapter {
     const onAbort = () => terminateProcessGracefully(proc);
     ctx.abortSignal.addEventListener("abort", onAbort, { once: true });
 
-    let cliSessionId: string | null | undefined = ctx.session.cliSessionId;
+    let cliSessionId: string | null | undefined = isValidOpenCodeSessionId(ctx.session.cliSessionId)
+      ? ctx.session.cliSessionId.trim()
+      : null;
     let usage: TurnUsage | null = null;
     let streamError: string | null = null;
     const stderrChunks: string[] = [];
@@ -123,10 +136,18 @@ export class OpenCodeAdapter implements CodingAgentAdapter {
     })();
 
     const handleEvent = (ev: Record<string, unknown>) => {
-      if (typeof ev.sessionID === "string" && ev.sessionID) {
-        cliSessionId = ev.sessionID;
-      } else if (typeof ev.sessionId === "string" && ev.sessionId) {
-        cliSessionId = ev.sessionId;
+      const rawSid =
+        typeof ev.sessionID === "string" && ev.sessionID
+          ? ev.sessionID
+          : typeof ev.sessionId === "string" && ev.sessionId
+            ? ev.sessionId
+            : null;
+      if (rawSid) {
+        const nextId = rawSid.trim();
+        if (nextId && nextId !== cliSessionId) {
+          cliSessionId = nextId;
+          ctx.onCliSessionId?.(nextId);
+        }
       }
 
       const type = typeof ev.type === "string" ? ev.type : "";

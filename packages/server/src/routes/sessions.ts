@@ -1,6 +1,8 @@
 import {
   AgentOrchestrator,
+  isSandboxEnabled,
   probeAllAgents,
+  resolveDefaultAgentId,
   type AgentOrchestratorOptions,
   type SessionStoreAdapter,
   type SnapshotAdapter,
@@ -8,6 +10,7 @@ import {
 import type {
   AgentProviderId,
   AgentStreamEvent,
+  ChatSession,
   PendingVideoEdit,
   PermissionDecision,
   PermissionMode,
@@ -151,6 +154,55 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     resolvePermissionRequest: (requestId, decision) => {
       sessionsRepo.resolvePermissionRequest(requestId, decision);
     },
+    getConversationHistory: (sessionId, limit = 8) => {
+      const turns = sessionsRepo
+        .listTurns(sessionId)
+        .filter((t) => t.status !== "rolled_back")
+        .slice(-Math.max(1, limit));
+      if (turns.length === 0) return [];
+
+      const minSeq = Math.max(0, (turns[0]?.seqStart ?? 1) - 1);
+      const events = sessionsRepo.listStreamEventsAfterSeq(sessionId, minSeq);
+      const eventsByTurn = new Map<string, AgentStreamEvent[]>();
+      for (const ev of events) {
+        if (!ev.turnId) continue;
+        const list = eventsByTurn.get(ev.turnId);
+        if (list) list.push(ev);
+        else eventsByTurn.set(ev.turnId, [ev]);
+      }
+
+      return turns.map((turn) => {
+        const turnEvents = eventsByTurn.get(turn.id) ?? [];
+        const textParts: string[] = [];
+        const tools: string[] = [];
+        for (const ev of turnEvents) {
+          if (ev.type === "text_delta") {
+            const delta =
+              typeof ev.payload.text === "string"
+                ? ev.payload.text
+                : typeof ev.payload.delta === "string"
+                  ? ev.payload.delta
+                  : "";
+            if (delta) textParts.push(delta);
+          } else if (ev.type === "tool_call_start") {
+            const name =
+              typeof ev.payload.toolName === "string"
+                ? ev.payload.toolName
+                : typeof ev.payload.name === "string"
+                  ? ev.payload.name
+                  : "";
+            if (name && !tools.includes(name)) tools.push(name);
+          }
+        }
+        return {
+          prompt: turn.prompt,
+          assistantText: textParts.join("").trim() || undefined,
+          toolSummary: tools.length > 0 ? tools : undefined,
+          status: turn.status,
+          error: turn.error ?? null,
+        };
+      });
+    },
   };
 
   const snapshotAdapter: SnapshotAdapter = {
@@ -191,18 +243,64 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     return orchestrator;
   };
 
+  const sandboxAllowed = () => deps.orchestratorOptions?.enableSandbox ?? isSandboxEnabled();
+  const sandboxDisabledError =
+    "Cut Sandbox is only available in development mode (start with bun run dev or set CUT_ENABLE_SANDBOX=1).";
+
+  const probeAgentsList = async (forceRefresh = false) => {
+    const envOverrides = ctx.settingsRepo.getDecryptedEnvOverrides();
+    return orchestrator
+      ? orchestrator.probeAgents({ forceRefresh, envOverrides })
+      : probeAllAgents({ includeSandbox: sandboxAllowed(), forceRefresh, envOverrides });
+  };
+
+  const resolveDefaultAgent = async (): Promise<AgentProviderId> => {
+    const agents = await probeAgentsList();
+    return resolveDefaultAgentId(agents, { sandboxEnabled: sandboxAllowed() });
+  };
+
+  const normalizeSession = async (session: ChatSession): Promise<ChatSession> => {
+    if (!sandboxAllowed() && session.agentId === "sandbox") {
+      const fallbackAgent = await resolveDefaultAgent();
+      return (
+        sessionsRepo.update(session.id, {
+          agentId: fallbackAgent,
+          model: "default",
+          cliSessionId: null,
+        }) ?? {
+          ...session,
+          agentId: fallbackAgent,
+          model: "default",
+          cliSessionId: null,
+        }
+      );
+    }
+    if (session.agentId !== "sandbox" && session.cliSessionId?.startsWith("sandbox-")) {
+      return (
+        sessionsRepo.update(session.id, { cliSessionId: null }) ?? {
+          ...session,
+          cliSessionId: null,
+        }
+      );
+    }
+    return session;
+  };
+
   const app = new Hono();
 
   app.get("/api/agents/status", async (c) => {
-    const agents = orchestrator ? await orchestrator.probeAgents() : await probeAllAgents();
+    const refreshParam = c.req.query("refresh")?.toLowerCase();
+    const forceRefresh = refreshParam === "1" || refreshParam === "true";
+    const agents = await probeAgentsList(forceRefresh);
     return c.json({ agents });
   });
 
-  app.get("/api/projects/:id/sessions", (c) => {
+  app.get("/api/projects/:id/sessions", async (c) => {
     const projectId = decodeURIComponent(c.req.param("id"));
     const project = projectsRepo.getById(projectId);
     if (!project) return c.json({ error: "Project not found" }, 404);
-    const sessions = sessionsRepo.listByProject(projectId);
+    const rawSessions = sessionsRepo.listByProject(projectId);
+    const sessions = await Promise.all(rawSessions.map(normalizeSession));
     return c.json({ sessions });
   });
 
@@ -220,10 +318,15 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
       activeSkills?: string[];
     };
 
+    if (body.agentId === "sandbox" && !sandboxAllowed()) {
+      return c.json({ error: sandboxDisabledError }, 400);
+    }
+
+    const agentId = body.agentId ?? (await resolveDefaultAgent());
     const session = sessionsRepo.create({
       projectId,
       title: typeof body.title === "string" && body.title.trim() ? body.title.trim() : "New Session",
-      agentId: body.agentId ?? "sandbox",
+      agentId,
       model: body.model ?? "default",
       permissionMode: body.permissionMode ?? "auto",
       thinkingEffort: body.thinkingEffort ?? "medium",
@@ -248,22 +351,28 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     } | null;
 
     if (!body) return c.json({ error: "Invalid JSON body" }, 400);
+    if (body.agentId === "sandbox" && !sandboxAllowed()) {
+      return c.json({ error: sandboxDisabledError }, 400);
+    }
 
+    const agentChanged = body.agentId !== undefined && body.agentId !== existing.agentId;
     const session = sessionsRepo.update(sessionId, {
       title: typeof body.title === "string" ? body.title : undefined,
       agentId: body.agentId,
       model: body.model,
       permissionMode: body.permissionMode,
       thinkingEffort: body.thinkingEffort,
+      cliSessionId: agentChanged ? null : undefined,
       activeSkills: Array.isArray(body.activeSkills) ? body.activeSkills : undefined,
     });
     return c.json({ session });
   });
 
-  app.get("/api/sessions/:sessionId/history", (c) => {
+  app.get("/api/sessions/:sessionId/history", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("sessionId"));
-    const session = sessionsRepo.getById(sessionId);
-    if (!session) return c.json({ error: "Session not found" }, 404);
+    const rawSession = sessionsRepo.getById(sessionId);
+    if (!rawSession) return c.json({ error: "Session not found" }, 404);
+    const session = await normalizeSession(rawSession);
 
     const afterSeqRaw = Number(c.req.query("afterSeq") ?? "0");
     const afterSeq =
@@ -292,13 +401,17 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     body: SendMessageRequest,
     forcedMode?: "steer",
   ) => {
-    const session = sessionsRepo.getById(sessionId);
+    const rawSession = sessionsRepo.getById(sessionId);
     if (shuttingDown) {
       return { status: 503 as const, body: { error: "Server is shutting down" } };
     }
-    if (!session) {
+    if (!rawSession) {
       return { status: 404 as const, body: { error: "Session not found" } };
     }
+    if (body.agentId === "sandbox" && !sandboxAllowed()) {
+      return { status: 400 as const, body: { error: sandboxDisabledError } };
+    }
+    const session = await normalizeSession(rawSession);
 
     const editIds = Array.isArray(body.pendingEditIds) ? body.pendingEditIds : [];
     const dbEdits: PendingVideoEdit[] =

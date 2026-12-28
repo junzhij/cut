@@ -1,6 +1,6 @@
 import type { ContextMention, PendingVideoEdit } from "./edits.js";
 
-export type AgentProviderId = "claude" | "codex" | "opencode" | "sandbox";
+export type AgentProviderId = "antigravity" | "claude" | "codex" | "opencode" | "sandbox";
 
 export type PermissionMode = "auto" | "ask" | "full_access";
 
@@ -8,10 +8,22 @@ export type ThinkingEffort = "low" | "medium" | "high";
 
 export type PermissionDecision = "allow_once" | "allow_session" | "deny";
 
+export type AgentModelSource =
+  | "cli_catalog"
+  | "provider_api"
+  | "cli_command"
+  | "models_dev"
+  | "fallback";
+
 export interface AgentModelInfo {
   id: string;
   label: string;
   recommended?: boolean;
+  description?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  section?: "main" | "more";
+  releaseDate?: string;
 }
 
 export interface AgentStatusInfo {
@@ -24,6 +36,8 @@ export interface AgentStatusInfo {
   authenticated: boolean;
   authDetail: string;
   models: AgentModelInfo[];
+  modelSource?: AgentModelSource;
+  modelsUpdatedAt?: number;
   installCommand: string;
   loginCommand: string;
   isBuiltInDemo?: boolean;

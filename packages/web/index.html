@@ -1,14 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Cut — HyperFrames AI Video Studio</title>
+    <title>Cut — HyperFrames AI 视频工作台</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@300;400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
     <script>
       window.__HF_STUDIO_ENV__ = {
@@ -19,6 +21,24 @@
           var saved = localStorage.getItem("cut.theme");
           if (saved === "paper") {
             document.documentElement.setAttribute("data-theme", "paper");
+          }
+          var params = new URLSearchParams(window.location.search);
+          var rawLang = params.get("lang");
+          if (!rawLang && window.location.hash.indexOf("?") >= 0) {
+            rawLang = new URLSearchParams(window.location.hash.split("?")[1]).get("lang");
+          }
+          var locale =
+            rawLang && rawLang.toLowerCase().indexOf("en") === 0
+              ? "en"
+              : rawLang && rawLang.toLowerCase().indexOf("zh") === 0
+                ? "zh-CN"
+                : localStorage.getItem("cut.locale") === "en"
+                  ? "en"
+                  : "zh-CN";
+          document.documentElement.lang = locale;
+          document.documentElement.setAttribute("data-locale", locale);
+          if (locale === "en") {
+            document.title = "Cut — HyperFrames AI Video Studio";
           }
         } catch (e) {}
       })();
