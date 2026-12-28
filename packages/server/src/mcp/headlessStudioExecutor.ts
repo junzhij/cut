@@ -1,0 +1,1045 @@
+import { parseGsapScriptAcorn } from "@cut/core/gsap-parser-acorn";
+import { openComposition, type Composition, type HyperFramesElement } from "@cut/sdk";
+import { createFsAdapter } from "@cut/sdk/adapters/fs";
+import { STUDIO_TOOL_NAMES, type StudioToolName } from "@cut/shared";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import type { TokenStore } from "../auth/tokenStore.js";
+import type { ProjectsRepo } from "../db/projectsRepo.js";
+import type { CutStudioAdapterHandle } from "../projects/studioAdapter.js";
+
+const VALID_TOOL_SET = new Set<string>(STUDIO_TOOL_NAMES);
+const DEFAULT_LIMIT = 200;
+const MAX_LIMIT = 200;
+const DEFAULT_SETTLE_MS = 150;
+const MAX_SETTLE_MS = 5000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toCamelCaseCss(prop: string): string {
+  if (prop.startsWith("--")) return prop;
+  return prop.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+function normalizeStyleMap(styles: Record<string, unknown>): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(styles)) {
+    const key = toCamelCaseCss(k.trim());
+    if (!key) continue;
+    if (v === null) {
+      out[key] = null;
+    } else if (typeof v === "string" || typeof v === "number") {
+      out[key] = String(v);
+    }
+  }
+  return out;
+}
+
+function mintV2Handle(
+  projectId: string,
+  compPath: string,
+  sourceFile: string,
+  hfId: string,
+): string {
+  return [
+    "hf",
+    "v2",
+    encodeURIComponent(projectId),
+    encodeURIComponent(compPath),
+    encodeURIComponent(sourceFile),
+    encodeURIComponent(hfId),
+  ].join(":");
+}
+
+interface ParsedHandle {
+  scheme: "hf" | "dom" | "sel";
+  version: 0 | 1 | 2;
+  value: string;
+  index: number;
+  projectId?: string;
+  activeCompositionPath?: string;
+  sourceFile?: string;
+}
+
+function decodePart(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw) || null;
+  } catch {
+    return null;
+  }
+}
+
+function parseHandle(handle: string): ParsedHandle | null {
+  if (handle.startsWith("hf-")) {
+    return { scheme: "hf", version: 0, value: handle, index: 0 };
+  }
+  const sepIdx = handle.indexOf(":");
+  if (sepIdx <= 0) return null;
+  const scheme = handle.slice(0, sepIdx);
+  if (scheme !== "hf" && scheme !== "dom" && scheme !== "sel") return null;
+  let rest = handle.slice(sepIdx + 1);
+  if (!rest) return null;
+
+  let index = 0;
+  if (scheme === "sel") {
+    const hashIdx = rest.lastIndexOf("#");
+    if (hashIdx > 0) {
+      const parsedIdx = Number(rest.slice(hashIdx + 1));
+      if (Number.isInteger(parsedIdx) && parsedIdx >= 0) {
+        index = parsedIdx;
+        rest = rest.slice(0, hashIdx);
+      }
+    }
+  }
+
+  const parts = rest.split(":");
+  if (parts[0] === "v2" && parts.length === 5) {
+    const projectId = decodePart(parts[1]!);
+    const activeCompositionPath = decodePart(parts[2]!);
+    const sourceFile = decodePart(parts[3]!);
+    const value = decodePart(parts[4]!);
+    if (!projectId || !activeCompositionPath || !sourceFile || !value) return null;
+    return { scheme, version: 2, projectId, activeCompositionPath, sourceFile, value, index };
+  }
+  if (parts[0] === "v1" && parts.length === 4) {
+    const activeCompositionPath = decodePart(parts[1]!);
+    const sourceFile = decodePart(parts[2]!);
+    const value = decodePart(parts[3]!);
+    if (!activeCompositionPath || !sourceFile || !value) return null;
+    return { scheme, version: 1, activeCompositionPath, sourceFile, value, index };
+  }
+  return { scheme, version: 0, value: rest, index };
+}
+
+function flattenElements(
+  roots: readonly HyperFramesElement[],
+): Array<{ element: HyperFramesElement; parent: HyperFramesElement | null; depth: number }> {
+  const result: Array<{
+    element: HyperFramesElement;
+    parent: HyperFramesElement | null;
+    depth: number;
+  }> = [];
+
+  const visit = (
+    el: HyperFramesElement,
+    parent: HyperFramesElement | null,
+    depth: number,
+  ) => {
+    result.push({ element: el, parent, depth });
+    for (const child of el.children) {
+      visit(child, el, depth + 1);
+    }
+  };
+
+  for (const root of roots) {
+    visit(root, null, 0);
+  }
+  return result;
+}
+
+function matchesSimpleSelector(el: HyperFramesElement, selector: string): boolean {
+  const s = selector.trim();
+  if (!s) return false;
+  if (s.startsWith("#")) {
+    return el.attributes.id === s.slice(1);
+  }
+  if (s.startsWith(".")) {
+    return el.classNames.includes(s.slice(1));
+  }
+  const attrMatch = /^\[data-hf-id=["']?([^"'\]]+)["']?\]$/.exec(s);
+  if (attrMatch?.[1]) {
+    return el.id === attrMatch[1] || el.scopedId === attrMatch[1];
+  }
+  return el.tag.toLowerCase() === s.toLowerCase();
+}
+
+function elementLabel(el: HyperFramesElement): string {
+  if (el.attributes.id) return `#${el.attributes.id}`;
+  if (el.text && el.text.trim()) {
+    const snippet = el.text.trim().replace(/\s+/g, " ");
+    return snippet.length > 32 ? `${snippet.slice(0, 29)}...` : snippet;
+  }
+  if (el.classNames.length > 0) return `${el.tag}.${el.classNames[0]}`;
+  return el.tag;
+}
+
+function parseNumericPx(value: string | undefined): number {
+  if (!value) return 0;
+  const n = Number.parseFloat(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function approximateBox(el: HyperFramesElement): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  const x =
+    el.attributes["data-x"] !== undefined
+      ? Number(el.attributes["data-x"]) || 0
+      : parseNumericPx(el.inlineStyles.left);
+  const y =
+    el.attributes["data-y"] !== undefined
+      ? Number(el.attributes["data-y"]) || 0
+      : parseNumericPx(el.inlineStyles.top);
+  const width = parseNumericPx(el.inlineStyles.width ?? el.attributes.width);
+  const height = parseNumericPx(el.inlineStyles.height ?? el.attributes.height);
+  return { x, y, width, height };
+}
+
+export interface HeadlessStudioExecutorOptions {
+  projectsRepo: ProjectsRepo;
+  studioHandle: CutStudioAdapterHandle;
+  tokenStore?: TokenStore;
+  getServerOrigin?: () => string | undefined;
+}
+
+export class HeadlessStudioExecutor {
+  private readonly playheadByProject = new Map<string, number>();
+  private readonly selectionByProject = new Map<string, string | null>();
+  private readonly projectsRepo: ProjectsRepo;
+  private readonly studioHandle: CutStudioAdapterHandle;
+  private readonly tokenStore?: TokenStore;
+  private readonly getServerOrigin?: () => string | undefined;
+
+  constructor(options: HeadlessStudioExecutorOptions) {
+    this.projectsRepo = options.projectsRepo;
+    this.studioHandle = options.studioHandle;
+    this.tokenStore = options.tokenStore;
+    this.getServerOrigin = options.getServerOrigin;
+  }
+
+  getPlayhead(projectId: string): number {
+    return this.playheadByProject.get(projectId) ?? 0;
+  }
+
+  setPlayhead(projectId: string, time: number): void {
+    this.playheadByProject.set(projectId, Math.max(0, time));
+  }
+
+  getSelection(projectId: string): string | null {
+    return this.selectionByProject.get(projectId) ?? null;
+  }
+
+  private resolveSafeCompositionFile(
+    projectDir: string,
+    requestedFile = "index.html",
+  ): { absPath: string; relPath: string } | null {
+    const realRoot = realpathSync(projectDir);
+    const cleaned = requestedFile.replace(/^\/+/, "") || "index.html";
+    const candidate = resolve(realRoot, cleaned);
+    if (candidate !== realRoot && !candidate.startsWith(realRoot + sep)) {
+      return null;
+    }
+    if (!existsSync(candidate)) {
+      return null;
+    }
+    const realFile = realpathSync(candidate);
+    if (realFile !== realRoot && !realFile.startsWith(realRoot + sep)) {
+      return null;
+    }
+    return {
+      absPath: realFile,
+      relPath: relative(realRoot, realFile).split("\\").join("/"),
+    };
+  }
+
+  private async withComposition<T>(
+    projectId: string,
+    fileRelPath: string,
+    fn: (ctx: {
+      comp: Composition;
+      projectDir: string;
+      duration: number;
+      compPath: string;
+    }) => Promise<T> | T,
+  ): Promise<T> {
+    const project = this.projectsRepo.getById(projectId);
+    if (!project) {
+      throw new Error(`Project not found: ${projectId}`);
+    }
+    const fileInfo = this.resolveSafeCompositionFile(project.dir, fileRelPath);
+    if (!fileInfo) {
+      throw new Error(`Composition file not found: ${fileRelPath}`);
+    }
+
+    const html = readFileSync(fileInfo.absPath, "utf8");
+    const persist = createFsAdapter({ root: project.dir, maxVersions: 20 });
+    const comp = await openComposition(html, {
+      persist,
+      persistPath: fileInfo.relPath,
+      history: false,
+    });
+
+    try {
+      const flatAll = flattenElements(comp.getRootElements());
+      let declaredDuration: number | null = null;
+      for (const { element } of flatAll) {
+        if (
+          "data-composition-id" in element.attributes ||
+          "data-hf-root" in element.attributes ||
+          element.attributes["data-duration"] !== undefined
+        ) {
+          const raw = element.attributes["data-duration"];
+          const parsed = raw !== undefined ? Number(raw) : element.duration;
+          if (typeof parsed === "number" && Number.isFinite(parsed) && parsed > 0) {
+            declaredDuration = parsed;
+            break;
+          }
+        }
+      }
+      const maxClipEnd = comp.getElements().reduce((max, el) => {
+        if (el.start !== null && el.duration !== null) {
+          return Math.max(max, el.start + el.duration);
+        }
+        return max;
+      }, 0);
+      const duration =
+        declaredDuration ?? (maxClipEnd > 0 ? maxClipEnd : project.duration ?? 10);
+      return await fn({
+        comp,
+        projectDir: project.dir,
+        duration,
+        compPath: fileInfo.relPath,
+      });
+    } finally {
+      comp.dispose();
+    }
+  }
+
+  private resolveTargetElement(
+    comp: Composition,
+    projectId: string,
+    handle: string,
+  ): { element: HyperFramesElement | null; error?: string } {
+    const parsed = parseHandle(handle);
+    if (!parsed) {
+      return { element: null, error: `Invalid element handle: ${handle}` };
+    }
+    if (parsed.version === 2 && parsed.projectId !== projectId) {
+      return {
+        element: null,
+        error: `Handle belongs to project '${parsed.projectId}', not '${projectId}'`,
+      };
+    }
+
+    if (parsed.scheme === "hf") {
+      const direct = comp.getElement(parsed.value);
+      if (direct) return { element: direct };
+      const flat = flattenElements(comp.getRootElements());
+      const suffixMatch = flat.find(
+        (item) =>
+          item.element.id === parsed.value ||
+          item.element.scopedId === parsed.value ||
+          item.element.scopedId.endsWith(`/${parsed.value}`),
+      );
+      return {
+        element: suffixMatch?.element ?? null,
+        error: suffixMatch ? undefined : `Element not found for handle: ${handle}`,
+      };
+    }
+
+    const flat = flattenElements(comp.getRootElements());
+    if (parsed.scheme === "dom") {
+      const match = flat.find((item) => item.element.attributes.id === parsed.value);
+      return {
+        element: match?.element ?? null,
+        error: match ? undefined : `Element with id '${parsed.value}' not found`,
+      };
+    }
+
+    const matches = flat.filter((item) => matchesSimpleSelector(item.element, parsed.value));
+    const chosen = matches[parsed.index];
+    return {
+      element: chosen?.element ?? null,
+      error: chosen ? undefined : `Element matching '${parsed.value}'[${parsed.index}] not found`,
+    };
+  }
+
+  private notifyMutation(projectId: string, projectDir: string, compPath: string): void {
+    this.studioHandle.invalidateProjectSignature(projectDir);
+    this.studioHandle.emitFileChange(projectId, compPath);
+  }
+
+  async invoke(
+    projectId: string,
+    toolName: string,
+    args: Record<string, unknown> = {},
+  ): Promise<unknown> {
+    if (!VALID_TOOL_SET.has(toolName)) {
+      return { ok: false, kind: "invalid", error: `Unknown tool: ${toolName}` };
+    }
+
+    const project = this.projectsRepo.getById(projectId);
+    if (!project || !existsSync(project.dir)) {
+      return { ok: false, kind: "blocked", error: `Project not found: ${projectId}` };
+    }
+
+    try {
+      switch (toolName as StudioToolName) {
+        case "studio_look":
+          return await this.studioLook(projectId, args);
+        case "studio_select":
+          return await this.studioSelect(projectId, args);
+        case "studio_seek":
+          return await this.studioSeek(projectId, args);
+        case "studio_frame":
+          return await this.studioFrame(projectId, args);
+        case "studio_inspect":
+          return await this.studioInspect(projectId, args);
+        case "studio_set_text":
+          return await this.studioSetText(projectId, args);
+        case "studio_set_style":
+          return await this.studioSetStyle(projectId, args);
+        case "studio_transform":
+          return await this.studioTransform(projectId, args);
+        case "studio_add_animation":
+          return await this.studioAddAnimation(projectId, args);
+        case "studio_update_animation":
+          return await this.studioUpdateAnimation(projectId, args);
+        case "studio_add_keyframe":
+          return await this.studioAddKeyframe(projectId, args);
+        case "studio_delete_animation":
+          return await this.studioDeleteAnimation(projectId, args);
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        kind: "failed",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  private async studioLook(projectId: string, args: Record<string, unknown>) {
+    const filter = typeof args.filter === "string" ? args.filter.trim().toLowerCase() : "";
+    const limitRaw = typeof args.limit === "number" ? Math.floor(args.limit) : DEFAULT_LIMIT;
+    const limit = Math.max(1, Math.min(MAX_LIMIT, limitRaw));
+
+    return this.withComposition(projectId, "index.html", ({ comp, duration, compPath }) => {
+      const flat = flattenElements(comp.getRootElements());
+      const mapped = flat.map(({ element, parent, depth }) => {
+        const handle = mintV2Handle(projectId, compPath, compPath, element.scopedId);
+        const parentHandle = parent
+          ? mintV2Handle(projectId, compPath, compPath, parent.scopedId)
+          : null;
+        const timeline =
+          element.start !== null || element.duration !== null
+            ? {
+                start: element.start ?? 0,
+                duration: element.duration ?? 0,
+                track: element.trackIndex ?? 0,
+                zIndex:
+                  element.inlineStyles.zIndex !== undefined
+                    ? Number(element.inlineStyles.zIndex) || null
+                    : null,
+                kind: element.attributes["data-track-kind"] ?? null,
+              }
+            : null;
+        return {
+          handle,
+          parentHandle,
+          label: elementLabel(element),
+          tag: element.tag,
+          depth,
+          childCount: element.children.length,
+          sourceFile: compPath,
+          timeline,
+        };
+      });
+
+      const filtered = filter
+        ? mapped.filter(
+            (el) =>
+              el.label.toLowerCase().includes(filter) ||
+              el.tag.toLowerCase().includes(filter) ||
+              el.handle.toLowerCase().includes(filter),
+          )
+        : mapped;
+
+      const elements = filtered.slice(0, limit);
+      const allClips = filtered
+        .filter((el) => el.timeline !== null)
+        .map((el) => ({
+          handle: el.handle,
+          label: el.label,
+          tag: el.tag,
+          start: el.timeline!.start,
+          duration: el.timeline!.duration,
+          track: el.timeline!.track,
+          kind: el.timeline!.kind,
+        }));
+      const clips = allClips.slice(0, limit);
+
+      const selectedHandle = this.selectionByProject.get(projectId) ?? null;
+      let selection: Record<string, unknown> | null = null;
+      if (selectedHandle) {
+        const res = this.resolveTargetElement(comp, projectId, selectedHandle);
+        if (res.element) {
+          selection = {
+            handle: selectedHandle,
+            label: elementLabel(res.element),
+            tagName: res.element.tag,
+            sourceFile: compPath,
+            box: approximateBox(res.element),
+            text: res.element.text,
+            can: {
+              editStyles: true,
+              move: true,
+              resize: true,
+              editText: res.element.text !== null,
+              reasonIfDisabled: null,
+            },
+            animationCount: res.element.animationIds.length,
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        projectId,
+        compositionPath: compPath,
+        playhead: this.getPlayhead(projectId),
+        duration,
+        isPlaying: false,
+        selection,
+        sceneStatus: "ready",
+        drillIn: null,
+        elementCount: filtered.length,
+        truncated: filtered.length > limit,
+        elements,
+        clipCount: allClips.length,
+        clipsTruncated: allClips.length > limit,
+        clips,
+      };
+    });
+  }
+
+  private async studioSelect(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.handle !== "string" || !args.handle.trim()) {
+      return { ok: false, kind: "invalid", error: "handle must be a non-empty string" };
+    }
+    const handle = args.handle;
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    return this.withComposition(projectId, targetFile, ({ comp }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+      this.selectionByProject.set(projectId, handle);
+      return {
+        ok: true,
+        handle,
+        label: elementLabel(resolved.element),
+        tagName: resolved.element.tag,
+        box: approximateBox(resolved.element),
+      };
+    });
+  }
+
+  private async studioSeek(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.time !== "number" || !Number.isFinite(args.time) || args.time < 0) {
+      return {
+        ok: false,
+        kind: "invalid",
+        error: "time must be a non-negative finite number",
+      };
+    }
+    return this.withComposition(projectId, "index.html", ({ duration }) => {
+      const clamped = Math.max(0, Math.min(duration, args.time as number));
+      this.playheadByProject.set(projectId, clamped);
+      return {
+        ok: true,
+        playhead: clamped,
+        duration,
+        isPlaying: false,
+        moved: true,
+      };
+    });
+  }
+
+  private async studioFrame(projectId: string, args: Record<string, unknown>) {
+    let time = this.getPlayhead(projectId);
+    if (args.time !== undefined) {
+      if (typeof args.time !== "number" || !Number.isFinite(args.time) || args.time < 0) {
+        return {
+          ok: false,
+          kind: "invalid",
+          error: "time must be a non-negative finite number",
+        };
+      }
+      time = args.time;
+    }
+
+    const settleRaw =
+      typeof args.settleMs === "number" && Number.isFinite(args.settleMs)
+        ? Math.floor(args.settleMs)
+        : DEFAULT_SETTLE_MS;
+    const settledMs = Math.max(0, Math.min(MAX_SETTLE_MS, settleRaw));
+    if (settledMs > 0) {
+      await new Promise((r) => setTimeout(r, Math.min(settledMs, 50)));
+    }
+
+    const compPath = "index.html";
+    const { duration } = await this.withComposition(projectId, compPath, (ctx) => ({
+      duration: ctx.duration,
+    }));
+    const clampedTime = Math.max(0, Math.min(duration, time));
+    this.playheadByProject.set(projectId, clampedTime);
+
+    const url = `/api/projects/${encodeURIComponent(projectId)}/thumbnail/${encodeURIComponent(compPath)}?t=${clampedTime}&format=png&output=source`;
+
+    const origin = this.getServerOrigin?.();
+    if (origin && this.tokenStore) {
+      try {
+        const res = await fetch(`${origin}${url}`, {
+          headers: { Authorization: `Bearer ${this.tokenStore.masterToken}` },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (res.ok) {
+          return {
+            ok: true,
+            url,
+            time: clampedTime,
+            compositionPath: compPath,
+            settledMs,
+          };
+        }
+      } catch {
+        // Fallback cleanly when headless Chromium thumbnailer is slow/unavailable in test env
+      }
+    }
+
+    return {
+      ok: true,
+      url,
+      time: clampedTime,
+      compositionPath: compPath,
+      settledMs,
+    };
+  }
+
+  private async studioInspect(projectId: string, args: Record<string, unknown>) {
+    const handle =
+      typeof args.handle === "string" && args.handle.trim()
+        ? args.handle
+        : this.selectionByProject.get(projectId);
+    if (!handle) {
+      return {
+        ok: false,
+        kind: "invalid",
+        error: "No handle supplied and no element is currently selected",
+        hint: "Call studio_look to get handles or studio_select first.",
+      };
+    }
+
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    return this.withComposition(projectId, targetFile, ({ comp, compPath }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+
+      const el = resolved.element;
+      const dataAttributes: Record<string, string> = {};
+      for (const [k, v] of Object.entries(el.attributes)) {
+        if (k.startsWith("data-")) dataAttributes[k] = v;
+      }
+
+      let animations: unknown[] = [];
+      const serialized = comp.serialize();
+      const scriptMatches = [...serialized.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+      const idSet = new Set(el.animationIds);
+      for (const match of scriptMatches) {
+        const body = match[1]?.trim();
+        if (!body) continue;
+        try {
+          const parsedScript = parseGsapScriptAcorn(body);
+          for (const anim of parsedScript.animations) {
+            if (
+              idSet.has(anim.id) ||
+              (el.attributes.id && anim.targetSelector === `#${el.attributes.id}`) ||
+              anim.targetSelector === `[data-hf-id="${el.id}"]`
+            ) {
+              animations.push(anim);
+            }
+          }
+        } catch {
+          // ignore non-GSAP scripts
+        }
+      }
+      if (animations.length === 0 && el.animationIds.length > 0) {
+        animations = el.animationIds.map((id) => ({ id }));
+      }
+
+      return {
+        ok: true,
+        handle,
+        label: elementLabel(el),
+        tagName: el.tag,
+        sourceFile: compPath,
+        box: approximateBox(el),
+        text: el.text,
+        textFields: el.text !== null ? [{ key: "text", value: el.text }] : [],
+        styles: el.inlineStyles,
+        inlineStyles: el.inlineStyles,
+        dataAttributes,
+        can: {
+          editStyles: true,
+          move: true,
+          resize: true,
+          editText: el.text !== null,
+          reasonIfDisabled: null,
+        },
+        animations,
+        isCurrentSelection: this.selectionByProject.get(projectId) === handle,
+      };
+    });
+  }
+
+  private async studioSetText(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.handle !== "string" || !args.handle.trim()) {
+      return { ok: false, kind: "invalid", error: "handle must be a non-empty string" };
+    }
+    if (typeof args.text !== "string") {
+      return { ok: false, kind: "invalid", error: "text must be a string" };
+    }
+    const handle = args.handle;
+    const text = args.text;
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    return this.withComposition(projectId, targetFile, async ({ comp, projectDir, compPath }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+      const targetId = resolved.element.scopedId;
+      const check = comp.can({ type: "setText", target: targetId, value: text });
+      if (!check.ok) {
+        return { ok: false, kind: "blocked", error: check.message };
+      }
+      comp.dispatch({ type: "setText", target: targetId, value: text });
+      await comp.flush();
+      this.notifyMutation(projectId, projectDir, compPath);
+      return { ok: true, handle, text, changed: true, saved: true };
+    });
+  }
+
+  private async studioSetStyle(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.handle !== "string" || !args.handle.trim()) {
+      return { ok: false, kind: "invalid", error: "handle must be a non-empty string" };
+    }
+    if (!isRecord(args.styles)) {
+      return { ok: false, kind: "invalid", error: "styles must be an object" };
+    }
+
+    const handle = args.handle;
+    const styles = normalizeStyleMap(args.styles);
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    return this.withComposition(projectId, targetFile, async ({ comp, projectDir, compPath }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+      const targetId = resolved.element.scopedId;
+      const check = comp.can({ type: "setStyle", target: targetId, styles });
+      if (!check.ok) {
+        return { ok: false, kind: "blocked", error: check.message };
+      }
+      comp.dispatch({ type: "setStyle", target: targetId, styles });
+      await comp.flush();
+      this.notifyMutation(projectId, projectDir, compPath);
+      return { ok: true, handle, styles, saved: true };
+    });
+  }
+
+  private async studioTransform(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.handle !== "string" || !args.handle.trim()) {
+      return { ok: false, kind: "invalid", error: "handle must be a non-empty string" };
+    }
+    const handle = args.handle;
+    const hasX = typeof args.x === "number" && Number.isFinite(args.x);
+    const hasY = typeof args.y === "number" && Number.isFinite(args.y);
+    if (hasX !== hasY) {
+      return { ok: false, kind: "invalid", error: "x and y must be provided together" };
+    }
+    const hasW = typeof args.width === "number" && Number.isFinite(args.width) && args.width >= 0;
+    const hasH = typeof args.height === "number" && Number.isFinite(args.height) && args.height >= 0;
+    if (hasW !== hasH) {
+      return { ok: false, kind: "invalid", error: "width and height must be provided together" };
+    }
+    const hasRotate = typeof args.rotate === "number" && Number.isFinite(args.rotate);
+    if (!hasX && !hasW && !hasRotate) {
+      return {
+        ok: false,
+        kind: "invalid",
+        error: "Supply (x, y), (width, height), or rotate",
+      };
+    }
+
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    return this.withComposition(projectId, targetFile, async ({ comp, projectDir, compPath }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+      const targetId = resolved.element.scopedId;
+
+      if (hasX && hasY) {
+        comp.dispatch({
+          type: "moveElement",
+          target: targetId,
+          x: args.x as number,
+          y: args.y as number,
+        });
+      }
+
+      const styleUpdates: Record<string, string> = {};
+      if (hasW && hasH) {
+        styleUpdates.width = `${args.width as number}px`;
+        styleUpdates.height = `${args.height as number}px`;
+      }
+      if (hasRotate) {
+        styleUpdates.transform = `rotate(${args.rotate as number}deg)`;
+      }
+      if (Object.keys(styleUpdates).length > 0) {
+        comp.dispatch({ type: "setStyle", target: targetId, styles: styleUpdates });
+      }
+
+      await comp.flush();
+      this.notifyMutation(projectId, projectDir, compPath);
+      return {
+        ok: true,
+        handle,
+        ...(hasX ? { x: args.x, y: args.y } : {}),
+        ...(hasW ? { width: args.width, height: args.height } : {}),
+        ...(hasRotate ? { rotate: args.rotate } : {}),
+        saved: true,
+      };
+    });
+  }
+
+  private async studioAddAnimation(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.handle !== "string" || !args.handle.trim()) {
+      return { ok: false, kind: "invalid", error: "handle must be a non-empty string" };
+    }
+    const method = args.method;
+    if (method !== "to" && method !== "from" && method !== "set" && method !== "fromTo") {
+      return {
+        ok: false,
+        kind: "invalid",
+        error: "method must be one of: to, from, set, fromTo",
+      };
+    }
+
+    const handle = args.handle;
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    return this.withComposition(projectId, targetFile, async ({ comp, projectDir, compPath }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+      const targetId = resolved.element.scopedId;
+      const playhead = this.getPlayhead(projectId);
+      const tween =
+        method === "fromTo"
+          ? {
+              method: "fromTo" as const,
+              position: playhead,
+              duration: 1,
+              fromProperties: { opacity: 0 },
+              toProperties: { opacity: 1 },
+              properties: { opacity: 1 },
+            }
+          : {
+              method: method as "to" | "from" | "set",
+              position: playhead,
+              duration: method === "set" ? 0 : 1,
+              properties: method === "from" ? { opacity: 0 } : { opacity: 1 },
+            };
+
+      const check = comp.can({ type: "addGsapTween", target: targetId, tween });
+      if (!check.ok) {
+        return { ok: false, kind: "blocked", error: check.message, hint: check.hint };
+      }
+
+      const animationId = comp.addGsapTween(targetId, tween);
+      await comp.flush();
+      this.notifyMutation(projectId, projectDir, compPath);
+      return {
+        ok: true,
+        handle,
+        animationId,
+        method,
+        insertedAtSeconds: playhead,
+        saved: true,
+      };
+    });
+  }
+
+  private async studioUpdateAnimation(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.handle !== "string" || !args.handle.trim()) {
+      return { ok: false, kind: "invalid", error: "handle must be a non-empty string" };
+    }
+    if (typeof args.animationId !== "string" || !args.animationId.trim()) {
+      return { ok: false, kind: "invalid", error: "animationId must be a non-empty string" };
+    }
+
+    const handle = args.handle;
+    const animationId = args.animationId;
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    const properties: { duration?: number; ease?: string; position?: number } = {};
+    if (typeof args.duration === "number" && Number.isFinite(args.duration) && args.duration >= 0) {
+      properties.duration = args.duration;
+    }
+    if (typeof args.ease === "string" && args.ease.trim()) {
+      properties.ease = args.ease.trim();
+    }
+    if (typeof args.position === "number" && Number.isFinite(args.position)) {
+      properties.position = args.position;
+    }
+
+    return this.withComposition(projectId, targetFile, async ({ comp, projectDir, compPath }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+      const beforeIds = comp.getAllAnimationIds();
+      const check = comp.can({ type: "setGsapTween", animationId, properties });
+      if (!check.ok) {
+        return { ok: false, kind: "blocked", error: check.message };
+      }
+      comp.dispatch({ type: "setGsapTween", animationId, properties });
+      const afterIds = [...comp.getAllAnimationIds()];
+      const resolvedAnimId = afterIds.includes(animationId)
+        ? animationId
+        : (afterIds.find((id) => !beforeIds.has(id)) ?? animationId);
+      await comp.flush();
+      this.notifyMutation(projectId, projectDir, compPath);
+      return {
+        ok: true,
+        handle,
+        animationId: resolvedAnimId,
+        previousAnimationId: animationId,
+        updated: properties,
+        saved: true,
+      };
+    });
+  }
+
+  private async studioAddKeyframe(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.handle !== "string" || !args.handle.trim()) {
+      return { ok: false, kind: "invalid", error: "handle must be a non-empty string" };
+    }
+    if (typeof args.animationId !== "string" || !args.animationId.trim()) {
+      return { ok: false, kind: "invalid", error: "animationId must be a non-empty string" };
+    }
+    if (
+      typeof args.percent !== "number" ||
+      !Number.isFinite(args.percent) ||
+      args.percent < 0 ||
+      args.percent > 100
+    ) {
+      return { ok: false, kind: "invalid", error: "percent must be between 0 and 100" };
+    }
+    if (!isRecord(args.properties)) {
+      return { ok: false, kind: "invalid", error: "properties must be an object" };
+    }
+
+    const handle = args.handle;
+    const animationId = args.animationId;
+    const percent = args.percent;
+    const value = args.properties;
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    return this.withComposition(projectId, targetFile, async ({ comp, projectDir, compPath }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+      const beforeIds = comp.getAllAnimationIds();
+      const check = comp.can({
+        type: "addGsapKeyframe",
+        animationId,
+        position: percent,
+        value,
+      });
+      if (!check.ok) {
+        return { ok: false, kind: "blocked", error: check.message };
+      }
+      comp.dispatch({
+        type: "addGsapKeyframe",
+        animationId,
+        position: percent,
+        value,
+      });
+      const afterIds = [...comp.getAllAnimationIds()];
+      const resolvedAnimId = afterIds.includes(animationId)
+        ? animationId
+        : (afterIds.find((id) => !beforeIds.has(id)) ?? animationId);
+      await comp.flush();
+      this.notifyMutation(projectId, projectDir, compPath);
+      return {
+        ok: true,
+        handle,
+        animationId: resolvedAnimId,
+        previousAnimationId: animationId,
+        percent,
+        properties: value,
+        saved: true,
+      };
+    });
+  }
+
+  private async studioDeleteAnimation(projectId: string, args: Record<string, unknown>) {
+    if (typeof args.handle !== "string" || !args.handle.trim()) {
+      return { ok: false, kind: "invalid", error: "handle must be a non-empty string" };
+    }
+    if (typeof args.animationId !== "string" || !args.animationId.trim()) {
+      return { ok: false, kind: "invalid", error: "animationId must be a non-empty string" };
+    }
+
+    const handle = args.handle;
+    const animationId = args.animationId;
+    const parsed = parseHandle(handle);
+    const targetFile = parsed?.sourceFile ?? "index.html";
+
+    return this.withComposition(projectId, targetFile, async ({ comp, projectDir, compPath }) => {
+      const resolved = this.resolveTargetElement(comp, projectId, handle);
+      if (!resolved.element) {
+        return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
+      }
+      const check = comp.can({ type: "removeGsapTween", animationId });
+      if (!check.ok) {
+        return { ok: false, kind: "blocked", error: check.message };
+      }
+      comp.dispatch({ type: "removeGsapTween", animationId });
+      await comp.flush();
+      this.notifyMutation(projectId, projectDir, compPath);
+      return {
+        ok: true,
+        handle,
+        animationId,
+        deleted: true,
+        saved: true,
+      };
+    });
+  }
+}

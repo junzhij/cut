@@ -1,0 +1,50 @@
+{
+  "name": "@cut/share",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local loopback origin guards and referenced-font helpers for Cut",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.mjs",
+      "types": "./dist/index.d.mts",
+      "default": "./src/index.mjs"
+    },
+    "./package.json": "./package.json",
+    "./ownOriginPageLoad.mjs": {
+      "import": "./src/ownOriginPageLoad.mjs",
+      "types": "./dist/ownOriginPageLoad.d.mts",
+      "default": "./src/ownOriginPageLoad.mjs"
+    },
+    "./referencedFont.mjs": {
+      "import": "./src/referencedFont.mjs",
+      "types": "./dist/referencedFont.d.mts",
+      "default": "./src/referencedFont.mjs"
+    },
+    "./signInReturn.mjs": {
+      "import": "./src/signInReturn.mjs",
+      "types": "./dist/signInReturn.d.mts",
+      "default": "./src/signInReturn.mjs"
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/tsc-build.mjs --declaration-only -p tsconfig.json && node scripts/copy-types.mjs",
+    "build:types": "tsc -p tsconfig.json && node scripts/copy-types.mjs",
+    "typecheck": "node ../../node_modules/typescript-native/bin/tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@cut/parsers": "workspace:*",
+    "acorn": "^8.17.0",
+    "acorn-walk": "^8.3.5",
+    "css-tree": "^3.2.1",
+    "ignore": "^5.3.2",
+    "linkedom": "0.18.12",
+    "parse5": "8.1.1"
+  },
+  "devDependencies": {
+    "@types/css-tree": "^3.2.0",
+    "@types/node": "^25.0.10",
+    "typescript": "^5.0.0"
+  }
+}

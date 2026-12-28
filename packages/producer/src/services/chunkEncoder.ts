@@ -1,0 +1,16 @@
+/**
+ * Re-exported from @cut/engine.
+ * @see engine/src/services/chunkEncoder.ts for implementation.
+ */
+export {
+  encodeFramesFromDir,
+  encodeFramesChunkedConcat,
+  muxVideoWithAudio,
+  applyFaststart,
+  detectGpuEncoder,
+  ENCODER_PRESETS,
+  type EncoderOptions,
+  type EncodeResult,
+  type MuxResult,
+  type GpuEncoder,
+} from "@cut/engine";

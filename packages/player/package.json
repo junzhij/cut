@@ -1,0 +1,67 @@
+{
+  "name": "@cut/player",
+  "version": "0.10.79",
+  "description": "Embeddable web component for HyperFrames compositions",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/heygen-com/hyperframes",
+    "directory": "packages/player"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "main": "./src/hyperframes-player.ts",
+  "types": "./src/hyperframes-player.ts",
+  "exports": {
+    ".": {
+      "browser": "./src/hyperframes-player.ts",
+      "bun": "./src/hyperframes-player.ts",
+      "import": "./src/hyperframes-player.ts",
+      "types": "./src/hyperframes-player.ts",
+      "script": "./dist/hyperframes-player.global.js",
+      "require": "./dist/hyperframes-player.cjs"
+    },
+    "./slideshow": {
+      "browser": "./src/slideshow/hyperframes-slideshow.ts",
+      "bun": "./src/slideshow/hyperframes-slideshow.ts",
+      "import": "./src/slideshow/hyperframes-slideshow.ts",
+      "types": "./src/slideshow/hyperframes-slideshow.ts",
+      "script": "./dist/slideshow/hyperframes-slideshow.global.js",
+      "require": "./dist/slideshow/hyperframes-slideshow.cjs"
+    },
+    "./load-limit": {
+      "browser": "./src/load-limit.ts",
+      "bun": "./src/load-limit.ts",
+      "import": "./src/load-limit.ts",
+      "types": "./src/load-limit.ts",
+      "default": "./src/load-limit.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsup && node scripts/verify-runtime-pin.mjs",
+    "build:types": "tsup --dts-only",
+    "typecheck": "node ../../node_modules/typescript-native/bin/tsc --noEmit && node ../../node_modules/typescript-native/bin/tsc --noEmit -p tests/perf/tsconfig.json && node ../../node_modules/typescript-native/bin/tsc --noEmit -p tests/playbench/tsconfig.json",
+    "test": "vitest run",
+    "test:browser-security": "bun run tests/browser/sandbox-origin.ts",
+    "test:browser-sealed-media": "bun run tests/browser/sealed-media.ts && bun run tests/browser/sealed-media-table.ts",
+    "test:browser-sealed-runtime": "bun run tests/browser/sealed-runtime.ts && bun run tests/browser/sealed-preview-error.ts",
+    "test:browser-raster": "bun run tests/browser/preview-raster-size.ts",
+    "test:browser-video-return": "bun run tests/browser/video-return.ts",
+    "test:browser-box": "bun run tests/browser/player-box.ts",
+    "test:browser-sealed-audio": "bun run tests/browser/sealed-audio.ts",
+    "perf": "bun run tests/perf/index.ts",
+    "playbench": "bun run tests/playbench/run.ts"
+  },
+  "dependencies": {
+    "@cut/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.1.0",
+    "gsap": "^3.12.5",
+    "puppeteer-core": "^25.2.1",
+    "tsup": "^8.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^4.1.12"
+  }
+}

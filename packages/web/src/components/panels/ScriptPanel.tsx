@@ -1,0 +1,992 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  ProjectTranscriptResponse,
+  ScriptEditAction,
+  TranscriptWord,
+} from "@cut/shared";
+import { usePlayerStore } from "@cut/studio";
+import {
+  AppWindow,
+  ArrowCounterClockwise,
+  ArrowSquareOut,
+  ChatText,
+  DownloadSimple,
+  FilmSlate,
+  Key,
+  MagnifyingGlassPlus,
+  PencilSimple,
+  Plus,
+  Scissors,
+  Sparkle,
+  SpinnerGap,
+  TerminalWindow,
+  TextAa,
+  UploadSimple,
+  X,
+} from "@phosphor-icons/react";
+import { api, ApiError } from "../../lib/api";
+import { broadcastPlayheadSeek } from "../../lib/windowSync";
+import { useSessionStore } from "../../stores/sessionStore";
+import { useUiStore } from "../../stores/uiStore";
+
+interface ScriptPanelProps {
+  projectId: string;
+  onClose: () => void;
+  embeddedInFloating?: boolean;
+  standalone?: boolean;
+  onFloat?: () => void;
+  onPopOut?: () => void;
+}
+
+interface AsrUnavailableInfo {
+  message: string;
+  installCommand?: string;
+  hint?: string;
+}
+
+function formatMmSs(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function buildParagraphs(words: TranscriptWord[]): Array<{ start: number; words: TranscriptWord[] }> {
+  const groups: Array<{ start: number; words: TranscriptWord[] }> = [];
+  let current: TranscriptWord[] = [];
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    const prev = current[current.length - 1];
+    if (prev && (w.start - prev.end >= 0.75 || current.length >= 26)) {
+      groups.push({ start: current[0]!.start, words: current });
+      current = [];
+    }
+    current.push(w);
+  }
+  if (current.length > 0) {
+    groups.push({ start: current[0]!.start, words: current });
+  }
+  return groups;
+}
+
+export function ScriptPanel({
+  projectId,
+  onClose,
+  embeddedInFloating = false,
+  standalone = false,
+  onFloat,
+  onPopOut,
+}: ScriptPanelProps) {
+  const addPendingEdit = useSessionStore((s) => s.addPendingEdit);
+  const setTerminalOpen = useUiStore((s) => s.setTerminalOpen);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const currentTime = usePlayerStore((s) => s.currentTime);
+
+  const [transcript, setTranscript] = useState<ProjectTranscriptResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedAsset, setSelectedAsset] = useState<string>("");
+  const [engine, setEngine] = useState<"auto" | "whisper" | "parakeet" | "openai" | "heygen">("auto");
+  const [transcribing, setTranscribing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [asrNotice, setAsrNotice] = useState<AsrUnavailableInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [showImport, setShowImport] = useState(false);
+  const [importFormat, setImportFormat] = useState<"text" | "srt" | "vtt" | "json">("text");
+  const [importText, setImportText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [hideFillersBar, setHideFillersBar] = useState(false);
+
+  const [anchorIndex, setAnchorIndex] = useState<number | null>(null);
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [inlineMode, setInlineMode] = useState<null | "fix" | "comment" | "add">(null);
+  const [inlineDraft, setInlineDraft] = useState("");
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const loadTranscript = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.getTranscript(projectId);
+      setTranscript(data);
+      const preferred =
+        data.sourceAsset ||
+        data.mediaAssets.find((a) => a.kind === "video" || a.kind === "audio")?.relativePath ||
+        "";
+      setSelectedAsset((prev) => prev || preferred);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load transcript");
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    setSelectedIndices(new Set());
+    setAnchorIndex(null);
+    setInlineMode(null);
+    setAsrNotice(null);
+    setHideFillersBar(false);
+    void loadTranscript();
+  }, [loadTranscript]);
+
+  const avAssets = useMemo(
+    () => (transcript?.mediaAssets ?? []).filter((a) => a.kind === "video" || a.kind === "audio"),
+    [transcript],
+  );
+
+  const words = transcript?.words ?? [];
+  const paragraphs = useMemo(() => buildParagraphs(words), [words]);
+
+  const selectedWordList = useMemo(() => {
+    const idxs = Array.from(selectedIndices).sort((a, b) => a - b);
+    return idxs.map((i) => words[i]).filter((w): w is TranscriptWord => Boolean(w));
+  }, [selectedIndices, words]);
+
+  const allSelectedAreCut =
+    selectedWordList.length > 0 && selectedWordList.every((w) => w.cut);
+
+  const wordIndexMap = useMemo(() => {
+    const m = new Map<string, number>();
+    words.forEach((w, idx) => m.set(w.id, idx));
+    return m;
+  }, [words]);
+
+  const handleUploadMedia = async (file: File) => {
+    setUploading(true);
+    setError(null);
+    try {
+      const res = await api.uploadMediaAsset(projectId, file);
+      setSelectedAsset(res.asset.relativePath);
+      await loadTranscript();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleTranscribe = async () => {
+    if (!selectedAsset) {
+      setError("Upload or select a video/audio clip first.");
+      return;
+    }
+    setTranscribing(true);
+    setError(null);
+    setAsrNotice(null);
+    try {
+      const res = await api.transcribeMedia(projectId, {
+        assetPath: selectedAsset,
+        engine,
+      });
+      setTranscript(res);
+      setHideFillersBar(false);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 422) {
+        setAsrNotice({
+          message: err.message,
+          installCommand:
+            "Install whisper-cli or sherpa-onnx-offline + model under ~/.cache/cut/{whisper,parakeet}",
+          hint: "Install local Whisper/Parakeet in Terminal, add an OpenAI API key in Settings, or import SRT/VTT/Text.",
+        });
+      } else {
+        setError(err instanceof Error ? err.message : "Transcription failed");
+      }
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const handleImport = async () => {
+    if (!importText.trim()) return;
+    setImporting(true);
+    setError(null);
+    try {
+      const res = await api.importTranscript(projectId, {
+        format: importFormat,
+        content: importText.trim(),
+        sourceAsset: selectedAsset || undefined,
+      });
+      setTranscript(res);
+      setShowImport(false);
+      setImportText("");
+      setAsrNotice(null);
+      setHideFillersBar(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Import failed");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const stageScriptEdit = useCallback(
+    async (
+      action: ScriptEditAction,
+      targetWords: TranscriptWord[],
+      note: string,
+      replacementText?: string,
+    ) => {
+      if (targetWords.length === 0) return;
+      const start = targetWords[0]!.start;
+      const end = targetWords[targetWords.length - 1]!.end;
+      const snippet = targetWords.map((w) => w.text).join(" ").slice(0, 120);
+      await addPendingEdit({
+        kind: "script_edit",
+        time: start,
+        endTime: end,
+        note,
+        scriptEdit: {
+          action,
+          wordIds: targetWords.map((w) => w.id),
+          textSnippet: snippet,
+          replacementText,
+          sourceAsset: transcript?.sourceAsset ?? (selectedAsset || undefined),
+        },
+      });
+    },
+    [addPendingEdit, transcript?.sourceAsset, selectedAsset],
+  );
+
+  const handleCutOrRestore = useCallback(
+    async (mode: "cut" | "restore") => {
+      if (!transcript || selectedWordList.length === 0) return;
+      const nextCut = new Set(transcript.cutWordIds);
+      for (const w of selectedWordList) {
+        if (mode === "cut") nextCut.add(w.id);
+        else nextCut.delete(w.id);
+      }
+      try {
+        const updated = await api.patchTranscript(projectId, {
+          cutWordIds: Array.from(nextCut),
+        });
+        setTranscript(updated);
+        const snippet = selectedWordList.map((w) => w.text).join(" ").slice(0, 80);
+        await stageScriptEdit(
+          mode,
+          selectedWordList,
+          mode === "cut"
+            ? `Cut spoken segment "${snippet}" and tighten the gap.`
+            : `Restore spoken segment "${snippet}".`,
+        );
+        setSelectedIndices(new Set());
+        setAnchorIndex(null);
+        setInlineMode(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to update cut state");
+      }
+    },
+    [transcript, selectedWordList, projectId, stageScriptEdit],
+  );
+
+  const handleCutAllFillers = async () => {
+    if (!transcript || transcript.fillerSuggestions.length === 0) return;
+    const nextCut = new Set(transcript.cutWordIds);
+    const affectedIds = new Set<string>();
+    for (const sug of transcript.fillerSuggestions) {
+      for (const id of sug.wordIds) {
+        nextCut.add(id);
+        affectedIds.add(id);
+      }
+    }
+    const targetWords = words.filter((w) => affectedIds.has(w.id));
+    try {
+      const updated = await api.patchTranscript(projectId, {
+        cutWordIds: Array.from(nextCut),
+      });
+      setTranscript(updated);
+      const totalSaved = transcript.fillerSuggestions.reduce((acc, s) => acc + s.timeSavedSec, 0);
+      await stageScriptEdit(
+        "cut",
+        targetWords,
+        `Remove ${transcript.fillerSuggestions.length} filler/repeated words (~${totalSaved.toFixed(1)}s saved).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cut fillers");
+    }
+  };
+
+  const handleWordClick = (idx: number, word: TranscriptWord, shiftKey: boolean) => {
+    usePlayerStore.getState().requestSeek(word.start);
+    broadcastPlayheadSeek(projectId, word.start);
+    setInlineMode(null);
+    if (shiftKey && anchorIndex !== null) {
+      const [lo, hi] = anchorIndex <= idx ? [anchorIndex, idx] : [idx, anchorIndex];
+      const next = new Set<number>();
+      for (let i = lo; i <= hi; i++) next.add(i);
+      setSelectedIndices(next);
+    } else {
+      setAnchorIndex(idx);
+      setSelectedIndices(new Set([idx]));
+    }
+    containerRef.current?.focus();
+  };
+
+  const handleSaveFixWords = async () => {
+    if (selectedWordList.length === 0 || !inlineDraft.trim()) return;
+    const tokens = inlineDraft.trim().split(/\s+/);
+    const fixes = selectedWordList.map((w, idx) => {
+      if (idx === selectedWordList.length - 1 && tokens.length > selectedWordList.length) {
+        return { wordId: w.id, text: tokens.slice(idx).join(" ") };
+      }
+      return { wordId: w.id, text: tokens[idx] ?? w.text };
+    });
+    try {
+      const updated = await api.patchTranscript(projectId, { wordFixes: fixes });
+      setTranscript(updated);
+      setInlineMode(null);
+      setInlineDraft("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to fix words");
+    }
+  };
+
+  const handleSubmitComment = async () => {
+    if (!inlineDraft.trim()) return;
+    await stageScriptEdit("comment", selectedWordList, inlineDraft.trim());
+    setInlineMode(null);
+    setInlineDraft("");
+    setSelectedIndices(new Set());
+  };
+
+  const handleAddVisualBeat = async (action: "add_broll" | "add_zoom" | "add_title") => {
+    const labelMap = {
+      add_broll: "Add supporting B-roll cutaway over this spoken phrase.",
+      add_zoom: "Add subtle punch-in zoom (1.08x) on this emphasis line.",
+      add_title: "Add crisp kinetic title card matching this spoken line.",
+    };
+    const snippet = selectedWordList.map((w) => w.text).join(" ").slice(0, 60);
+    await stageScriptEdit(
+      action,
+      selectedWordList,
+      labelMap[action],
+      action === "add_title" ? snippet : undefined,
+    );
+    setInlineMode(null);
+    setSelectedIndices(new Set());
+  };
+
+  const totalFillerSaved = useMemo(
+    () => (transcript?.fillerSuggestions ?? []).reduce((sum, s) => sum + s.timeSavedSec, 0),
+    [transcript],
+  );
+
+  return (
+    <div
+      ref={containerRef}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if ((e.key === "Backspace" || e.key === "Delete") && selectedWordList.length > 0) {
+          e.preventDefault();
+          void handleCutOrRestore(allSelectedAreCut ? "restore" : "cut");
+        } else if (e.key === "Escape") {
+          setSelectedIndices(new Set());
+          setInlineMode(null);
+        }
+      }}
+      className="h-full flex flex-col min-h-0 outline-none"
+      style={{ background: "var(--cut-surface)", color: "var(--cut-text)" }}
+    >
+      {/* Header (hidden when inside FloatingPanelWindow or StandalonePanelView) */}
+      {!embeddedInFloating && !standalone && (
+        <div
+          className="h-10 px-3 flex items-center justify-between gap-2 shrink-0"
+          style={{ borderBottom: "1px solid var(--cut-border)" }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <TextAa size={15} style={{ color: "var(--cut-accent-green)" }} />
+            <span className="text-[12.5px] font-semibold" style={{ color: "var(--cut-heading)" }}>
+              Script
+            </span>
+            {words.length > 0 && (
+              <span
+                className="text-[10px] cut-mono px-1.5 py-0.5 rounded"
+                style={{
+                  background: "var(--cut-surface2)",
+                  border: "1px solid var(--cut-border)",
+                  color: "var(--cut-text-secondary)",
+                }}
+              >
+                {words.length - (transcript?.cutWordIds.length ?? 0)}/{words.length}w
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            {transcript?.exists && (
+              <>
+                <a
+                  href={api.getTranscriptExportUrl(projectId, "srt", true)}
+                  className="cut-btn-ghost h-6 px-1.5 text-[10.5px] cut-mono inline-flex items-center gap-1"
+                  title="Download SRT captions (excluding cut words)"
+                >
+                  <DownloadSimple size={11} />
+                  SRT
+                </a>
+                <a
+                  href={api.getTranscriptExportUrl(projectId, "vtt", true)}
+                  className="cut-btn-ghost h-6 px-1.5 text-[10.5px] cut-mono inline-flex items-center gap-1"
+                  title="Download VTT captions (excluding cut words)"
+                >
+                  VTT
+                </a>
+              </>
+            )}
+            {onFloat && (
+              <button
+                type="button"
+                onClick={onFloat}
+                className="cut-btn-ghost h-6 w-6 hidden lg:inline-flex items-center justify-center"
+                title="Detach Script as floating window"
+                aria-label="Float Script panel"
+              >
+                <AppWindow size={13} />
+              </button>
+            )}
+            {onPopOut && (
+              <button
+                type="button"
+                onClick={onPopOut}
+                className="cut-btn-ghost h-6 w-6 hidden lg:inline-flex items-center justify-center"
+                title="Pop out Script to separate window"
+                aria-label="Pop out Script panel"
+              >
+                <ArrowSquareOut size={13} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="cut-btn-ghost h-6 w-6 inline-flex items-center justify-center"
+              aria-label="Close Script panel"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Media Source & Action Toolbar */}
+      <div
+        className="p-2.5 space-y-2 shrink-0"
+        style={{
+          background: "var(--cut-bg)",
+          borderBottom: "1px solid var(--cut-border)",
+        }}
+      >
+        <div className="flex items-center gap-1.5">
+          <select
+            aria-label="Select media asset to transcribe"
+            value={selectedAsset}
+            onChange={(e) => setSelectedAsset(e.target.value)}
+            className="cut-input h-7 px-2 text-[11px] cut-mono flex-1 min-w-0 truncate"
+          >
+            <option value="">{avAssets.length ? "Choose clip…" : "No clips yet"}</option>
+            {avAssets.map((a) => (
+              <option key={a.relativePath} value={a.relativePath}>
+                {a.name} {a.duration ? `(${a.duration.toFixed(1)}s)` : ""}
+              </option>
+            ))}
+          </select>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/*,audio/*,.mp4,.mov,.webm,.mp3,.wav,.m4a"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleUploadMedia(f);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="cut-btn-secondary h-7 px-2 text-[11px] inline-flex items-center gap-1 shrink-0"
+            title="Upload talking-head video or audio into assets/"
+          >
+            {uploading ? <SpinnerGap size={12} className="animate-spin" /> : <UploadSimple size={12} />}
+            Upload
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <select
+            aria-label="Transcription engine"
+            value={engine}
+            onChange={(e) => setEngine(e.target.value as typeof engine)}
+            className="cut-input h-7 px-2 text-[11px] cut-mono w-[112px] shrink-0"
+          >
+            <option value="auto">Auto</option>
+            <option value="whisper">Whisper</option>
+            <option value="parakeet">Parakeet</option>
+            <option value="openai">OpenAI</option>
+            <option value="heygen">HeyGen</option>
+          </select>
+
+          <button
+            type="button"
+            disabled={transcribing || !selectedAsset}
+            onClick={() => void handleTranscribe()}
+            className="cut-btn-primary h-7 px-2.5 text-[11px] inline-flex items-center justify-center gap-1 flex-1"
+          >
+            {transcribing ? (
+              <>
+                <SpinnerGap size={12} className="animate-spin" />
+                Transcribing…
+              </>
+            ) : (
+              <>
+                <Sparkle size={12} />
+                Transcribe
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowImport((v) => !v)}
+            className="cut-btn-secondary h-7 px-2.5 text-[11px] shrink-0"
+          >
+            {showImport ? "Hide" : "Import"}
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Transcript Importer */}
+      {showImport && (
+        <div
+          className="p-2.5 space-y-2 shrink-0"
+          style={{
+            background: "var(--cut-surface2)",
+            borderBottom: "1px solid var(--cut-border)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              {(["text", "srt", "vtt", "json"] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => setImportFormat(fmt)}
+                  className="h-6 px-2 rounded text-[10.5px] cut-mono uppercase"
+                  style={{
+                    background: importFormat === fmt ? "var(--cut-surface)" : "transparent",
+                    border: `1px solid ${importFormat === fmt ? "var(--cut-border-light)" : "transparent"}`,
+                    color: importFormat === fmt ? "var(--cut-heading)" : "var(--cut-text-secondary)",
+                  }}
+                >
+                  {fmt}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setImportFormat("text");
+                setImportText(
+                  "Welcome to Cut Studio. Um today we are going to build the the fastest AI video workflow right inside your browser.",
+                );
+              }}
+              className="text-[10.5px] hover:underline"
+              style={{ color: "var(--cut-accent-blue)" }}
+            >
+              Sample
+            </button>
+          </div>
+          <textarea
+            rows={4}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            placeholder={
+              importFormat === "text"
+                ? "Paste narration text (auto-generates word timestamps)…"
+                : `Paste ${importFormat.toUpperCase()} transcript content…`
+            }
+            className="cut-input w-full p-2 text-[11.5px] cut-mono resize-y"
+          />
+          <div className="flex justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowImport(false)}
+              className="cut-btn-ghost h-7 px-2.5 text-[11px]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={importing || !importText.trim()}
+              onClick={() => void handleImport()}
+              className="cut-btn-primary h-7 px-3 text-[11px] inline-flex items-center gap-1"
+            >
+              {importing && <SpinnerGap size={11} className="animate-spin" />}
+              Load Script
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Graceful ASR Unavailable Card */}
+      {asrNotice && (
+        <div
+          className="m-2.5 p-3 rounded-lg space-y-2 shrink-0"
+          style={{
+            background: "var(--cut-accent-amber-light)",
+            border: "1px solid var(--cut-accent-amber-border)",
+          }}
+        >
+          <div className="text-[11.5px] font-medium" style={{ color: "var(--cut-heading)" }}>
+            Local ASR runtime not installed
+          </div>
+          <p className="text-[11px] leading-relaxed" style={{ color: "var(--cut-text-secondary)" }}>
+            {asrNotice.hint}
+          </p>
+          {asrNotice.installCommand && (
+            <pre
+              className="px-2 py-1.5 rounded text-[10.5px] cut-mono overflow-x-auto"
+              style={{
+                background: "var(--cut-code-bg)",
+                border: "1px solid var(--cut-border)",
+                color: "var(--cut-text)",
+              }}
+            >
+              {asrNotice.installCommand}
+            </pre>
+          )}
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => setTerminalOpen(true)}
+              className="cut-btn-secondary h-6 px-2 text-[10.5px] inline-flex items-center gap-1"
+            >
+              <TerminalWindow size={11} />
+              Install in Terminal
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="cut-btn-secondary h-6 px-2 text-[10.5px] inline-flex items-center gap-1"
+            >
+              <Key size={11} />
+              OpenAI Key
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowImport(true);
+                setAsrNotice(null);
+              }}
+              className="cut-btn-secondary h-6 px-2 text-[10.5px]"
+            >
+              Import SRT/Text
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Filler Suggestions Banner */}
+      {!hideFillersBar && (transcript?.fillerSuggestions.length ?? 0) > 0 && (
+        <div
+          className="mx-2.5 mt-2.5 px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 shrink-0"
+          style={{
+            background: "var(--cut-accent-amber-light)",
+            border: "1px solid var(--cut-accent-amber-border)",
+          }}
+        >
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium" style={{ color: "var(--cut-accent-amber)" }}>
+              {transcript!.fillerSuggestions.length} filler cuts suggested
+            </div>
+            <div className="text-[10px] cut-mono" style={{ color: "var(--cut-text-secondary)" }}>
+              Save ~{totalFillerSaved.toFixed(1)}s
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setHideFillersBar(true)}
+              className="cut-btn-ghost h-6 px-2 text-[10.5px]"
+            >
+              Keep all
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCutAllFillers()}
+              className="h-6 px-2 rounded text-[10.5px] font-medium"
+              style={{
+                background: "var(--cut-accent-amber)",
+                color: "#0a0a0a",
+              }}
+            >
+              Cut all
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div
+          className="mx-2.5 mt-2 px-2.5 py-1.5 rounded text-[11px] shrink-0"
+          style={{
+            background: "var(--cut-accent-red-light)",
+            border: "1px solid var(--cut-accent-red-border)",
+            color: "var(--cut-accent-red)",
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      {/* Word-Level Transcript Body */}
+      <div className="flex-1 overflow-y-auto cut-scroll p-3 space-y-4">
+        {loading ? (
+          <div className="py-12 flex items-center justify-center gap-2 text-[12px]">
+            <SpinnerGap size={14} className="animate-spin" />
+            <span style={{ color: "var(--cut-text-secondary)" }}>Loading transcript…</span>
+          </div>
+        ) : words.length === 0 ? (
+          <div
+            className="rounded-lg p-6 text-center space-y-2.5 mt-2"
+            style={{
+              background: "var(--cut-bg)",
+              border: "1px dashed var(--cut-border)",
+            }}
+          >
+            <TextAa size={20} className="mx-auto" style={{ color: "var(--cut-text-tertiary)" }} />
+            <div className="text-[12.5px] font-medium" style={{ color: "var(--cut-heading)" }}>
+              Edit video like a document
+            </div>
+            <p className="text-[11px] leading-relaxed" style={{ color: "var(--cut-text-secondary)" }}>
+              Upload a clip and run local transcription, or import an SRT / VTT / plain text script to cut pauses, fillers, and stage B-roll directly into Pending Edits.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowImport(true)}
+              className="cut-btn-secondary h-7 px-3 text-[11.5px]"
+            >
+              Import Script / SRT
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="text-[10.5px] cut-mono" style={{ color: "var(--cut-text-tertiary)" }}>
+              Click word to seek · Shift+Click range · Backspace to cut
+            </div>
+            {paragraphs.map((para, pIdx) => (
+              <div key={`${pIdx}-${para.start}`} className="flex items-start gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    usePlayerStore.getState().requestSeek(para.start);
+                    broadcastPlayheadSeek(projectId, para.start);
+                  }}
+                  className="text-[10px] cut-mono pt-1 shrink-0 hover:underline"
+                  style={{ color: "var(--cut-text-tertiary)", width: "36px" }}
+                >
+                  {formatMmSs(para.start)}
+                </button>
+                <div className="flex-1 flex flex-wrap gap-x-1 gap-y-1 text-[13px] leading-[1.6]">
+                  {para.words.map((w) => {
+                    const idx = wordIndexMap.get(w.id) ?? 0;
+                    const isSelected = selectedIndices.has(idx);
+                    const isPlayhead = currentTime >= w.start && currentTime < w.end;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={(e) => handleWordClick(idx, w, e.shiftKey)}
+                        title={`${w.start.toFixed(2)}s–${w.end.toFixed(2)}s${w.correctedFrom ? ` (was "${w.correctedFrom}")` : ""}`}
+                        className="px-1 rounded transition-colors cursor-pointer text-left"
+                        style={{
+                          textDecoration: w.cut ? "line-through" : "none",
+                          opacity: w.cut ? 0.42 : 1,
+                          background: isSelected
+                            ? "var(--cut-accent-blue-light)"
+                            : isPlayhead
+                              ? "var(--cut-accent-green-light)"
+                              : w.filler && !w.cut
+                                ? "var(--cut-accent-amber-light)"
+                                : "transparent",
+                          color: isSelected
+                            ? "var(--cut-heading)"
+                            : isPlayhead
+                              ? "var(--cut-accent-green)"
+                              : w.cut
+                                ? "var(--cut-text-tertiary)"
+                                : "var(--cut-text)",
+                          boxShadow: isSelected
+                            ? "inset 0 0 0 1px var(--cut-accent-blue-border)"
+                            : isPlayhead
+                              ? "inset 0 -2px 0 var(--cut-accent-green)"
+                              : "none",
+                        }}
+                      >
+                        {w.text}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+
+      {/* Bottom Selection Action Bar */}
+      {selectedWordList.length > 0 && (
+        <div
+          className="p-2.5 space-y-2 shrink-0"
+          style={{
+            background: "var(--cut-surface2)",
+            borderTop: "1px solid var(--cut-border-light)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2 text-[10.5px] cut-mono">
+            <span style={{ color: "var(--cut-heading)" }}>
+              {selectedWordList.length} {selectedWordList.length === 1 ? "word" : "words"} selected
+            </span>
+            <span style={{ color: "var(--cut-text-secondary)" }}>
+              {selectedWordList[0]!.start.toFixed(2)}s–
+              {selectedWordList[selectedWordList.length - 1]!.end.toFixed(2)}s
+            </span>
+          </div>
+
+          {inlineMode === "fix" && (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                autoFocus
+                value={inlineDraft}
+                onChange={(e) => setInlineDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleSaveFixWords();
+                }}
+                placeholder="Corrected transcript text…"
+                className="cut-input flex-1 h-7 px-2 text-[11.5px]"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveFixWords()}
+                className="cut-btn-primary h-7 px-2.5 text-[11px]"
+              >
+                Save
+              </button>
+            </div>
+          )}
+
+          {inlineMode === "comment" && (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                autoFocus
+                value={inlineDraft}
+                onChange={(e) => setInlineDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleSubmitComment();
+                }}
+                placeholder="Note for agent on these words…"
+                className="cut-input flex-1 h-7 px-2 text-[11.5px]"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSubmitComment()}
+                className="cut-btn-primary h-7 px-2.5 text-[11px]"
+              >
+                Stage
+              </button>
+            </div>
+          )}
+
+          {inlineMode === "add" && (
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleAddVisualBeat("add_broll")}
+                className="cut-btn-secondary h-7 text-[11px] inline-flex items-center justify-center gap-1"
+              >
+                <FilmSlate size={12} />
+                B-Roll
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleAddVisualBeat("add_zoom")}
+                className="cut-btn-secondary h-7 text-[11px] inline-flex items-center justify-center gap-1"
+              >
+                <MagnifyingGlassPlus size={12} />
+                Zoom
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleAddVisualBeat("add_title")}
+                className="cut-btn-secondary h-7 text-[11px] inline-flex items-center justify-center gap-1"
+              >
+                <TextAa size={12} />
+                Title
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleCutOrRestore(allSelectedAreCut ? "restore" : "cut")}
+              className="h-7 px-2.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1"
+              style={{
+                background: allSelectedAreCut
+                  ? "var(--cut-accent-green-light)"
+                  : "var(--cut-accent-red-light)",
+                border: `1px solid ${
+                  allSelectedAreCut
+                    ? "var(--cut-accent-green-border)"
+                    : "var(--cut-accent-red-border)"
+                }`,
+                color: allSelectedAreCut ? "var(--cut-accent-green)" : "var(--cut-accent-red)",
+              }}
+            >
+              {allSelectedAreCut ? <ArrowCounterClockwise size={12} /> : <Scissors size={12} />}
+              {allSelectedAreCut ? "Restore" : "Cut"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setInlineMode(inlineMode === "fix" ? null : "fix");
+                setInlineDraft(selectedWordList.map((w) => w.text).join(" "));
+              }}
+              className="cut-btn-secondary h-7 px-2 text-[11px] inline-flex items-center gap-1"
+            >
+              <PencilSimple size={12} />
+              Fix
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setInlineMode(inlineMode === "add" ? null : "add")}
+              className="cut-btn-secondary h-7 px-2 text-[11px] inline-flex items-center gap-1"
+            >
+              <Plus size={12} />
+              Add
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setInlineMode(inlineMode === "comment" ? null : "comment");
+                setInlineDraft("");
+              }}
+              className="cut-btn-secondary h-7 px-2 text-[11px] inline-flex items-center gap-1"
+            >
+              <ChatText size={12} />
+              Note
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

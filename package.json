@@ -1,0 +1,56 @@
+{
+  "name": "cut-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --cwd packages/server dev",
+    "dev:web": "bun run --cwd packages/web dev",
+    "build:runtime": "bun run --cwd packages/core build:fonts && bun run --cwd packages/core build:hyperframes-runtime && bun run --cwd packages/core build:hyperframes-runtime:modular && bun run --cwd packages/core build:audio-fx-runtime",
+    "build:engine": "bun run --filter '@cut/{parsers,lint,share}' build && bun run --cwd packages/studio-server build && bun run --cwd packages/core build && bun run --filter '@cut/{engine,player,shader-transitions,sdk,producer}' build",
+    "build:mcp": "bun run --cwd packages/mcp-studio build",
+    "build:web": "bun run --cwd packages/web build",
+    "build": "bun run build:mcp && bun run build:web",
+    "start": "bun run --cwd packages/server start",
+    "typecheck": "bun run --cwd packages/shared typecheck && bun run --cwd packages/mcp-studio typecheck && bun run --cwd packages/agent-bridge typecheck && bun run --cwd packages/studio typecheck && bun run --cwd packages/server typecheck && bun run --cwd packages/web typecheck",
+    "test": "bun test packages/shared packages/mcp-studio packages/agent-bridge packages/server"
+  },
+  "dependencies": {
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.15",
+    "@types/node": "^25.0.10",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
+    "picomatch": "^4.0.4",
+    "tsup": "^8.0.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.8.0",
+    "typescript-native": "npm:typescript@7.0.2",
+    "vitest": "^4.1.12"
+  },
+  "resolutions": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "gsap": "3.15.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tinypool": "2.1.2"
+  },
+  "overrides": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "gsap": "3.15.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tinypool": "2.1.2"
+  },
+  "trustedDependencies": [
+    "esbuild",
+    "ffmpeg-static",
+    "puppeteer"
+  ]
+}

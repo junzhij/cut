@@ -1,0 +1,11 @@
+/**
+ * Re-exported from @cut/engine.
+ * @see engine/src/utils/ffprobe.ts for implementation.
+ */
+export {
+  extractMediaMetadata,
+  extractVideoMetadata,
+  extractAudioMetadata,
+  type VideoMetadata,
+  type AudioMetadata,
+} from "@cut/engine";

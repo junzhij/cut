@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs & temporary artifacts
+*.log
+npm-debug.log*
+tmp/
+.tmp/
+coverage/
+.debug/
+qa-artifacts/
+.playwright-mcp/
+.cut-cache/
+.thumbnails/
+.hyperframes/
+.transcode-cache/
+
+# Generated runtime artifacts (rebuild via `bun run build:runtime`)
+packages/core/src/generated/*
+!packages/core/src/generated/audio-fx-worklets-inline.ts
+!packages/core/src/generated/position-edits-render-inline.ts
+!packages/core/src/generated/position-edits-render-inline.test.ts
+!packages/core/src/generated/svg-selector-aliases-inline.ts
+!packages/core/src/generated/svg-selector-aliases-inline.test.ts
+packages/core/src/fonts/fontData.generated.ts
+
+# Test & render outputs
+packages/producer/tests/**/failures/
+packages/player/tests/perf/results/
+packages/player/tests/perf/fixtures/_media/
+packages/studio/data/
+output/
+renders/
+!packages/studio/src/components/renders/
+
+# Python bytecode
+__pycache__/
+*.pyc

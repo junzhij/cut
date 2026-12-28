@@ -1,0 +1,28 @@
+import type { MediaToolingStatus } from "./media.js";
+
+export interface LocalToolsStatus {
+  ffmpeg: boolean;
+  ffprobe: boolean;
+  chromium: boolean;
+  git: boolean;
+}
+
+export interface SettingsResponse {
+  anthropicApiKeySet: boolean;
+  openaiApiKeySet: boolean;
+  geminiApiKeySet: boolean;
+  heygenApiKeySet: boolean;
+  defaultAgent: string;
+  theme: "dark" | "paper";
+  localTools: LocalToolsStatus;
+  mediaTooling?: MediaToolingStatus;
+}
+
+export interface UpdateSettingsRequest {
+  anthropicApiKey?: string | null;
+  openaiApiKey?: string | null;
+  geminiApiKey?: string | null;
+  heygenApiKey?: string | null;
+  defaultAgent?: string;
+  theme?: "dark" | "paper";
+}

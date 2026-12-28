@@ -1,0 +1,691 @@
+import { useOwnPreviewIframe, usePreviewIframeStore } from "./player/store/previewIframeStore";
+import { buildProjectApiPath } from "./utils/projectRouting";
+import { useState, useCallback, useEffect, useRef, useMemo, type SetStateAction } from "react";
+import { useStableHandlers } from "./hooks/useStableHandlers";
+import { useHistoryFlags, useToolbarSession } from "./hooks/useShellSlices";
+import { useDismissingTabSetter, useRightPanelIntent } from "./hooks/useRightPanelIntents";
+import { useRenderQueue } from "./components/renders/useRenderQueue";
+import { usePlayerStore } from "./player";
+import { StudioOverlays } from "./components/StudioOverlays";
+import { SaveQueuePausedBanner } from "./components/SaveQueuePausedBanner";
+import { ExternalFileConflictBanner } from "./components/ExternalFileConflictBanner";
+import { ProjectUnreachableBanner } from "./components/ProjectUnreachableBanner";
+import { CompositionMissingBanner } from "./components/CompositionMissingBanner";
+import { useCaptionStore } from "./captions/store";
+import { useCaptionSync } from "./captions/hooks/useCaptionSync";
+import { usePersistentEditHistory } from "./hooks/usePersistentEditHistory";
+import { usePanelLayout } from "./hooks/usePanelLayout";
+import { useFileManager } from "./hooks/useFileManager";
+import { usePreviewPersistence } from "./hooks/usePreviewPersistence";
+import { usePreviewDocumentVersion } from "./hooks/usePreviewDocumentVersion";
+import { useTimelineEditing, type ApplyMarqueeSelection } from "./hooks/useTimelineEditing";
+import { useTimelineMoveEditsHandler } from "./hooks/timelineMoveAdapter";
+import type { BlockPreviewInfo } from "./components/sidebar/BlocksTab";
+import { useDomEditSession } from "./hooks/useDomEditSession";
+import { useSdkSelectionSync } from "./hooks/useSdkSelectionSync";
+import { useStudioSdkSessions } from "./hooks/useStudioSdkSessions";
+import { useStudioExternalFileChanges } from "./hooks/useStudioExternalFileChanges";
+import { useBlockHandlers } from "./hooks/useBlockHandlers";
+import { useAppHotkeys } from "./hooks/useAppHotkeys";
+import { trackedStudioEdit } from "./utils/studioPendingEdits";
+import { useClipboard } from "./hooks/useClipboard";
+import { deleteSelectedKeyframes } from "./hooks/timelineEditingHelpers";
+import { useCaptionDetection } from "./hooks/useCaptionDetection";
+import { useRenderClipContent } from "./hooks/useRenderClipContent";
+import { useConsoleErrorCapture } from "./hooks/useConsoleErrorCapture";
+import { useFrameCapture } from "./hooks/useFrameCapture";
+import { useLintModal } from "./hooks/useLintModal";
+import { useCompositionDimensions } from "./hooks/useCompositionDimensions";
+import { useToast } from "./hooks/useToast";
+import { useStudioUrlState } from "./hooks/useStudioUrlState";
+import { useEffectiveTimelineDuration } from "./hooks/useEffectiveTimelineDuration";
+import {
+  buildStudioContextValue,
+  useGlobalFileDrop,
+  useInspectorState,
+} from "./hooks/useStudioContextValue";
+import type { DomEditSelection } from "./components/editor/domEditing";
+import { exportOnceSaved } from "./components/renders/exportOnceSaved";
+import { StudioHeader, shouldOpenInspector } from "./components/StudioHeader";
+import type { StudioHostHeaderState } from "./types/hostBridge";
+import type { ExtraAgentToolsInput } from "./webmcp/useStudioAgentTools";
+import { useGestureCommit } from "./hooks/useGestureCommit";
+import { useGestureTrailOverlay } from "./hooks/useGestureTrailOverlay";
+import { EditorShell } from "./components/EditorShell";
+import { useStudioSidePanels } from "./hooks/useStudioSidePanels";
+import { TimelineToolbar } from "./components/TimelineToolbar";
+import { StudioPlaybackProvider, StudioShellProvider } from "./contexts/StudioContext";
+import { PanelLayoutProvider } from "./contexts/PanelLayoutContext";
+import { FileManagerProvider } from "./contexts/FileManagerContext";
+import { DomEditProvider } from "./contexts/DomEditContext";
+import { StudioSplash } from "./components/StudioSplash";
+import { useServerConnection } from "./hooks/useServerConnection";
+import { useStudioSessionStart } from "./hooks/useStudioSessionStart";
+import { useTimelineAddAtPlayhead } from "./hooks/useTimelineAddAtPlayhead";
+import { readStudioUrlStateFromWindow, resolveMasterCompositionPath } from "./utils/studioUrlState";
+import { useActiveComposition } from "./hooks/useActiveComposition";
+import { requestPreviewReload } from "./player/previewReloading";
+const getTimelineSelectionSet = () => usePlayerStore.getState().selectedElementIds;
+
+export interface StudioAppProps {
+  /** Clicks still select and report; the preview cannot move, edit or delete anything. */
+  readOnlyPreview?: boolean;
+  /** Short text shown on disabled hand-edit controls while `readOnlyPreview` is set. */
+  readOnlyPreviewReason?: string;
+  /**
+   * Locks manual user pointer/keyboard canvas edits (drag, resize, rotate, inline text, delete)
+   * without disabling programmatic WebMCP commits (`studio_transform`, `studio_set_text`, etc.).
+   */
+  lockUserCanvasEdits?: boolean;
+  /** Optional reason shown on disabled manual controls while `lockUserCanvasEdits` is set. */
+  lockUserCanvasEditsReason?: string;
+  /** Suppresses Studio's internal 40px top header when embedded inside Cut's unified WorkspaceHeader. */
+  hideHeader?: boolean;
+  /** Emits live Capture / Inspector / Export state & handlers for the host header bar. */
+  onHostHeaderStateChange?: (state: StudioHostHeaderState | null) => void;
+  /** Optional host-supplied WebMCP tools registered alongside Studio's built-in 12 tools. */
+  extraAgentTools?: ExtraAgentToolsInput;
+}
+
+// fallow-ignore-next-line complexity
+export function StudioApp({
+  readOnlyPreview = false,
+  readOnlyPreviewReason,
+  lockUserCanvasEdits = false,
+  lockUserCanvasEditsReason,
+  hideHeader = false,
+  onHostHeaderStateChange,
+  extraAgentTools,
+}: StudioAppProps = {}) {
+  const userCanvasLocked = readOnlyPreview || lockUserCanvasEdits;
+  const { projectId, resolving, waitingForServer } = useServerConnection();
+  const initialUrlStateRef = useRef(readStudioUrlStateFromWindow());
+  useStudioSessionStart(projectId, resolving, waitingForServer);
+  const [compIdToSrc, setCompIdToSrc] = useState<Map<string, string>>(new Map());
+  const previewIframe = useOwnPreviewIframe();
+  const [compositionLoading, setCompositionLoading] = useState(true);
+  const [refreshKey, setRefreshKeyState] = useState(0);
+  const [previewDocumentVersion, refreshPreviewDocumentVersion] = usePreviewDocumentVersion();
+  const [blockPreview, setBlockPreview] = useState<BlockPreviewInfo | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const captionEditMode = useCaptionStore((s) => s.isEditMode);
+  const captionHasSelection = useCaptionStore((s) => s.selectedSegmentIds.size > 0);
+  const timelineElements = usePlayerStore((s) => s.elements);
+  const setSelectedTimelineElementId = usePlayerStore((s) => s.setSelectedElementId);
+  const setTimelineSelectionSet = usePlayerStore((s) => s.setSelectedElementIds);
+  const timelineDuration = usePlayerStore((s) => s.duration);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const effectiveTimelineDuration = useEffectiveTimelineDuration(
+    timelineDuration,
+    timelineElements,
+  );
+  const { toasts, showToast, replaceToast, dismissToast, dismissToastsSaying } = useToast();
+  const panelLayout = usePanelLayout({
+    rightCollapsed: initialUrlStateRef.current.rightCollapsed,
+    rightPanelTab: initialUrlStateRef.current.rightPanelTab,
+  });
+  const editHistory = useStableHandlers(usePersistentEditHistory({ projectId }), projectId);
+  const pendingTimelineEditPathRef = useRef(new Set<string>());
+  const isGestureRecordingRef = useRef(false);
+  const setRefreshKey = useCallback((next: SetStateAction<number>) => {
+    requestPreviewReload();
+    setRefreshKeyState(next);
+  }, []);
+  const reloadPreview = useCallback(() => setRefreshKey((k) => k + 1), [setRefreshKey]);
+  const fileManagerResult = useFileManager({
+    projectId,
+    showToast,
+    recordEdit: editHistory.recordEdit,
+    setRefreshKey,
+  });
+  const fileManager = useStableHandlers(fileManagerResult, projectId);
+  const captionSync = useCaptionSync(fileManager);
+  const masterCompPath = useMemo(
+    () => resolveMasterCompositionPath(fileManager.compositions),
+    [fileManager.compositions],
+  );
+  const { activeCompPath, activeCompPathHydrated, setActiveCompPath, handleSelectComposition } =
+    useActiveComposition({
+      projectId,
+      initialUrlStateRef,
+      compositions: fileManager.compositions,
+      fileTreeLoaded: fileManager.fileTreeLoaded,
+      masterCompPath,
+      setEditingFile: fileManager.setEditingFile,
+      showToast,
+    });
+  const { sdkHandle, editFlowSdkSession } = useStudioSdkSessions(
+    projectId,
+    activeCompPath,
+    masterCompPath,
+    fileManager.fileTree,
+    fileManager.fileTreeLoaded,
+    fileManager.refreshFileTree,
+  );
+  const activeCompPathRef = useRef(activeCompPath);
+  activeCompPathRef.current = activeCompPath;
+  const renderQueue = useStableHandlers(useRenderQueue(projectId, activeCompPathRef), projectId);
+  const previewPersistenceResult = usePreviewPersistence({
+    showToast,
+    readOptionalProjectFile: fileManager.readOptionalProjectFile,
+    writeProjectFile: fileManager.writeProjectFile,
+    recordEdit: editHistory.recordEdit,
+    previewIframeRef,
+    activeCompPathRef,
+    reloadPreview,
+  });
+  const previewPersistence = useStableHandlers(previewPersistenceResult, projectId);
+  const externalFileChanges = useStudioExternalFileChanges({
+    projectId,
+    activeCompPath,
+    masterCompPath,
+    fileManager,
+    previewPersistence,
+    pendingTimelineEditPathRef,
+    reloadPreview,
+    onOutsideChange: editHistory.noteOutsideChange,
+  });
+  const invalidateGsapCacheRef = useRef<() => void>(() => {});
+  const invalidateGsapCache = useCallback(() => invalidateGsapCacheRef.current(), []);
+  const canvasSelectionsRef = useRef<readonly DomEditSelection[]>([]);
+  const applyMarqueeSelectionRef = useRef<ApplyMarqueeSelection>(() => {});
+  const timelineEditing = useTimelineEditing({
+    projectId,
+    activeCompPath,
+    timelineElements,
+    showToast,
+    writeProjectFile: fileManager.writeProjectFile,
+    observeProjectFileVersion: fileManager.observeProjectFileVersion,
+    recordEdit: editHistory.recordEdit,
+    reloadPreview,
+    previewIframeRef,
+    canvasSelectionsRef,
+    applyMarqueeSelectionRef,
+    pendingTimelineEditPathRef,
+    uploadProjectFiles: fileManager.uploadProjectFiles,
+    isRecordingRef: isGestureRecordingRef,
+    sdkSession: editFlowSdkSession,
+    publishSdkSession: sdkHandle.publish,
+    forceReloadSdkSession: sdkHandle.forceReload,
+    invalidateGsapCache,
+  });
+  const handleTimelineElementsMove = useTimelineMoveEditsHandler(
+    timelineEditing.handleTimelineGroupMove,
+  );
+  const {
+    addAssetAtPlayhead: handleAddAssetAtPlayhead,
+    addCompositionAtPlayhead: handleAddCompositionAtPlayhead,
+  } = useTimelineAddAtPlayhead(
+    timelineEditing.handleTimelineAssetDrop,
+    timelineEditing.handleTimelineCompositionDrop,
+    projectId,
+  );
+  const blockHandlersResult = useBlockHandlers({
+    projectId,
+    blockCtxDeps: {
+      activeCompPath,
+      timelineElements,
+      readProjectFile: fileManager.readProjectFile,
+      writeProjectFile: fileManager.writeProjectFile,
+      recordEdit: editHistory.recordEdit,
+      refreshFileTree: fileManager.refreshFileTree,
+      reloadPreview,
+      showToast,
+      dismissToast,
+    },
+    previewIframeRef,
+    setRightCollapsed: panelLayout.setRightCollapsed,
+    setRightPanelTab: panelLayout.setRightPanelTab,
+  });
+  const {
+    activeBlockParams,
+    setActiveBlockParams,
+    handleAddBlock,
+    handleTimelineBlockDrop,
+    handleAddMediaOverlay,
+    handlePreviewBlockDrop,
+  } = useStableHandlers(blockHandlersResult, projectId);
+  const dismissBlockParams = useCallback(() => setActiveBlockParams(null), [setActiveBlockParams]);
+  const setRightPanelTab = useDismissingTabSetter(panelLayout.setRightPanelTab, dismissBlockParams);
+  const layout = useMemo(
+    () => ({ ...panelLayout, setRightPanelTab }),
+    [panelLayout, setRightPanelTab],
+  );
+  const clearDomSelectionRef = useRef<() => void>(() => {});
+  const domEditSelectionBridgeRef = useRef<DomEditSelection | null>(null);
+  type DomEditDelete = (s: DomEditSelection, o?: { expandGroup?: boolean }) => Promise<void>;
+  const handleDomEditElementDeleteRef = useRef<DomEditDelete>(async () => {});
+  const domEditDeleteBridge: DomEditDelete = (s, o) => handleDomEditElementDeleteRef.current(s, o);
+  const resetKeyframesRef = useRef<() => boolean>(() => false);
+  const deleteSelectedKeyframesRef = useRef<() => void>(() => {});
+  const { handleCopy, handlePaste, handleCut, handleDuplicate, canPaste } = useClipboard({
+    projectId,
+    activeCompPath,
+    domEditSelectionRef: domEditSelectionBridgeRef,
+    showToast,
+    writeProjectFile: fileManager.writeProjectFile,
+    recordEdit: editHistory.recordEdit,
+    reloadPreview,
+    handleTimelineElementsDelete: timelineEditing.handleTimelineElementsDelete,
+    handleDomEditElementDelete: domEditDeleteBridge,
+    previewIframeRef,
+  });
+  const appHotkeys = useAppHotkeys({
+    projectId,
+    handleTimelineElementsDelete: timelineEditing.handleTimelineElementsDelete,
+    handleLinkEdit: timelineEditing.handleLinkEdit,
+    handleTimelineElementDeleteOnly: timelineEditing.handleTimelineElementDeleteOnly,
+    handleTimelineElementSplit: timelineEditing.handleTimelineElementSplit,
+    handleDomEditElementDelete: domEditDeleteBridge,
+    domEditSelectionRef: domEditSelectionBridgeRef,
+    clearDomSelectionRef,
+    editHistory,
+    readOptionalProjectFile: fileManager.readOptionalProjectFile,
+    readProjectFile: fileManager.readProjectFile,
+    writeProjectFile: fileManager.writeProjectFile,
+    showToast,
+    replaceToast,
+    dismissToastsSaying,
+    syncHistoryPreviewAfterApply: previewPersistence.syncHistoryPreviewAfterApply,
+    showHistoryRestoreNow: previewPersistence.showHistoryRestoreNow,
+    settlePendingEdits: previewPersistence.settlePendingEdits,
+    handleCopy,
+    handlePaste,
+    handleCut,
+    handleDuplicate,
+    onResetKeyframes: () => resetKeyframesRef.current(),
+    onDeleteSelectedKeyframes: () => deleteSelectedKeyframesRef.current(),
+    onAfterUndoRedo: (restore) => {
+      invalidateGsapCacheRef.current();
+      timelineEditing.restoreLiveLanes(restore);
+    },
+    onGroupSelection: () => domEditSessionRef.current.handleGroupSelection(),
+    onUngroupSelection: () => domEditSessionRef.current.handleUngroupSelection(),
+    activeCompPath,
+    forceReloadSdkSession: sdkHandle.forceReload,
+    onToggleRecording: () => handleToggleRecordingRef.current("keyboard"),
+    readOnlyPreview: userCanvasLocked,
+  });
+  const domEditSessionResult = useDomEditSession({
+    projectId,
+    activeCompPath,
+    compIdToSrc,
+    captionEditMode,
+    compositionLoading,
+    previewIframeRef,
+    timelineElements,
+    getTimelineSelectionSet,
+    setSelectedTimelineElementId,
+    setTimelineSelectionSet,
+    setRightCollapsed: panelLayout.setRightCollapsed,
+    setRightPanelTab,
+    showToast,
+    isRecordingRef: isGestureRecordingRef,
+    refreshPreviewDocumentVersion,
+    queueDomEditSave: previewPersistence.queueDomEditSave,
+    readProjectFile: fileManager.readProjectFile,
+    writeProjectFile: fileManager.writeProjectFile,
+    updateEditingFileContent: fileManager.updateEditingFileContent,
+    editHistory: { recordEdit: editHistory.recordEdit },
+    fileTree: fileManager.fileTree,
+    importedFontAssetsRef: fileManager.importedFontAssetsRef,
+    projectDir: fileManager.projectDir,
+    projectIdRef: fileManager.projectIdRef,
+    previewIframe,
+    refreshKey,
+    previewDocumentVersion,
+    rightPanelTab: panelLayout.rightPanelTab,
+    applyStudioManualEditsToPreviewRef: previewPersistence.applyStudioManualEditsToPreviewRef,
+    syncPreviewHotkeys: appHotkeys.syncPreviewHotkeys,
+    reloadPreview,
+    setRefreshKey,
+    openSourceForSelection: fileManager.openSourceForSelection,
+    sdkSession: editFlowSdkSession,
+    publishSdkSession: sdkHandle.publish,
+    forceReloadSdkSession: sdkHandle.forceReload,
+    handleTimelineElementsDelete: timelineEditing.handleTimelineElementsDelete,
+    readOnlyPreview,
+    lockUserCanvasEdits,
+  });
+  const domEditSession = useStableHandlers(domEditSessionResult, projectId);
+  domEditSelectionBridgeRef.current = domEditSession.domEditSelection;
+  canvasSelectionsRef.current = [
+    ...(domEditSession.domEditSelection ? [domEditSession.domEditSelection] : []),
+    ...domEditSession.domEditGroupSelections,
+  ];
+  const { handleDomEditElementDelete: del } = domEditSession;
+  clearDomSelectionRef.current = domEditSession.clearDomSelection;
+  applyMarqueeSelectionRef.current = domEditSession.applyMarqueeSelection;
+  handleDomEditElementDeleteRef.current = trackedStudioEdit(del);
+  resetKeyframesRef.current = domEditSession.handleResetSelectedElementKeyframes;
+  invalidateGsapCacheRef.current = domEditSession.invalidateGsapCache;
+  deleteSelectedKeyframesRef.current = () => deleteSelectedKeyframes(domEditSession);
+  useSdkSelectionSync(
+    editFlowSdkSession,
+    domEditSession.domEditSelection,
+    domEditSession.domEditGroupSelections,
+  );
+  useCaptionDetection({
+    projectId,
+    activeCompPath,
+    compIdToSrc,
+    captionEditMode,
+    captionHasSelection,
+    previewIframeRef,
+    captionSync,
+    setRightCollapsed: panelLayout.setRightCollapsed,
+  });
+  const renderClipContent = useRenderClipContent({
+    projectIdRef: fileManager.projectIdRef,
+    compIdToSrc,
+    activePreviewUrl:
+      activeCompPath && projectId
+        ? buildProjectApiPath(projectId, `/preview/comp/${activeCompPath}`)
+        : null,
+    effectiveTimelineDuration,
+  });
+  const compositionDimensions = useCompositionDimensions(previewIframeRef);
+  const lint = useStableHandlers(useLintModal(projectId, refreshKey), projectId);
+  const frameCaptureResult = useFrameCapture({
+    projectId,
+    activeCompPath,
+    showToast,
+    waitForPendingDomEditSaves: previewPersistence.waitForPendingDomEditSaves,
+  });
+  const frameCapture = useStableHandlers(frameCaptureResult, projectId);
+  const { consoleErrors, setConsoleErrors } = useConsoleErrorCapture(previewIframe);
+  const fileDrop = useGlobalFileDrop(timelineEditing.handleTimelineFileDrop);
+  const handleToggleRecordingRef = useRef<(method?: "button" | "keyboard") => void>(() => {});
+  const domEditSessionRef = useRef(domEditSession);
+  domEditSessionRef.current = domEditSession;
+  const { gestureState, gestureRecording, handleToggleRecording } = useGestureCommit({
+    projectId,
+    domEditSessionRef,
+    previewIframeRef,
+    showToast,
+    isGestureRecordingRef,
+    readOnlyPreview: userCanvasLocked,
+  });
+  handleToggleRecordingRef.current = handleToggleRecording;
+  const gestureOverlay = useGestureTrailOverlay(
+    { gestureState, gestureRecording },
+    previewIframe,
+    compositionDimensions,
+  );
+  const handlePreviewIframeRef = useCallback(
+    (iframe: HTMLIFrameElement | null) => {
+      previewIframeRef.current = iframe;
+      usePreviewIframeStore.getState().setIframe(iframe);
+      appHotkeys.syncPreviewHotkeys(iframe);
+      refreshPreviewDocumentVersion();
+    },
+    [appHotkeys, refreshPreviewDocumentVersion],
+  );
+  const rightPanel = useRightPanelIntent();
+  const { inspectorPanelActive, shouldShowMotionPath, shouldShowSelectedDomBounds } =
+    useInspectorState(
+      rightPanel,
+      isPlaying,
+      domEditSession.domEditSelection,
+      gestureState === "recording",
+    );
+  // The dock never auto-hides panels, so rightCollapsed alone decides whether the panel shows.
+  const inspectorButtonActive = !panelLayout.rightCollapsed && inspectorPanelActive;
+  useStudioUrlState({
+    projectId,
+    activeCompPath,
+    duration: effectiveTimelineDuration,
+    isPlaying,
+    compositionLoading,
+    refreshKey,
+    previewIframeRef,
+    rightPanelTab: panelLayout.rightPanelTab,
+    rightCollapsed: panelLayout.rightCollapsed,
+    activeCompPathHydrated,
+    domEditSelection: domEditSession.domEditSelection,
+    domEditGroupSelections: domEditSession.domEditGroupSelections,
+    applyMarqueeSelection: domEditSession.applyMarqueeSelection,
+    buildDomSelectionFromTarget: domEditSession.buildDomSelectionFromTarget,
+    applyDomSelection: domEditSession.applyDomSelection,
+    setRightPanelTab,
+    initialState: initialUrlStateRef.current,
+  });
+  const historyFlags = useHistoryFlags(editHistory);
+  const toolbarSession = useToolbarSession(domEditSession);
+  const studioCtxValue = buildStudioContextValue({
+    projectId: projectId!,
+    activeCompPath,
+    setActiveCompPath,
+    showToast,
+    previewIframeRef,
+    captionEditMode,
+    compositionLoading,
+    refreshKey,
+    setRefreshKey,
+    timelineElements,
+    isPlaying,
+    editHistory: historyFlags,
+    handleUndo: appHotkeys.handleUndo,
+    handleRedo: appHotkeys.handleRedo,
+    renderQueue,
+    compositionDimensions,
+    domEditSaveQueuePaused: previewPersistence.domEditSaveQueuePaused,
+    externalFileConflict: externalFileChanges.blocked !== null,
+    waitForPendingDomEditSaves: previewPersistence.waitForPendingDomEditSaves,
+    handlePreviewIframeRef,
+    refreshPreviewDocumentVersion,
+  });
+  const timelineToolbar = useMemo(
+    () => (
+      <TimelineToolbar
+        domEditSession={toolbarSession}
+        onSplitElement={timelineEditing.handleTimelineElementSplit}
+      />
+    ),
+    [toolbarSession, timelineEditing.handleTimelineElementSplit],
+  );
+  const handleExport = useCallback(() => {
+    void exportOnceSaved(previewPersistence.waitForPendingDomEditSaves, showToast, () =>
+      renderQueue.startRender(undefined),
+    );
+  }, [previewPersistence, renderQueue, showToast]);
+  const openRendersPanel = useCallback(() => {
+    setRightPanelTab("renders");
+    panelLayout.setRightCollapsed(false);
+  }, [panelLayout, setRightPanelTab]);
+  const triggerExportFromHeader = useCallback(() => {
+    if (renderQueue.isRendering) return;
+    setRightPanelTab("renders");
+    panelLayout.setRightCollapsed(false);
+    if (renderQueue.ffmpegMissing) return;
+    handleExport();
+  }, [handleExport, panelLayout, renderQueue.ffmpegMissing, renderQueue.isRendering, setRightPanelTab]);
+  const toggleInspectorFromHeader = useCallback(() => {
+    if (shouldOpenInspector(panelLayout.rightCollapsed, inspectorPanelActive)) {
+      setRightPanelTab("design");
+      panelLayout.setRightCollapsed(false);
+      return;
+    }
+    panelLayout.setRightCollapsed(true);
+  }, [inspectorPanelActive, panelLayout, setRightPanelTab]);
+  const hostHeaderState = useMemo<StudioHostHeaderState | null>(() => {
+    if (resolving || waitingForServer || !projectId) return null;
+    return {
+      activeCompPath,
+      capturing: frameCapture.capturing,
+      captureFrameHref: frameCapture.captureFrameHref,
+      captureFrameFilename: frameCapture.captureFrameFilename,
+      prepareCaptureFrame: frameCapture.refreshCaptureFrameTime,
+      triggerCaptureFrame: frameCapture.handleCaptureFrameClick,
+      inspectorActive: inspectorButtonActive,
+      toggleInspector: toggleInspectorFromHeader,
+      isRendering: renderQueue.isRendering,
+      ffmpegMissing: renderQueue.ffmpegMissing,
+      triggerExport: triggerExportFromHeader,
+      openRendersPanel,
+    };
+  }, [
+    resolving,
+    waitingForServer,
+    projectId,
+    activeCompPath,
+    frameCapture.capturing,
+    frameCapture.captureFrameHref,
+    frameCapture.captureFrameFilename,
+    frameCapture.refreshCaptureFrameTime,
+    frameCapture.handleCaptureFrameClick,
+    inspectorButtonActive,
+    toggleInspectorFromHeader,
+    renderQueue.isRendering,
+    renderQueue.ffmpegMissing,
+    triggerExportFromHeader,
+    openRendersPanel,
+  ]);
+  const onHostHeaderStateChangeRef = useRef(onHostHeaderStateChange);
+  onHostHeaderStateChangeRef.current = onHostHeaderStateChange;
+  useEffect(() => {
+    onHostHeaderStateChangeRef.current?.(hostHeaderState);
+  }, [hostHeaderState]);
+  useEffect(() => {
+    return () => {
+      onHostHeaderStateChangeRef.current?.(null);
+    };
+  }, []);
+  const clearConsoleErrors = useCallback(() => setConsoleErrors(null), [setConsoleErrors]);
+  const panels = useStudioSidePanels(
+    {
+      onSelectComposition: handleSelectComposition,
+      onAddBlock: handleAddBlock,
+      onPreviewBlock: setBlockPreview,
+      onLint: lint.handleLint,
+      linting: lint.linting,
+      lintFindingCount: lint.lintFindingCount,
+      lintFindingsByFile: lint.findingsByFile,
+      lintHasError: lint.hasLintError,
+      onAddAssetToTimeline: handleAddAssetAtPlayhead,
+      onAddCompositionToTimeline: handleAddCompositionAtPlayhead,
+    },
+    {
+      activeBlockParams,
+      onDismissBlockParams: dismissBlockParams,
+      onCloseBlockParams: () => {
+        setActiveBlockParams(null);
+        panelLayout.setRightPanelTab("design");
+      },
+      recordingState: gestureState,
+      recordingDuration: gestureRecording.recordingDuration,
+      onToggleRecording: handleToggleRecording,
+      sdkSession: sdkHandle.session,
+      publishSdkSession: sdkHandle.publish,
+      forceReloadSdkSession: sdkHandle.forceReload,
+      reloadPreview,
+      recordEdit: editHistory.recordEdit,
+      onToggleElementHidden: timelineEditing.handleToggleElementHidden,
+      onAutoGroupCarveSources: timelineEditing.handleAutoGroupCarveSources,
+      onAddMediaOverlay: handleAddMediaOverlay,
+    },
+    projectId,
+  );
+  if (resolving || waitingForServer || !projectId)
+    return <StudioSplash waiting={waitingForServer} />;
+  return (
+    <StudioShellProvider value={studioCtxValue}>
+      <StudioPlaybackProvider value={studioCtxValue}>
+        <PanelLayoutProvider value={layout}>
+          <FileManagerProvider value={fileManager}>
+            <DomEditProvider value={domEditSession}>
+              <div
+                className="flex flex-col h-full w-full bg-neutral-950 relative"
+                onDragOver={fileDrop.onDragOver}
+                onDrop={fileDrop.onDrop}
+              >
+                {!hideHeader && (
+                  <StudioHeader
+                    captureFrameHref={frameCapture.captureFrameHref}
+                    captureFrameFilename={frameCapture.captureFrameFilename}
+                    handleCaptureFrameClick={frameCapture.handleCaptureFrameClick}
+                    refreshCaptureFrameTime={frameCapture.refreshCaptureFrameTime}
+                    capturing={frameCapture.capturing}
+                    inspectorButtonActive={inspectorButtonActive}
+                    inspectorPanelActive={inspectorPanelActive}
+                    onExport={handleExport}
+                    beforeShare={previewPersistence.waitForPendingDomEditSaves}
+                  />
+                )}
+                {previewPersistence.domEditSaveQueuePaused && !externalFileChanges.blocked && (
+                  <SaveQueuePausedBanner
+                    message={previewPersistence.domEditSaveQueuePaused}
+                    onRetry={previewPersistence.resetDomEditSaveQueueBreaker}
+                  />
+                )}
+                <ExternalFileConflictBanner coordinator={externalFileChanges} />
+                {sdkHandle.unreachableProject && (
+                  <ProjectUnreachableBanner projectId={sdkHandle.unreachableProject} />
+                )}
+                {sdkHandle.compositionMissing && activeCompPath && (
+                  <CompositionMissingBanner path={activeCompPath} />
+                )}
+                <EditorShell
+                  readOnlyPreview={readOnlyPreview}
+                  readOnlyPreviewReason={readOnlyPreviewReason}
+                  lockUserCanvasEdits={lockUserCanvasEdits}
+                  lockUserCanvasEditsReason={lockUserCanvasEditsReason}
+                  extraAgentTools={extraAgentTools}
+                  panels={panels}
+                  timelineToolbar={timelineToolbar}
+                  renderClipContent={renderClipContent}
+                  handleTimelineElementDelete={timelineEditing.handleTimelineElementDelete}
+                  handleTimelineAssetDrop={timelineEditing.handleTimelineAssetDrop}
+                  handleTimelineBlockDrop={handleTimelineBlockDrop}
+                  handleTimelineCompositionDrop={timelineEditing.handleTimelineCompositionDrop}
+                  handlePreviewBlockDrop={handlePreviewBlockDrop}
+                  handleTimelineFileDrop={timelineEditing.handleTimelineFileDrop}
+                  handleTimelineElementMove={timelineEditing.handleTimelineElementMove}
+                  handleTimelineElementsMove={handleTimelineElementsMove}
+                  handleTimelineElementResize={timelineEditing.handleTimelineElementResize}
+                  handleTimelineGroupResize={timelineEditing.handleTimelineGroupResize}
+                  handleToggleTrackHidden={timelineEditing.handleToggleTrackHidden}
+                  setAudioGroupAttribute={timelineEditing.setAudioGroupAttribute}
+                  handleGroupClips={timelineEditing.handleAutoGroupCarveSources}
+                  setElementFxAttribute={timelineEditing.setElementFxAttribute}
+                  handleBlockedTimelineEdit={timelineEditing.handleBlockedTimelineEdit}
+                  handleTimelineElementSplit={timelineEditing.handleTimelineElementSplit}
+                  handleRazorSplit={timelineEditing.handleRazorSplit}
+                  handleRazorSplitAll={timelineEditing.handleRazorSplitAll}
+                  handleFreezeFrame={timelineEditing.handleFreezeFrame}
+                  handleLinkEdit={timelineEditing.handleLinkEdit}
+                  handleTimelineElementDeleteOnly={timelineEditing.handleTimelineElementDeleteOnly}
+                  onCopyClip={handleCopy}
+                  onPasteClip={handlePaste}
+                  onDuplicateClip={handleDuplicate}
+                  canPasteClip={canPaste}
+                  setCompIdToSrc={setCompIdToSrc}
+                  setCompositionLoading={setCompositionLoading}
+                  shouldShowMotionPath={shouldShowMotionPath}
+                  shouldShowSelectedDomBounds={shouldShowSelectedDomBounds}
+                  isGestureRecording={gestureState === "recording"}
+                  recordingState={gestureState}
+                  onToggleRecording={handleToggleRecording}
+                  blockPreview={blockPreview}
+                  gestureOverlay={gestureOverlay}
+                />
+                <StudioOverlays
+                  projectId={projectId}
+                  projectDir={fileManager.projectDir}
+                  lintModal={lint.lintModal}
+                  closeLintModal={lint.closeLintModal}
+                  consoleErrors={consoleErrors}
+                  clearConsoleErrors={clearConsoleErrors}
+                  domEditSession={domEditSession}
+                  activeCompPath={activeCompPath}
+                  toasts={toasts}
+                  dismissToast={dismissToast}
+                />
+              </div>
+            </DomEditProvider>
+          </FileManagerProvider>
+        </PanelLayoutProvider>
+      </StudioPlaybackProvider>
+    </StudioShellProvider>
+  );
+}

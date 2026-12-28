@@ -1,0 +1,230 @@
+import type { MouseEvent, ReactNode } from "react";
+import { ArrowSquareOut, CornersIn, X } from "@phosphor-icons/react";
+import { useUiStore, type DetachablePanelId, type DragCursor } from "../../stores/uiStore";
+
+interface FloatingPanelWindowProps {
+  panelId: DetachablePanelId;
+  title: string;
+  icon?: ReactNode;
+  badge?: ReactNode;
+  headerExtras?: ReactNode;
+  onDock: () => void;
+  onPopOut?: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+type ResizeEdge = "e" | "w" | "s" | "se" | "sw";
+
+function cursorForEdge(edge: ResizeEdge): DragCursor {
+  if (edge === "e" || edge === "w") return "col-resize";
+  if (edge === "s") return "row-resize";
+  if (edge === "se") return "nwse-resize";
+  return "nesw-resize";
+}
+
+export function FloatingPanelWindow({
+  panelId,
+  title,
+  icon,
+  badge,
+  headerExtras,
+  onDock,
+  onPopOut,
+  onClose,
+  children,
+}: FloatingPanelWindowProps) {
+  const rect = useUiStore((s) => s.floatingRects[panelId]);
+  const bringFloatingToFront = useUiStore((s) => s.bringFloatingToFront);
+  const updateFloatingRect = useUiStore((s) => s.updateFloatingRect);
+  const setDraggingLayout = useUiStore((s) => s.setDraggingLayout);
+
+  const startDragMove = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    bringFloatingToFront(panelId);
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = rect.x;
+    const origY = rect.y;
+    let dragStarted = false;
+
+    const onMove = (ev: globalThis.MouseEvent) => {
+      if (!dragStarted) {
+        if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) < 2) {
+          return;
+        }
+        dragStarted = true;
+        setDraggingLayout(true, "grabbing");
+      }
+      updateFloatingRect(panelId, {
+        x: origX + (ev.clientX - startX),
+        y: origY + (ev.clientY - startY),
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (dragStarted) setDraggingLayout(false, null);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const startResize = (edge: ResizeEdge) => (e: MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    bringFloatingToFront(panelId);
+    setDraggingLayout(true, cursorForEdge(edge));
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...rect };
+
+    const onMove = (ev: globalThis.MouseEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const patch: Partial<typeof orig> = {};
+
+      if (edge.includes("e")) {
+        patch.width = orig.width + dx;
+      }
+      if (edge.includes("w")) {
+        const nextW = Math.max(280, orig.width - dx);
+        const appliedDx = orig.width - nextW;
+        patch.width = nextW;
+        patch.x = orig.x + appliedDx;
+      }
+      if (edge.includes("s")) {
+        patch.height = orig.height + dy;
+      }
+
+      updateFloatingRect(panelId, patch);
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      setDraggingLayout(false, null);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div
+      data-floating-panel={panelId}
+      onMouseDown={() => bringFloatingToFront(panelId)}
+      className="fixed flex flex-col rounded-xl overflow-hidden"
+      style={{
+        left: `${rect.x}px`,
+        top: `${rect.y}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+        zIndex: rect.zIndex,
+        background: "var(--cut-surface)",
+        border: "1px solid var(--cut-border-light)",
+        boxShadow: "0 18px 44px rgba(0, 0, 0, 0.44)",
+      }}
+    >
+      {/* Draggable Titlebar */}
+      <div
+        data-floating-drag-handle={panelId}
+        onMouseDown={startDragMove}
+        onDoubleClick={onDock}
+        className="h-9 px-3 flex items-center justify-between gap-2 shrink-0 select-none cursor-grab active:cursor-grabbing"
+        style={{
+          background: "var(--cut-surface2)",
+          borderBottom: "1px solid var(--cut-border)",
+        }}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {icon}
+          <span
+            className="text-[12px] font-semibold truncate"
+            style={{ color: "var(--cut-heading)" }}
+          >
+            {title}
+          </span>
+          {badge}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {headerExtras}
+          <button
+            type="button"
+            onClick={onDock}
+            className="cut-btn-ghost h-6 px-1.5 inline-flex items-center justify-center"
+            title="Dock back into workspace"
+            aria-label={`Dock ${title}`}
+          >
+            <CornersIn size={13} />
+          </button>
+          {onPopOut && (
+            <button
+              type="button"
+              onClick={onPopOut}
+              className="cut-btn-ghost h-6 px-1.5 inline-flex items-center justify-center"
+              title="Open in separate browser window"
+              aria-label={`Pop out ${title}`}
+            >
+              <ArrowSquareOut size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="cut-btn-ghost h-6 w-6 inline-flex items-center justify-center"
+            title={`Close ${title}`}
+            aria-label={`Close ${title}`}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">{children}</div>
+
+      {/* Edge & Corner Resize Handles */}
+      <div
+        onMouseDown={startResize("e")}
+        className="absolute top-2 bottom-3 right-0 w-1.5 cursor-col-resize z-30"
+        aria-hidden="true"
+      />
+      <div
+        onMouseDown={startResize("w")}
+        className="absolute top-2 bottom-3 left-0 w-1.5 cursor-col-resize z-30"
+        aria-hidden="true"
+      />
+      <div
+        onMouseDown={startResize("s")}
+        className="absolute left-3 right-3 bottom-0 h-1.5 cursor-row-resize z-30"
+        aria-hidden="true"
+      />
+      <div
+        onMouseDown={startResize("sw")}
+        className="absolute left-0 bottom-0 w-3 h-3 cursor-nesw-resize z-40"
+        aria-hidden="true"
+      />
+      <div
+        data-floating-resize-se={panelId}
+        onMouseDown={startResize("se")}
+        className="absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-40 flex items-end justify-end p-0.5"
+        aria-label={`Resize ${title}`}
+      >
+        <span
+          className="block w-2 h-2 border-r-2 border-b-2 opacity-50"
+          style={{ borderColor: "var(--cut-text-tertiary)" }}
+        />
+      </div>
+    </div>
+  );
+}

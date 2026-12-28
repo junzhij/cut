@@ -1,0 +1,28 @@
+{
+  "name": "@cut/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cut/agent-bridge": "workspace:*",
+    "@cut/mcp-studio": "workspace:*",
+    "@cut/shared": "workspace:*",
+    "@cut/core": "workspace:*",
+    "@cut/engine": "workspace:*",
+    "@cut/lint": "workspace:*",
+    "@cut/parsers": "workspace:*",
+    "@cut/producer": "workspace:*",
+    "@cut/sdk": "workspace:*",
+    "@cut/studio-server": "workspace:*",
+    "chokidar": "^4.0.3",
+    "hono": "^4.13.16",
+    "puppeteer-core": "^25.10.0",
+    "yaml": "^2.9.0"
+  }
+}

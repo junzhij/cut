@@ -1,0 +1,20 @@
+{
+  "name": "@cut/mcp-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "cut-studio-mcp": "./dist/cli.js"
+  },
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/cli.ts --outdir dist --target bun",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cut/shared": "workspace:*"
+  }
+}
