@@ -1,7 +1,9 @@
 import {
+  isKnownStudioTool,
   isStudioReadOnlyTool,
   type StudioMcpClientWsMessage,
   type StudioMcpServerWsMessage,
+  type StudioMcpToolDefinition,
 } from "@cut/shared";
 import { usePlayerStore, type ModelContextTool } from "@cut/studio";
 import { useRehearsalStore } from "../stores/rehearsalStore";
@@ -87,10 +89,25 @@ function sendMessage(msg: StudioMcpClientWsMessage): void {
 
 function syncRegisteredToolsToServer(): void {
   if (!currentProjectId) return;
+  const toolDefinitions: StudioMcpToolDefinition[] = [];
+  for (const [name, tool] of registeredTools.entries()) {
+    if (isKnownStudioTool(name)) continue;
+    toolDefinitions.push({
+      name,
+      title: tool.title ?? name,
+      description: tool.description ?? `Custom Studio tool "${name}"`,
+      readOnly: tool.annotations?.readOnlyHint === true,
+      inputSchema:
+        tool.inputSchema && typeof tool.inputSchema === "object"
+          ? (tool.inputSchema as Record<string, unknown>)
+          : { type: "object", properties: {} },
+    });
+  }
   sendMessage({
     type: "register_tools",
     projectId: currentProjectId,
     tools: Array.from(registeredTools.keys()),
+    ...(toolDefinitions.length > 0 ? { toolDefinitions } : {}),
     compositionPath: currentCompositionPath,
   });
 }

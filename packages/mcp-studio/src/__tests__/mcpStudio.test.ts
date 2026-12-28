@@ -157,6 +157,61 @@ describe("createMcpStudioServer", () => {
       kind: "cancelled",
     });
   });
+
+  it("discovers and invokes dynamic custom tools via listTools while rejecting unknown tools", async () => {
+    const lines: string[] = [];
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const customTool = {
+      name: "cut_custom_ping",
+      title: "Custom Ping",
+      description: "Host-registered custom WebMCP tool",
+      readOnly: true,
+      inputSchema: { type: "object", properties: { echo: { type: "string" } } },
+    };
+
+    const server = createMcpStudioServer({
+      listTools: async () => [...STUDIO_TOOL_DEFINITIONS, customTool],
+      invokeTool: async (name, args) => {
+        calls.push({ name, args });
+        return { origin: "browser", result: { ok: true, echoed: args.echo }, durationMs: 2 };
+      },
+      writeLine: (line) => lines.push(line),
+      logError: () => {},
+    });
+
+    // Call dynamic custom tool even BEFORE calling tools/list (lazy discovery)
+    await server.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 20,
+        method: "tools/call",
+        params: { name: "cut_custom_ping", arguments: { echo: "hi" } },
+      }),
+    );
+    await server.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 21, method: "tools/list" }));
+    await server.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 22,
+        method: "tools/call",
+        params: { name: "not_registered_anywhere", arguments: {} },
+      }),
+    );
+
+    expect(calls).toEqual([{ name: "cut_custom_ping", args: { echo: "hi" } }]);
+    const callResp = JSON.parse(lines[0]!);
+    expect(callResp.result.isError).toBe(false);
+    expect(JSON.parse(callResp.result.content[0].text)).toEqual({ ok: true, echoed: "hi" });
+
+    const listResp = JSON.parse(lines[1]!);
+    expect(listResp.result.tools).toHaveLength(13);
+    expect(listResp.result.tools.some((t: { name: string }) => t.name === "cut_custom_ping")).toBe(
+      true,
+    );
+
+    const unknownResp = JSON.parse(lines[2]!);
+    expect(unknownResp.error.code).toBe(-32602);
+  });
 });
 
 describe("dist/cli.js stdio end-to-end", () => {
@@ -172,6 +227,20 @@ describe("dist/cli.js stdio end-to-end", () => {
       hostname: "127.0.0.1",
       async fetch(req) {
         const url = new URL(req.url);
+        if (req.method === "GET" && url.pathname.endsWith("/tools")) {
+          return Response.json({
+            tools: [
+              ...STUDIO_TOOL_DEFINITIONS,
+              {
+                name: "cut_custom_stdio",
+                title: "Custom Stdio Tool",
+                description: "Dynamic tool discovered over HTTP",
+                readOnly: true,
+                inputSchema: { type: "object", properties: {} },
+              },
+            ],
+          });
+        }
         const body = await req.json();
         receivedRequests.push({
           path: url.pathname,
@@ -234,7 +303,10 @@ describe("dist/cli.js stdio end-to-end", () => {
       expect(responses[0].id).toBe(1);
       expect(responses[0].result.serverInfo.name).toBe("cut-studio-mcp");
       expect(responses[1].id).toBe(2);
-      expect(responses[1].result.tools).toHaveLength(12);
+      expect(responses[1].result.tools).toHaveLength(13);
+      expect(
+        responses[1].result.tools.some((t: { name: string }) => t.name === "cut_custom_stdio"),
+      ).toBe(true);
       expect(responses[2].id).toBe(3);
       expect(responses[2].result.isError).toBe(false);
       expect(JSON.parse(responses[2].result.content[0].text)).toEqual({

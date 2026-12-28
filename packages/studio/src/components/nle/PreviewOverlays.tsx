@@ -58,7 +58,7 @@ export function PreviewOverlays({
 
   const { domEditSelection } = useDomEditSelectionContext();
 
-  if (blockPreview) {
+  if (blockPreview && (blockPreview.videoUrl || blockPreview.posterUrl)) {
     return (
       <>
         <TopologyLens iframeRef={previewIframeRef} activeCompositionPath={activeCompPath} />

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ProjectRecord } from "@cut/shared";
-import { useDockLayoutStore, type StudioHostHeaderState } from "@cut/studio";
+import {
+  PANEL_DEFINITIONS,
+  useDockLayoutStore,
+  type PanelId,
+  type StudioHostHeaderState,
+} from "@cut/studio";
 import {
   ArrowCounterClockwise,
   ArrowLeft,
@@ -96,6 +101,9 @@ export function WorkspaceHeader({
 
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const viewMenuRef = useRef<HTMLDivElement | null>(null);
+  const dockPanels = useDockLayoutStore((s) => s.panels);
+  const dockOpenPanels = useDockLayoutStore((s) => s.openPanels);
+  const toggleDockPanel = useDockLayoutStore((s) => s.togglePanel);
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
@@ -550,6 +558,50 @@ export function WorkspaceHeader({
                   </button>
                 ))}
               </div>
+
+              {dockPanels.length > 0 && (
+                <>
+                  <div className="h-px" style={{ background: "var(--cut-border)" }} />
+
+                  <div className="space-y-1">
+                    <div
+                      className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider cut-mono"
+                      style={{ color: "var(--cut-text-tertiary)" }}
+                    >
+                      Studio Panels
+                    </div>
+                    <div className="grid grid-cols-2 gap-0.5">
+                      {dockPanels.map((id: PanelId) => {
+                        const isOpen = dockOpenPanels.has(id);
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            data-testid={`dock-panel-toggle-${id}`}
+                            aria-pressed={isOpen}
+                            onClick={() => toggleDockPanel(id)}
+                            className="text-left px-2 py-1 rounded-md flex items-center justify-between gap-1 text-[11px] hover:opacity-90"
+                            style={{
+                              background: isOpen ? "var(--cut-surface2)" : "transparent",
+                              color: isOpen ? "var(--cut-heading)" : "var(--cut-text-secondary)",
+                            }}
+                          >
+                            <span className="truncate">{PANEL_DEFINITIONS[id].title}</span>
+                            {isOpen && (
+                              <Check
+                                size={10}
+                                weight="bold"
+                                className="shrink-0"
+                                style={{ color: "var(--cut-accent-green)" }}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="h-px" style={{ background: "var(--cut-border)" }} />
 

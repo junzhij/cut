@@ -12,6 +12,15 @@ export function createMcpRoutes(deps: McpRoutesDeps): Hono {
   const app = new Hono();
   const { mcpRouter, projectsRepo } = deps;
 
+  app.get("/internal/mcp/:projectId/tools", (c) => {
+    const projectId = decodeURIComponent(c.req.param("projectId"));
+    const project = projectsRepo.getById(projectId);
+    if (!project) {
+      return c.json({ ok: false, error: `Project not found: ${projectId}` }, 404);
+    }
+    return c.json({ tools: mcpRouter.listTools(projectId) }, 200);
+  });
+
   app.post("/internal/mcp/:projectId/invoke", async (c) => {
     const projectId = decodeURIComponent(c.req.param("projectId"));
     const project = projectsRepo.getById(projectId);

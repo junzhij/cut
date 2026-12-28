@@ -1,6 +1,6 @@
 ---
 name: hyperframes-registry
-description: About 450 ready-made HyperFrames blocks and components installed as editable source - transitions, overlays, titles, kinetic type, captions, charts, map overlays, 3D, camera moves. Use it before hand-building any named visual (CRT scanlines, glitch, film grain, a chart); also for hyperframes add and catalog.
+description: About 450 ready-made HyperFrames blocks and components installed as editable source - transitions, overlays, titles, kinetic type, captions, charts, map overlays, 3D, camera moves. Use it before hand-building any named visual (CRT scanlines, glitch, film grain, a chart); also for Cut Studio's offline Catalog.
 ---
 
 # Cut Offline Block & Component Registry
@@ -38,7 +38,7 @@ Starting from a verified block or component is faster and usually cleaner than w
 - **Component**: installs to `compositions/components/<name>.html`. Copy its markup, `<style>` and script into your scene, and follow its comment block if it hooks into your timeline. `references/wiring-components.md`.
 - Take the largest unit that fits, then edit it. Keep an installed item's ids prefixed as they are, so two items can't collide.
 - An item keeps its own variables; set them for one mount with `data-variable-values` on its host (`add --vars '{"title":"…"}'` writes that), and point its colour and font variables at your brand's.
-- Beat-synced blocks take hit times from `npx hyperframes beats --json`: the beat times minus the mount's `data-start`.
+- Beat-synced blocks take hit times from `beats/<audio>.json` (computed via `@cut/core` beat detection or local FFmpeg/onset analysis): the beat times minus the mount's `data-start`.
 - Install paths come from `hyperframes.json` (`references/install-locations.md`).
 
 ## Contributing

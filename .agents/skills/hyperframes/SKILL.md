@@ -25,7 +25,7 @@ Use Cut Studio's built-in linter (`POST /api/projects/:id/lint` or Studio's Lint
 8. Every `<audio>` has an `id` or it is left out of the mix. No `crossorigin` on media. Time the `<video>`, never its wrapper.
 9. Only the bundled fonts (`references/format.md`) resolve by name; any other family needs `@font-face` to a file in `assets/fonts/`.
 10. Asset paths: `assets/...` (no leading `/`), in sub-compositions too.
-11. Grades, grain, blur and vignettes on footage go through `npx hyperframes media-treatment` (`/media-use`), never CSS filters. A blur that only lasts through a transition may be a CSS filter on the wrapper (HDR renders drop it).
+11. Grades, grain, blur and vignettes on footage go through `@cut/core` media-treatment attributes (`/media-use`), never arbitrary CSS filters. A blur that only lasts through a transition may be a CSS filter on the wrapper (HDR renders drop it).
 12. A scene file puts its styles, markup and scripts inside `<template>` and styles its root as `#root`. Intended overflow or overlap: `data-layout-allow-overflow`, `data-layout-allow-overlap`.
 
 ## Keep it editable
@@ -65,6 +65,4 @@ Studio edits the tags you write.
 | Motion: eases, titles, cuts, punch-ins, speed, holds | `references/motion.md` |
 | Scenes, attributes, retiming, media, lint; GSAP, Lottie, 3D, canvas | `references/format.md`; `references/runtimes.md` |
 
-Decks: `/slideshow`. Remotion source: `/remotion-to-hyperframes`. Figma: `/figma`. Skills and the pinned CLI: `references/skill-lifecycle.md`.
-
-Community skills install on demand: `npx hyperframes skills check` lists them, `npx hyperframes skills update <name>` installs one.
+Decks: `/slideshow`. Remotion source: `/remotion-to-hyperframes`. Figma: `/figma`. Author custom domain skills with `/skill-creator` or Cut's **Skills Studio** (`Manage / + New`).

@@ -2,7 +2,7 @@ import {
   STUDIO_TOOL_DEFINITIONS,
   STUDIO_TOOL_NAMES,
   type McpInvokeResult,
-  type StudioToolName,
+  type StudioMcpToolDefinition,
 } from "@cut/shared";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
@@ -12,13 +12,16 @@ export const MCP_SERVER_INFO = {
 } as const;
 
 export type ToolInvoker = (
-  toolName: StudioToolName,
+  toolName: string,
   args: Record<string, unknown>,
   signal?: AbortSignal,
 ) => Promise<unknown>;
 
+export type ToolLister = () => Promise<readonly StudioMcpToolDefinition[]>;
+
 export interface McpStudioServerOptions {
   invokeTool: ToolInvoker;
+  listTools?: ToolLister;
   writeLine: (line: string) => void;
   logError?: (message: string) => void;
 }
@@ -61,13 +64,41 @@ function extractIsError(result: unknown): boolean {
   return false;
 }
 
+export function createHttpToolLister(
+  env: Record<string, string | undefined> = process.env,
+): ToolLister {
+  const baseUrl = (env.CUT_MCP_SERVER_URL ?? "").replace(/\/+$/, "");
+  const projectId = env.CUT_MCP_PROJECT_ID ?? "";
+  const secret = env.CUT_MCP_SECRET ?? "";
+
+  return async () => {
+    if (!baseUrl || !projectId) return STUDIO_TOOL_DEFINITIONS;
+    const endpoint = `${baseUrl}/internal/mcp/${encodeURIComponent(projectId)}/tools`;
+    const headers: Record<string, string> = {};
+    if (secret) {
+      headers["X-Cut-Mcp-Secret"] = secret;
+    }
+    try {
+      const response = await fetch(endpoint, { method: "GET", headers });
+      if (!response.ok) return STUDIO_TOOL_DEFINITIONS;
+      const parsed = (await response.json()) as { tools?: unknown };
+      if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
+        return parsed.tools as StudioMcpToolDefinition[];
+      }
+      return STUDIO_TOOL_DEFINITIONS;
+    } catch {
+      return STUDIO_TOOL_DEFINITIONS;
+    }
+  };
+}
+
 export function createHttpToolInvoker(env: Record<string, string | undefined> = process.env): ToolInvoker {
   const baseUrl = (env.CUT_MCP_SERVER_URL ?? "").replace(/\/+$/, "");
   const projectId = env.CUT_MCP_PROJECT_ID ?? "";
   const secret = env.CUT_MCP_SECRET ?? "";
 
   return async (
-    toolName: StudioToolName,
+    toolName: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ) => {
@@ -114,8 +145,30 @@ export function createHttpToolInvoker(env: Record<string, string | undefined> = 
 }
 
 export function createMcpStudioServer(options: McpStudioServerOptions) {
-  const { invokeTool, writeLine, logError = (msg) => process.stderr.write(`${msg}\n`) } = options;
+  const {
+    invokeTool,
+    listTools,
+    writeLine,
+    logError = (msg) => process.stderr.write(`${msg}\n`),
+  } = options;
   const inFlightControllers = new Map<string, AbortController>();
+  const dynamicToolNames = new Set<string>();
+
+  async function resolveToolDefinitions(): Promise<readonly StudioMcpToolDefinition[]> {
+    if (!listTools) return STUDIO_TOOL_DEFINITIONS;
+    try {
+      const defs = await listTools();
+      dynamicToolNames.clear();
+      for (const def of defs) {
+        if (def && typeof def.name === "string" && def.name.trim()) {
+          dynamicToolNames.add(def.name);
+        }
+      }
+      return defs.length > 0 ? defs : STUDIO_TOOL_DEFINITIONS;
+    } catch {
+      return STUDIO_TOOL_DEFINITIONS;
+    }
+  }
 
   function requestKey(id: string | number | null): string | null {
     if (id === null || id === undefined) return null;
@@ -207,7 +260,8 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
         }
 
         case "tools/list": {
-          const tools = STUDIO_TOOL_DEFINITIONS.map((t) => ({
+          const definitions = await resolveToolDefinitions();
+          const tools = definitions.map((t) => ({
             name: t.name,
             title: t.title,
             description: t.description,
@@ -227,7 +281,12 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
           }
 
           const toolName = params.name;
-          if (!VALID_TOOL_NAME_SET.has(toolName)) {
+          if (!VALID_TOOL_NAME_SET.has(toolName) && !dynamicToolNames.has(toolName)) {
+            if (listTools) {
+              await resolveToolDefinitions();
+            }
+          }
+          if (!VALID_TOOL_NAME_SET.has(toolName) && !dynamicToolNames.has(toolName)) {
             sendError(id, -32602, `Invalid params: Unknown tool '${toolName}'`);
             return;
           }
@@ -242,7 +301,7 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
           const key = requestKey(id);
           if (key) inFlightControllers.set(key, ac);
           try {
-            const rawResult = await invokeTool(toolName as StudioToolName, args, ac.signal);
+            const rawResult = await invokeTool(toolName, args, ac.signal);
             const unwrapped = unwrapMcpInvokeResult(rawResult);
             const isError = extractIsError(unwrapped);
             sendResult(id, {

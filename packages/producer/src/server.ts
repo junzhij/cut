@@ -1430,7 +1430,9 @@ export function startServer(options: ServerOptions = {}) {
   const auth = serverAuth(options, hostname, port);
   const app = createProducerApp({ ...options, authToken: auth.token });
 
-  const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
+  const server = serve(
+    { fetch: app.fetch, port, hostname, overrideGlobalObjects: false },
+    (info) => {
     const address = info.family === "IPv6" ? `[${info.address}]` : info.address;
     log.info(`Listening on http://${address}:${info.port}`);
     if (auth.generatedFile) {

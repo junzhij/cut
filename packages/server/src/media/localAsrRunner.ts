@@ -693,6 +693,9 @@ export async function runLocalAsrTranscription(
           `--decoder=${parakeetBundle!.decoderPath}`,
           `--joiner=${parakeetBundle!.joinerPath}`,
         );
+        if (/parakeet|nemo/i.test(`${parakeetBundle!.name} ${parakeetBundle!.dir}`)) {
+          args.push("--model-type=nemo_transducer");
+        }
       } else if (parakeetBundle!.singleModelPath) {
         args.push(`--paraformer=${parakeetBundle!.singleModelPath}`);
       }

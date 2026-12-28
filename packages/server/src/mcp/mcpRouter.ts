@@ -1,9 +1,11 @@
 import {
+  STUDIO_TOOL_DEFINITIONS,
   STUDIO_TOOL_NAMES,
   type McpBridgeStatus,
   type McpInvokeResult,
   type StudioMcpClientWsMessage,
   type StudioMcpServerWsMessage,
+  type StudioMcpToolDefinition,
 } from "@cut/shared";
 import type { ServerWebSocket } from "bun";
 import { randomUUID } from "node:crypto";
@@ -18,6 +20,7 @@ interface BrowserClient {
   ws: ServerWebSocket<CutWsData>;
   projectId: string;
   tools: string[];
+  toolDefinitions: StudioMcpToolDefinition[];
   compositionPath: string | null;
   selection: Record<string, unknown> | null;
   connectedAt: number;
@@ -57,6 +60,7 @@ export class McpRouter {
   private readonly browserTimeoutMs: number;
   private readonly rehearsalTimeoutMs: number;
   private readonly extraToolHandlers = new Map<string, ExtraMcpToolHandler>();
+  private readonly extraToolDefinitions = new Map<string, StudioMcpToolDefinition>();
   private readonly clientsByProject = new Map<string, BrowserClient[]>();
   private readonly pendingCalls = new Map<string, PendingBrowserCall>();
   private readonly lastToolCallByProject = new Map<string, number>();
@@ -79,12 +83,65 @@ export class McpRouter {
     }
   }
 
-  registerExtraToolHandler(toolName: string, handler: ExtraMcpToolHandler): void {
+  registerExtraToolHandler(
+    toolName: string,
+    handler: ExtraMcpToolHandler,
+    definition?: Partial<Omit<StudioMcpToolDefinition, "name">>,
+  ): void {
     this.extraToolHandlers.set(toolName, handler);
+    if (definition) {
+      this.extraToolDefinitions.set(toolName, {
+        name: toolName,
+        title: definition.title ?? toolName,
+        description: definition.description ?? `Custom MCP tool "${toolName}"`,
+        readOnly: definition.readOnly ?? false,
+        inputSchema: definition.inputSchema ?? { type: "object", properties: {} },
+      });
+    }
   }
 
   unregisterExtraToolHandler(toolName: string): boolean {
+    this.extraToolDefinitions.delete(toolName);
     return this.extraToolHandlers.delete(toolName);
+  }
+
+  listTools(projectId: string): StudioMcpToolDefinition[] {
+    const byName = new Map<string, StudioMcpToolDefinition>();
+    for (const def of STUDIO_TOOL_DEFINITIONS) {
+      byName.set(def.name, def);
+    }
+    for (const name of this.extraToolHandlers.keys()) {
+      if (byName.has(name)) continue;
+      byName.set(
+        name,
+        this.extraToolDefinitions.get(name) ?? {
+          name,
+          title: name,
+          description: `Custom Cut Studio MCP tool "${name}"`,
+          readOnly: false,
+          inputSchema: { type: "object", properties: {} },
+        },
+      );
+    }
+    for (const client of this.getOpenClients(projectId)) {
+      for (const def of client.toolDefinitions) {
+        if (!byName.has(def.name)) {
+          byName.set(def.name, def);
+        }
+      }
+      for (const name of client.tools) {
+        if (!byName.has(name)) {
+          byName.set(name, {
+            name,
+            title: name,
+            description: `Custom Cut Studio WebMCP tool "${name}"`,
+            readOnly: false,
+            inputSchema: { type: "object", properties: {} },
+          });
+        }
+      }
+    }
+    return Array.from(byName.values());
   }
 
   private async invokeHeadlessOrExtra(
@@ -168,6 +225,7 @@ export class McpRouter {
       ws,
       projectId,
       tools: [],
+      toolDefinitions: [],
       compositionPath: null,
       selection: null,
       connectedAt: Date.now(),
@@ -258,8 +316,15 @@ export class McpRouter {
       const tools = Array.isArray(parsed.tools)
         ? parsed.tools.filter((t): t is string => typeof t === "string")
         : [];
+      const defs = Array.isArray(parsed.toolDefinitions)
+        ? parsed.toolDefinitions.filter(
+            (d): d is StudioMcpToolDefinition =>
+              Boolean(d && typeof d === "object" && typeof d.name === "string" && d.name.trim()),
+          )
+        : [];
       if (client) {
         client.tools = tools;
+        client.toolDefinitions = defs;
         client.compositionPath =
           typeof parsed.compositionPath === "string" ? parsed.compositionPath : null;
       }

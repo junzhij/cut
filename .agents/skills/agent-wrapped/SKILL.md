@@ -59,18 +59,15 @@ The first build downloads the film's assets (about 8–10 MB) once and caches th
 ```sh
 # Set SURFACE to claude, codex, chatgpt or agent to match the source.
 node "$SKILL/scripts/build.mjs" "$PRIVATE/story.json" "$PROJECT" --surface "$SURFACE"
-cd "$PROJECT"
-npx hyperframes check --json
-npx hyperframes snapshot --review
 ```
+
+Open `$PROJECT` in Cut Studio, run the composition lint check (`POST /api/projects/:id/lint` or Studio's Lint button), and visually review key timestamps with `studio_seek` and `studio_frame`.
 
 For Claude, check that the build prints `agent-wrapped 3.0.0 · Claude orange film` and includes `compositions/oranges.html` and `compositions/guide.html`. A Claude project with `compositions/thread.html` comes from a stale build. Check the active installation with `node "$SKILL/scripts/build.mjs" --version` and use this skill folder's builder in a fresh project.
 
-Inspect the phone sheet, cuts, totals, hour chart, quote, memory swap and last poster. Check fallback fonts when needed. Address clipping and contrast findings. The standard composition is for full-screen phones. Reposition for a particular platform's overlays if requested. When revising a project, preserve manual changes. Use `npx hyperframes preview --background` to open the editor.
+Inspect the phone sheet, cuts, totals, hour chart, quote, memory swap and last poster. Check fallback fonts when needed. Address clipping and contrast findings. The standard composition is for full-screen phones. Reposition for a particular platform's overlays if requested. When revising a project, preserve manual changes directly in Cut Studio.
 
-```sh
-npx hyperframes render --fps 30 --quality delivery --output ../Agent-Wrapped.mp4
-```
+Export the final video via Cut Studio's unified top-bar **Export** button (or Studio's Renders panel) at 30 fps delivery quality.
 
 Verify rendered frames and duration, and measure audio. Return the local video, editable project and short scope note. For multiple cuts, offer a picker with each surface, source scope and play link. Use scripts/picker.py with a single folder of finished videos and a public manifest like references/picker.json. Example command follows.
 

@@ -948,7 +948,9 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
     // the co-located headless Chrome (the URL above is already localhost), so
     // it must not listen on 0.0.0.0 where an IDE's port auto-forward surfaces
     // it as a transient, breakage-prone "preview".
-    const server = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (info) => {
+    const server = serve(
+      { fetch: app.fetch, port, hostname: "127.0.0.1", overrideGlobalObjects: false },
+      (info) => {
       // An OS-picked port (0) must be one Chromium will load from; a caller-chosen one is theirs.
       const bound =
         port === 0 ? settleOnBrowserSafePort(server, "127.0.0.1") : Promise.resolve(info.port);

@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
-import { createHttpToolInvoker, createMcpStudioServer } from "./server.js";
+import { createHttpToolInvoker, createHttpToolLister, createMcpStudioServer } from "./server.js";
 
 function main(): void {
   const invokeTool = createHttpToolInvoker(process.env);
+  const listTools = createHttpToolLister(process.env);
   const server = createMcpStudioServer({
     invokeTool,
+    listTools,
     writeLine: (line) => {
       process.stdout.write(`${line}\n`);
     },

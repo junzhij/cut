@@ -112,6 +112,8 @@ interface UseAppHotkeysParams {
   activeCompPath?: string | null;
   /** Clicks still select and report; the preview cannot move, edit or delete anything. */
   readOnlyPreview: boolean;
+  /** Locks manual canvas + timeline destructive hotkeys (including undo/redo & timeline deletes) during AI edits. */
+  lockUserCanvasEdits?: boolean;
   /**
    * Force-reload the SDK session after undo/redo reverts the active comp file,
    * bypassing the self-write suppress window. Without this, the suppress window
@@ -153,6 +155,7 @@ export function useAppHotkeys({
   activeCompPath,
   forceReloadSdkSession,
   readOnlyPreview,
+  lockUserCanvasEdits = false,
 }: UseAppHotkeysParams) {
   const previewHistoryCleanupRef = useRef<(() => void) | null>(null);
 
@@ -230,6 +233,7 @@ export function useAppHotkeys({
     domEditSelectionRef,
     showToast,
     readOnlyPreview,
+    lockUserCanvasEdits,
   };
 
   // ── Keydown dispatch ──

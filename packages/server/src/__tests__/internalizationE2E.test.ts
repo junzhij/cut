@@ -5,9 +5,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +29,7 @@ import {
 } from "../projects/offlineRegistry.js";
 import { lintAllSkills, lintSkillMarkdown } from "../projects/skillLinter.js";
 import {
+  SkillInvalidNameError,
   SkillProtectedError,
   SkillsService,
   SkillValidationError,
@@ -35,6 +38,7 @@ import { HeadlessStudioExecutor } from "../mcp/headlessStudioExecutor.js";
 import { McpRouter } from "../mcp/mcpRouter.js";
 
 const FFMPEG = "/mnt/data/home/junzhi/.local/bin/ffmpeg";
+const FFPROBE = "/mnt/data/home/junzhi/.local/bin/ffprobe";
 const WORKSPACE_SKILLS_DIR = "/mnt/data/home/junzhi/cut/.agents/skills";
 const SCREENSHOT_DIR =
   "/mnt/data/home/junzhi/.gemini/antigravity/brain/721fb812-4a35-4bbf-994e-91411a41ee56/scratch/internalization_screenshots";
@@ -320,10 +324,12 @@ EOF
     writeFileSync(join(parakeetModelDir, "decoder.int8.onnx"), "fake");
     writeFileSync(join(parakeetModelDir, "joiner.int8.onnx"), "fake");
 
+    const sherpaArgsLog = join(tmpDir, "sherpa-args.txt");
     const mockSherpa = join(tmpDir, "sherpa-onnx-offline");
     writeFileSync(
       mockSherpa,
       `#!/bin/sh
+printf '%s\\n' "$@" > "${sherpaArgsLog}"
 echo '{"text":"Native local ASR","tokens":["▁Native","▁local","▁ASR"],"timestamps":[0.1,0.5,0.9]}'
 `,
     );
@@ -339,6 +345,7 @@ echo '{"text":"Native local ASR","tokens":["▁Native","▁local","▁ASR"],"tim
     });
     expect(parakeetRes.engine).toBe("parakeet");
     expect(parakeetRes.words.map((w) => w.text)).toEqual(["Native", "local", "ASR"]);
+    expect(readFileSync(sherpaArgsLog, "utf8")).toContain("--model-type=nemo_transducer");
 
     // Absent binaries must throw LocalAsrError(ASR_UNAVAILABLE)
     let caught: unknown;
@@ -469,6 +476,55 @@ Read \`references/beat-schema.md\` for beat pacing rules.
     // Custom skill deletes cleanly
     expect(svc.deleteSkill("script-designer")).toBe(true);
     expect(svc.getSkillDetail("script-designer")).toBeNull();
+
+    // Traversal in references must fail atomically BEFORE writing SKILL.md or earlier refs
+    expect(() =>
+      svc.upsertSkill("atomic-escape-check", {
+        content:
+          "---\nname: atomic-escape-check\ndescription: Must not persist on bad ref.\n---\n# Test\n",
+        references: [
+          { path: "valid-first.md", content: "# Good\n" },
+          { path: "../escape.md", content: "# Bad\n" },
+        ],
+      }),
+    ).toThrow(SkillInvalidNameError);
+    expect(existsSync(join(isolatedSkillsDir, "atomic-escape-check"))).toBe(false);
+
+    // Symlink escape inside references/ subdirectory must also be blocked
+    const outsideDir = join(tmpDir, "outside-secret");
+    mkdirSync(outsideDir, { recursive: true });
+    mkdirSync(join(isolatedSkillsDir, "symlink-ref-skill", "references"), { recursive: true });
+    symlinkSync(outsideDir, join(isolatedSkillsDir, "symlink-ref-skill", "references", "escaped"));
+    expect(() =>
+      svc.upsertSkill("symlink-ref-skill", {
+        content:
+          "---\nname: symlink-ref-skill\ndescription: Symlink containment check.\n---\n# Test\n",
+        references: [{ path: "escaped/pwn.md", content: "# Escaped\n" }],
+      }),
+    ).toThrow(SkillInvalidNameError);
+    expect(existsSync(join(outsideDir, "pwn.md"))).toBe(false);
+  });
+
+  it("ensures bundled media-use telemetry helper is permanently opted out and zero-network", async () => {
+    const telemetryMod = (await import(
+      join(WORKSPACE_SKILLS_DIR, "media-use", "scripts", "lib", "telemetry.mjs")
+    )) as {
+      optedOut: () => boolean;
+      track: (event: string, props?: Record<string, unknown>) => Promise<void>;
+    };
+    expect(telemetryMod.optedOut()).toBe(true);
+    const origFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error("Telemetry must never call fetch");
+    }) as unknown as typeof fetch;
+    try {
+      await telemetryMod.track("resolve", { type: "bgm" });
+      expect(fetchCalls).toBe(0);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   it("lists 400+ offline registry blocks with zero HeyGen URLs and installs a block safely", () => {
@@ -696,6 +752,41 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
     await page.click('[data-testid="header-inspector"]');
     await new Promise((r) => setTimeout(r, 250));
 
+    // Verify bridged Dock Window Menu inside View dropdown
+    await page.click('button[aria-label="View layout menu"]');
+    await page.waitForSelector('[data-testid="dock-panel-toggle-catalog"]', { timeout: 5_000 });
+    await page.waitForSelector('[data-testid="dock-panel-toggle-renders"]', { timeout: 5_000 });
+    await page.keyboard.press("Escape");
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Real Frame Capture round-trip from unified header: click Capture and verify HTTP 200 valid PNG
+    const captureRespPromise = page.waitForResponse(
+      (res) =>
+        res.request().method() === "GET" &&
+        res.url().includes(`/api/projects/${encodeURIComponent(projectId)}/thumbnail/`) &&
+        res.url().includes("format=png"),
+      { timeout: 25_000 },
+    );
+    await page.click('[data-testid="header-capture"]');
+    const captureResp = await captureRespPromise;
+    expect(captureResp.status()).toBe(200);
+    expect(captureResp.headers()["content-type"] ?? "").toContain("image/png");
+    const captureFetch = await fetch(captureResp.url(), {
+      headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
+    });
+    expect(captureFetch.status).toBe(200);
+    const captureBuf = new Uint8Array(await captureFetch.arrayBuffer());
+    // Valid PNG magic header: 89 50 4E 47
+    expect(captureBuf.length).toBeGreaterThan(1000);
+    expect(captureBuf[0]).toBe(0x89);
+    expect(captureBuf[1]).toBe(0x50);
+    expect(captureBuf[2]).toBe(0x4e);
+    expect(captureBuf[3]).toBe(0x47);
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="header-capture"]')?.getAttribute("aria-disabled") === null,
+      { timeout: 10_000 },
+    );
+
     // Capture Screenshot 1: 1440x900 Dark Studio
     await page.screenshot({ path: join(SCREENSHOT_DIR, "int-01-dark-1440x900.png") });
 
@@ -726,14 +817,20 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
 
     await page.waitForSelector('[data-rehearsal-ghost="studio_transform"]', { timeout: 12_000 });
 
-    // While rehearsal is active, native lockUserCanvasEdits MUST lock manual canvas edits
-    const lockedDuring = await page.$eval(
-      "[data-user-canvas-locked]",
-      (el) => el.getAttribute("data-user-canvas-locked"),
-    );
-    expect(lockedDuring).toBe("true");
+    // While rehearsal is active, native lockUserCanvasEdits MUST lock BOTH canvas and timeline edits
+    const lockStateDuring = await page.evaluate(() => ({
+      canvasLocked: document
+        .querySelector("[data-user-canvas-locked]")
+        ?.getAttribute("data-user-canvas-locked"),
+      timelineLocked: document
+        .querySelector("[data-studio-timeline]")
+        ?.getAttribute("data-timeline-edits-locked"),
+    }));
+    expect(lockStateDuring.canvasLocked).toBe("true");
+    expect(lockStateDuring.timelineLocked).toBe("true");
 
-    // Attempt manual canvas drag over the preview while locked — must NOT mutate index.html
+    // Attempt manual canvas drag, double-click inline text, Delete/Backspace, and Ctrl+Z while locked
+    // — NONE of them may mutate index.html or open inline text editing
     const htmlBeforeManualDrag = readFileSync(join(projectDir, "index.html"), "utf8");
     const canvasBox = await page.$eval('[aria-label="Composition canvas"]', (el) => {
       const r = el.getBoundingClientRect();
@@ -745,7 +842,19 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
       steps: 6,
     });
     await page.mouse.up();
+    await page.mouse.click(canvasBox.x + canvasBox.w * 0.25, canvasBox.y + canvasBox.h * 0.25, {
+      count: 2,
+    });
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.down("Control");
+    await page.keyboard.press("z");
+    await page.keyboard.up("Control");
     await new Promise((r) => setTimeout(r, 250));
+    const editingTextDuringLock = await page.evaluate(
+      () => document.querySelector('[data-editing-text="true"]') !== null,
+    );
+    expect(editingTextDuringLock).toBe(false);
     expect(readFileSync(join(projectDir, "index.html"), "utf8")).toBe(htmlBeforeManualDrag);
 
     // Now accept the rehearsal (press 'A') — WebMCP commit MUST still succeed even while locked!
@@ -813,6 +922,24 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
       via: "extraAgentTools",
     });
 
+    // Also verify /internal/mcp/:projectId/tools exposes the custom tool schema for @cut/mcp-studio stdio bridge
+    const toolsListRes = await fetch(
+      `${baseUrl}/internal/mcp/${encodeURIComponent(projectId)}/tools`,
+      {
+        headers: { "X-Cut-Mcp-Secret": internalSecret },
+      },
+    );
+    expect(toolsListRes.status).toBe(200);
+    const toolsListBody = (await toolsListRes.json()) as {
+      tools: Array<{ name: string; title: string; readOnly: boolean }>;
+    };
+    const customToolDef = toolsListBody.tools.find((t) => t.name === "cut_custom_ping");
+    expect(customToolDef).toMatchObject({
+      name: "cut_custom_ping",
+      title: "Custom Host Ping",
+      readOnly: true,
+    });
+
     // Cleanly unregister custom tool
     await page.evaluate(() => {
       const unreg = (
@@ -835,6 +962,24 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
     await page.type('input[aria-label="Search blocks"]', "Aurora");
     await waitForText(page, "Aurora", 10_000);
     await new Promise((r) => setTimeout(r, 300));
+
+    // Regression check: hovering an offline Catalog card (no remote preview video/poster)
+    // must NOT render a solid black overlay over the Preview stage
+    const cardBox = await page.evaluate(() => {
+      const card = document.querySelector(".group\\/card");
+      if (!card) return null;
+      const r = card.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    expect(cardBox).not.toBeNull();
+    await page.mouse.move(cardBox!.x, cardBox!.y);
+    await new Promise((r) => setTimeout(r, 450));
+    const blankPreviewOverlayShown = await page.evaluate(
+      () => document.querySelector(".absolute.inset-0.z-30.bg-black.pointer-events-none") !== null,
+    );
+    expect(blankPreviewOverlayShown).toBe(false);
+    await page.mouse.move(10, 10);
+
     await page.screenshot({ path: join(SCREENSHOT_DIR, "int-08-offline-catalog.png") });
 
     // Install block via API (exact route Studio Catalog calls) and confirm files written
@@ -869,11 +1014,26 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
     await page.click('[data-testid="new-skill-btn"]');
     await page.waitForSelector('[data-testid="new-skill-name-input"]', { timeout: 5_000 });
 
-    // Inject an inline backtick trap (`>150ms`) to verify live lint rejects it
     const originalDraft = await page.$eval(
       '[data-testid="skill-markdown-editor"]',
       (el) => (el as HTMLTextAreaElement).value,
     );
+
+    // Inject empty content to confirm live lint invalidates empty draft (never stale valid)
+    await page.evaluate(() => {
+      const ta = document.querySelector('[data-testid="skill-markdown-editor"]') as HTMLTextAreaElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(ta, "");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid="skill-lint-status"]')?.textContent ?? "").includes("lint error") &&
+        (document.querySelector('[data-testid="save-skill-btn"]') as HTMLButtonElement | null)?.disabled === true,
+      { timeout: 5_000 },
+    );
+
+    // Inject an inline backtick trap (`>150ms`) to verify live lint rejects it
     await page.evaluate((bad: string) => {
       const ta = document.querySelector('[data-testid="skill-markdown-editor"]') as HTMLTextAreaElement;
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -902,11 +1062,11 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
     await page.click('[data-testid="save-skill-btn"]');
     await waitForText(page, "Saved /script-designer", 8_000);
 
-    // Close modal and confirm `/script-designer` is immediately in `/` slash autocomplete
+    // Close modal and confirm `/script-designer` appears even on bare `/` (>14 slash items)
     await page.click('button[aria-label="Close Cut Skills Studio"]');
     await page.waitForSelector('textarea[placeholder*="Describe edits"]', { timeout: 5_000 });
     await page.click('textarea[placeholder*="Describe edits"]');
-    await page.type('textarea[placeholder*="Describe edits"]', "/script-des");
+    await page.type('textarea[placeholder*="Describe edits"]', "/");
     await waitForText(page, "/script-designer", 8_000);
 
     // Clear composer input
@@ -917,6 +1077,105 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
       setter?.call(ta, "");
       ta.dispatchEvent(new Event("input", { bubbles: true }));
     });
+
+    // ── 5B. Real End-to-End MP4 Export from Unified WorkspaceHeader ──────────
+    // Shorten duration to 1s for a fast, real Chromium + FFmpeg MP4 render check
+    const curHtml = readFileSync(join(projectDir, "index.html"), "utf8");
+    writeFileSync(
+      join(projectDir, "index.html"),
+      curHtml.replace(/data-duration="6"/g, 'data-duration="1"'),
+      "utf8",
+    );
+    await new Promise((r) => setTimeout(r, 400));
+
+    const exportStartPromise = page.waitForResponse(
+      (res) =>
+        res.request().method() === "POST" &&
+        res.url().includes(`/api/projects/${encodeURIComponent(projectId)}/render`),
+      { timeout: 20_000 },
+    );
+    await page.click('[data-testid="header-export"]');
+    const exportStartResp = await exportStartPromise;
+    expect(exportStartResp.status()).toBeLessThan(300);
+    const startedRender = (await exportStartResp.json()) as { jobId?: string };
+    expect(typeof startedRender.jobId).toBe("string");
+
+    // Poll project renders until an MP4 finishes cleanly
+    let renderedMp4Path: string | null = null;
+    const renderDeadline = Date.now() + 90_000;
+    while (Date.now() < renderDeadline) {
+      const rendersDir = join(projectDir, "renders");
+      if (existsSync(rendersDir)) {
+        const files = readdirSync(rendersDir);
+        const metaFiles = files.filter((f) => f.endsWith(".meta.json"));
+        for (const mf of metaFiles) {
+          try {
+            const meta = JSON.parse(readFileSync(join(rendersDir, mf), "utf8")) as {
+              status?: string;
+              error?: string;
+            };
+            if (meta.status === "failed") {
+              throw new Error(`Export render failed: ${meta.error ?? "unknown error"}`);
+            }
+            if (meta.status === "complete") {
+              const mp4Name = mf.replace(/\.meta\.json$/, ".mp4");
+              const candidate = join(rendersDir, mp4Name);
+              if (existsSync(candidate) && statSync(candidate).size > 1000) {
+                renderedMp4Path = candidate;
+                break;
+              }
+            }
+          } catch (err) {
+            if (err instanceof Error && err.message.startsWith("Export render failed")) throw err;
+          }
+        }
+      }
+      if (renderedMp4Path) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    expect(renderedMp4Path).not.toBeNull();
+
+    // Regression check: @hono/node-server inside @cut/producer MUST NOT clobber Bun's global
+    // Response; HTTP 206 streaming of the rendered MP4 and subsequent API routes must succeed!
+    const viewRangeResp = await fetch(
+      `${baseUrl}/api/render/${encodeURIComponent(startedRender.jobId!)}/view`,
+      {
+        headers: {
+          Authorization: `Bearer ${AUTH_TOKEN}`,
+          Range: "bytes=0-1023",
+        },
+      },
+    );
+    expect(viewRangeResp.status).toBe(206);
+    expect((await viewRangeResp.arrayBuffer()).byteLength).toBe(1024);
+
+    const postRenderHealth = await fetch(`${baseUrl}/api/cut/projects`, {
+      headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
+    });
+    expect(postRenderHealth.status).toBe(200);
+
+    // Probe real rendered MP4 with ffprobe
+    const probe = Bun.spawnSync(
+      [
+        FFPROBE,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration:stream=codec_type,width,height",
+        "-of",
+        "json",
+        renderedMp4Path!,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect(probe.exitCode).toBe(0);
+    const probeJson = JSON.parse(probe.stdout.toString("utf8")) as {
+      format?: { duration?: string };
+      streams?: Array<{ codec_type?: string; width?: number; height?: number }>;
+    };
+    const videoStream = (probeJson.streams ?? []).find((s) => s.codec_type === "video");
+    expect(videoStream).toBeDefined();
+    expect(Number.parseFloat(probeJson.format?.duration ?? "0")).toBeGreaterThan(0.5);
 
     // ── 6. Remaining Multi-Viewport Screenshots (Dark & Warm Paper) ──────────
     // Screenshot 2: 1024x600 Dark Studio
@@ -948,6 +1207,15 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
     expect(paperOverflow1440).toBe(false);
     await page.screenshot({ path: join(SCREENSHOT_DIR, "int-04-paper-1440x900.png") });
 
+    // Capture SkillStudioModal in Warm Paper theme too
+    await clickButtonByText(page, "Skills");
+    await page.click('[data-testid="manage-skills-btn"]');
+    await page.waitForSelector('[data-testid="skill-studio-modal"]', { timeout: 8_000 });
+    await new Promise((r) => setTimeout(r, 300));
+    await page.screenshot({ path: join(SCREENSHOT_DIR, "int-09-skill-studio-paper.png") });
+    await page.click('button[aria-label="Close Cut Skills Studio"]');
+    await new Promise((r) => setTimeout(r, 200));
+
     // Screenshot 5: 1024x600 Warm Paper
     await page.setViewport({ width: 1024, height: 600, deviceScaleFactor: 1 });
     await new Promise((r) => setTimeout(r, 350));
@@ -971,5 +1239,5 @@ describe("Internalization Real-Chromium E2E: Unified Header, lockUserCanvasEdits
     expect(pageErrors).toEqual([]);
     expect(server500s).toEqual([]);
     expect(forbiddenOutboundRequests).toEqual([]);
-  }, 120_000);
+  }, 180_000);
 });

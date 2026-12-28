@@ -305,6 +305,7 @@ export function StudioApp({
     forceReloadSdkSession: sdkHandle.forceReload,
     onToggleRecording: () => handleToggleRecordingRef.current("keyboard"),
     readOnlyPreview: userCanvasLocked,
+    lockUserCanvasEdits,
   });
   const domEditSessionResult = useDomEditSession({
     projectId,

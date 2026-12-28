@@ -33,7 +33,7 @@ export { useCompositionStack } from "./components/nle/useCompositionStack";
 export { Dock } from "./components/dock/Dock";
 export { useDockLayoutStore } from "./components/dock/dockLayoutStore";
 export type { DockController } from "./components/dock/dockLayoutStore";
-export type { PanelId } from "./components/dock/panelRegistry";
+export { PANEL_DEFINITIONS, type PanelId } from "./components/dock/panelRegistry";
 
 // Player (preview, timeline, playback controls)
 export {

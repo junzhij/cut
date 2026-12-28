@@ -272,7 +272,7 @@ export function RichComposer() {
           item.label.toLowerCase().includes(q) ||
           item.detail.toLowerCase().includes(q),
       )
-      .slice(0, 14);
+      .slice(0, 30);
   }, [triggerMatch, liveLayers, projectFiles, projects, projectId, skills]);
 
   useEffect(() => {

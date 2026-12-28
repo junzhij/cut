@@ -79,15 +79,21 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
     null,
   );
 
-  // Close on Escape
+  // Close on Escape (cancel inline reference prompt first before closing modal)
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (newRefPromptOpen) {
+        e.preventDefault();
+        setNewRefPromptOpen(false);
+        return;
+      }
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, newRefPromptOpen]);
 
   const loadSkillDetail = useCallback(async (name: string) => {
     setLoadingDetail(true);
@@ -124,16 +130,35 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
 
   // Debounced live lint validation against POST /api/skills/lint
   useEffect(() => {
-    if (!open || !draftContent.trim()) return;
+    if (!open) return;
+    if (!draftContent.trim()) {
+      setLinting(false);
+      setLintValid(false);
+      setLintIssues([
+        { line: 1, severity: "error", message: "SKILL.md content must be non-empty." },
+      ]);
+      return;
+    }
     let cancelled = false;
     setLinting(true);
     const timer = window.setTimeout(() => {
       void api
         .lintSkill(draftContent)
-        .then(({ report }) => {
+        .then(({ report, frontmatter }) => {
           if (cancelled) return;
-          setLintValid(report.valid);
-          setLintIssues(report.issues);
+          const issues = [...report.issues];
+          const targetName = isCreatingNew ? newSkillName.trim() : selectedName;
+          const fmName =
+            typeof frontmatter?.name === "string" ? frontmatter.name.trim() : "";
+          if (targetName && fmName && fmName !== targetName) {
+            issues.push({
+              line: 1,
+              severity: "error",
+              message: `Frontmatter name "${fmName}" must match target skill name "${targetName}".`,
+            });
+          }
+          setLintValid(issues.every((i) => i.severity !== "error"));
+          setLintIssues(issues);
         })
         .catch(() => {
           // keep previous lint state
@@ -146,7 +171,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, draftContent]);
+  }, [open, draftContent, isCreatingNew, newSkillName, selectedName]);
 
   const filteredSkills = useMemo(() => {
     const q = search.trim().toLowerCase();

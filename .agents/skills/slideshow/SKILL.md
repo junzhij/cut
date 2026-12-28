@@ -1,6 +1,6 @@
 ---
 name: slideshow
-description: Build a HyperFrames slideshow to present live - slides, fragment reveals, branching hotspots and presenter mode with speaker notes, served by `hyperframes present` - or turn an existing page into one. Use when the person wants a deck or presentation rather than a rendered video.
+description: Build a HyperFrames slideshow to present live - slides, fragment reveals, branching hotspots and presenter mode with speaker notes in Cut Studio - or turn an existing page into one. Use when the person wants a deck or presentation rather than a rendered video.
 ---
 
 # Cut Studio Slideshow
@@ -54,7 +54,7 @@ A slideshow is a normal composition (the `/hyperframes` contract applies) plus o
 
 - **Never render a deck to MP4**: a video export flattens interactive slide navigation. For still verification, inspect each slide via `studio_seek` + `studio_frame`.
 - Run Cut Studio's composition lint check until clean: every `sceneId` must resolve, every hotspot `target` must exist, fragments must sit inside their slide, and main-line slides must not overlap.
-- Serve it with `npx hyperframes present <project-dir>` and hand over the URL it prints: "Click Present, or press P, to open the audience tab."
+- Preview and present directly inside Cut Studio (the Slideshow panel activates automatically when `<script type="application/hyperframes-slideshow+json">` is detected, or open the standalone deck page and press `P` for Presenter mode).
 - The project's root `index.html` should open as a working deck: `<hyperframes-slideshow>` around `<hyperframes-player src="…">`, with the raw composition in a subfolder if needed. The component owns Present (P), Prev/Next, the counter, global mute, fullscreen, swipe, hotspots, presenter notes (editable, kept per deck) and stopping media on slide exit. Don't build your own versions of any of these.
 - Screen sharing: in Google Meet share the audience **tab**, which keeps rendering in the background. In Zoom drag the audience tab into its own window and share that; a fully covered window freezes.
 - A deck opened from the bare player bundle without `present` needs workarounds: `references/standalone-harness.md`.

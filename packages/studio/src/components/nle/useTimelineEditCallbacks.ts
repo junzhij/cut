@@ -75,6 +75,8 @@ export interface TimelineEditCallbackDeps {
     ) => Promise<TimelineEditOutcome | void>;
     setMany?: TimelineEditCallbacks["onSetElementsAttributeQuiet"];
   };
+  /** Locks manual timeline & keyframe mutations during active AI turns/rehearsals. */
+  lockEdits?: boolean;
 }
 
 interface TimelineKeyframeTargetAnimation {
@@ -142,6 +144,7 @@ export function useTimelineEditCallbacks({
   handleTimelineElementDeleteOnly,
   handleGroupClips,
   setElementFxAttribute,
+  lockEdits = false,
 }: TimelineEditCallbackDeps): TimelineEditCallbacks {
   const { projectId, activeCompPath } = useStudioShellContext();
   const { domEditSelection, selectedGsapAnimations } = useDomEditSelectionContext();
@@ -217,8 +220,14 @@ export function useTimelineEditCallbacks({
     [handleGsapRemoveKeyframe],
   );
 
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    if (lockEdits) {
+      return {
+        onBlockedEditAttempt: handleBlockedTimelineEdit,
+        onMoveKeyframe: async () => false,
+      };
+    }
+    return {
       onMoveElement: handleTimelineElementMove,
       onMoveElements: handleTimelineElementsMove,
       onResizeElement: handleTimelineElementResize,
@@ -426,9 +435,11 @@ export function useTimelineEditCallbacks({
           selection,
         );
       },
-    }),
+    };
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
+      lockEdits,
       handleTimelineElementMove,
       handleTimelineElementsMove,
       handleTimelineElementResize,

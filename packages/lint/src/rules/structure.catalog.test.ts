@@ -25,7 +25,7 @@ describe("structure rules on the shipped catalog and skills", () => {
   it("report nothing for any registry item or skill example", async () => {
     const files = [
       ...htmlFiles(join(REPO_ROOT, "registry")),
-      ...htmlFiles(join(REPO_ROOT, "skills")),
+      ...htmlFiles(join(REPO_ROOT, ".agents", "skills")),
     ];
     const hits: string[] = [];
     let roots = 0;

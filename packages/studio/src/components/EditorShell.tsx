@@ -183,6 +183,7 @@ export const EditorShell = memo(function EditorShell({
     handleFreezeFrame,
     handleLinkEdit,
     handleTimelineElementDeleteOnly,
+    lockEdits: lockUserCanvasEdits,
   });
 
   const userCanvasLocked = readOnlyPreview || lockUserCanvasEdits;
@@ -234,6 +235,7 @@ export const EditorShell = memo(function EditorShell({
               canPasteClip={canPasteClip}
               clipMenuItems={clipMenuItems}
               splitShortcut={splitShortcut}
+              lockUserCanvasEdits={lockUserCanvasEdits}
               extraAgentTools={extraAgentTools}
               previewOverlay={
                 <PreviewOverlays
@@ -280,6 +282,7 @@ interface EditorShellBodyProps {
   canPasteClip: () => boolean;
   clipMenuItems?: TimelineProps["clipMenuItems"];
   splitShortcut?: TimelineProps["splitShortcut"];
+  lockUserCanvasEdits?: boolean;
   extraAgentTools?: ExtraAgentToolsInput;
 }
 
@@ -303,6 +306,7 @@ function EditorShellBody({
   canPasteClip,
   clipMenuItems,
   splitShortcut,
+  lockUserCanvasEdits = false,
   extraAgentTools,
 }: EditorShellBodyProps) {
   const { updateCompositionStack, containerRef } = useNLEContext();
@@ -341,6 +345,7 @@ function EditorShellBody({
           <TimelinePane
             timelineToolbar={timelineToolbar}
             renderClipContent={renderClipContent}
+            lockEdits={lockUserCanvasEdits}
             onFileDrop={onFileDrop}
             onAssetDrop={onAssetDrop}
             onBlockDrop={onBlockDrop}

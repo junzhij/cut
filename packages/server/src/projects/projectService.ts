@@ -171,8 +171,6 @@ function buildStarterHyperframesJson(): string {
   return (
     JSON.stringify(
       {
-        $schema: "https://hyperframes.heygen.com/schema/hyperframes.json",
-        registry: "https://hyperframes.heygen.com/r",
         paths: {
           blocks: "compositions",
           components: "compositions/components",

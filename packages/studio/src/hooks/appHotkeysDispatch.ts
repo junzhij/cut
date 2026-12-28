@@ -54,6 +54,8 @@ export interface HotkeyCallbacks extends LinkShortcutCallbacks {
   domEditSelectionRef: React.MutableRefObject<DomEditSelection | null>;
   showToast: (message: string, tone?: "error" | "info") => void;
   readOnlyPreview: boolean;
+  /** Locks all manual canvas & timeline destructive hotkeys (including undo/redo & timeline deletes) during active AI turns. */
+  lockUserCanvasEdits?: boolean;
 }
 
 function timelineOwnsKey(event: KeyboardEvent): boolean {
@@ -110,7 +112,10 @@ function dispatchClipboardKey(event: KeyboardEvent, cb: HotkeyCallbacks): boolea
     }
     return true;
   }
-  if (cb.readOnlyPreview && cb.domEditSelectionRef.current !== null && !timelineOwnsKey(event)) {
+  if (
+    cb.lockUserCanvasEdits ||
+    (cb.readOnlyPreview && cb.domEditSelectionRef.current !== null && !timelineOwnsKey(event))
+  ) {
     event.preventDefault();
     return true;
   }
@@ -145,10 +150,12 @@ export function dispatchModifierKey(
     const handled = handleUndoRedoKey(
       event,
       () => {
+        if (cb.lockUserCanvasEdits) return;
         trackStudioEvent("keyboard_shortcut", { action: "undo" });
         void cb.handleUndo();
       },
       () => {
+        if (cb.lockUserCanvasEdits) return;
         trackStudioEvent("keyboard_shortcut", { action: "redo" });
         void cb.handleRedo();
       },
@@ -258,6 +265,10 @@ export function dispatchPlainKey(event: KeyboardEvent, _key: string, cb: HotkeyC
   }
 
   if (matchesKey(event, "deleteSelected") || matchesKey(event, "deleteSelectedAlt")) {
+    if (cb.lockUserCanvasEdits) {
+      event.preventDefault();
+      return;
+    }
     if (usePlayerStore.getState().selectedKeyframes.size > 0) {
       cb.onDeleteSelectedKeyframes();
       usePlayerStore.getState().clearSelectedKeyframes();
@@ -303,6 +314,7 @@ export function dispatchPlainKey(event: KeyboardEvent, _key: string, cb: HotkeyC
 
   if (matchesKey(event, "record") && cb.onToggleRecording) {
     event.preventDefault();
+    if (cb.lockUserCanvasEdits || cb.readOnlyPreview) return;
     cb.onToggleRecording();
   }
 }

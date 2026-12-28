@@ -227,7 +227,9 @@ export function createFileServer(options: FileServerOptions): Promise<FileServer
   });
 
   return new Promise((resolve) => {
-    const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
+    const server = serve(
+      { fetch: app.fetch, port, hostname, overrideGlobalObjects: false },
+      (info) => {
       const actualPort = info.port;
       listeningPort = actualPort;
       const url = `http://localhost:${actualPort}`;

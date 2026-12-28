@@ -48,6 +48,8 @@ export interface TimelinePaneProps {
   canPasteClip?: () => boolean;
   clipMenuItems?: TimelineProps["clipMenuItems"];
   splitShortcut?: TimelineProps["splitShortcut"];
+  /** Locks manual timeline pointer edits & drops while an AI turn/rehearsal is active. */
+  lockEdits?: boolean;
 }
 
 export function TimelinePane({
@@ -69,6 +71,7 @@ export function TimelinePane({
   canPasteClip,
   clipMenuItems,
   splitShortcut,
+  lockEdits = false,
 }: TimelinePaneProps) {
   const {
     seek,
@@ -87,6 +90,7 @@ export function TimelinePane({
     <div
       className="relative flex h-full flex-col"
       data-studio-timeline="true"
+      data-timeline-edits-locked={lockEdits ? "true" : "false"}
       aria-disabled={timelineDisabled || undefined}
     >
       <div
@@ -107,24 +111,24 @@ export function TimelinePane({
               onSeek={seek}
               onDrillDown={handleDrillDown}
               renderClipContent={renderClipContent}
-              onFileDrop={onFileDrop}
-              onDeleteElement={onDeleteElement}
-              onAssetDrop={onAssetDrop}
-              onBlockDrop={onBlockDrop}
-              onCompositionDrop={onCompositionDrop}
-              onMoveElement={onMoveElement}
-              onMoveElements={onMoveElements}
-              onResizeElement={onResizeElement}
-              onResizeElements={onResizeElements}
+              onFileDrop={lockEdits ? undefined : onFileDrop}
+              onDeleteElement={lockEdits ? undefined : onDeleteElement}
+              onAssetDrop={lockEdits ? undefined : onAssetDrop}
+              onBlockDrop={lockEdits ? undefined : onBlockDrop}
+              onCompositionDrop={lockEdits ? undefined : onCompositionDrop}
+              onMoveElement={lockEdits ? undefined : onMoveElement}
+              onMoveElements={lockEdits ? undefined : onMoveElements}
+              onResizeElement={lockEdits ? undefined : onResizeElement}
+              onResizeElements={lockEdits ? undefined : onResizeElements}
               onBlockedEditAttempt={onBlockedEditAttempt}
-              onSplitElement={onSplitElement}
+              onSplitElement={lockEdits ? undefined : onSplitElement}
               onSelectElement={onSelectTimelineElement}
               onRangeSelect={onRangeSelect}
               onCopyClip={onCopyClip}
-              onPasteClip={onPasteClip}
-              onDuplicateClip={onDuplicateClip}
-              canPasteClip={canPasteClip}
-              clipMenuItems={clipMenuItems}
+              onPasteClip={lockEdits ? undefined : onPasteClip}
+              onDuplicateClip={lockEdits ? undefined : onDuplicateClip}
+              canPasteClip={lockEdits ? () => false : canPasteClip}
+              clipMenuItems={lockEdits ? undefined : clipMenuItems}
               splitShortcut={splitShortcut}
             />
           </div>

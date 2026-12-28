@@ -303,7 +303,9 @@ function BlockCard({
   const handleEnter = useCallback(() => {
     hoverTimer.current = setTimeout(() => {
       setHovered(true);
-      onPreview?.({ videoUrl, posterUrl, title });
+      if (videoUrl || posterUrl) {
+        onPreview?.({ videoUrl, posterUrl, title });
+      }
     }, 300);
   }, [onPreview, videoUrl, posterUrl, title]);
 

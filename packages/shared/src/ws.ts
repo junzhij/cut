@@ -1,5 +1,5 @@
 import type { AgentStreamEvent, PermissionDecision, QueuedTurnItem } from "./agent.js";
-import type { McpBridgeStatus, ToolRehearsalMode } from "./mcp.js";
+import type { McpBridgeStatus, StudioMcpToolDefinition, ToolRehearsalMode } from "./mcp.js";
 
 // Session WebSocket (/ws/session/:sessionId)
 export type SessionServerWsMessage =
@@ -17,7 +17,13 @@ export type SessionClientWsMessage =
 
 // Studio WebMCP Bridge WebSocket (/ws/studio-mcp/:projectId)
 export type StudioMcpClientWsMessage =
-  | { type: "register_tools"; projectId: string; tools: string[]; compositionPath?: string | null }
+  | {
+      type: "register_tools";
+      projectId: string;
+      tools: string[];
+      toolDefinitions?: StudioMcpToolDefinition[];
+      compositionPath?: string | null;
+    }
   | {
       type: "tool_rehearsing";
       callId: string;

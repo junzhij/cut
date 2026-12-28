@@ -285,23 +285,58 @@ export class SkillsService {
       );
     }
 
+    // Pre-validate every reference path and ensure no symlink escape BEFORE writing any file
+    const validatedRefs: Array<{ rel: string; content: string }> = [];
+    if (Array.isArray(input.references)) {
+      const refsRoot = resolve(skillDir, "references");
+      for (const ref of input.references) {
+        if (!ref || typeof ref.path !== "string" || typeof ref.content !== "string") {
+          throw new SkillInvalidNameError("Each reference must include string path and content.");
+        }
+        const rel = normalizeReferencePath(ref.path);
+        const absRef = resolve(refsRoot, rel);
+        if (!absRef.startsWith(refsRoot + sep)) {
+          throw new SkillInvalidNameError(`Reference path escapes references/: "${ref.path}"`);
+        }
+        // Check any existing parent directories inside references/ against symlink escape
+        if (existsSync(refsRoot)) {
+          const refsReal = realpathSync(refsRoot);
+          if (!refsReal.startsWith(realpathSync(this.skillsDir) + sep)) {
+            throw new SkillInvalidNameError(`references/ symlink escapes skills directory.`);
+          }
+          let probe = dirname(absRef);
+          while (probe.startsWith(refsRoot) && probe !== refsRoot) {
+            if (existsSync(probe)) {
+              const probeReal = realpathSync(probe);
+              if (probeReal !== refsReal && !probeReal.startsWith(refsReal + sep)) {
+                throw new SkillInvalidNameError(
+                  `Reference directory symlink escapes references/: "${ref.path}"`,
+                );
+              }
+              break;
+            }
+            probe = dirname(probe);
+          }
+        }
+        validatedRefs.push({
+          rel,
+          content: ref.content.endsWith("\n") ? ref.content : `${ref.content}\n`,
+        });
+      }
+    }
+
     mkdirSync(skillDir, { recursive: true });
     const skillMdPath = join(skillDir, "SKILL.md");
     const normalizedContent = input.content.endsWith("\n") ? input.content : `${input.content}\n`;
     writeFileAtomically(skillMdPath, normalizedContent);
 
     if (Array.isArray(input.references)) {
-      const refsRoot = join(skillDir, "references");
+      const refsRoot = resolve(skillDir, "references");
       const desiredRelPaths = new Set<string>();
-      for (const ref of input.references) {
-        const rel = normalizeReferencePath(ref.path);
-        desiredRelPaths.add(rel);
-        const absRef = resolve(refsRoot, rel);
-        if (!absRef.startsWith(resolve(refsRoot) + sep)) {
-          throw new SkillInvalidNameError(`Reference path escapes references/: "${ref.path}"`);
-        }
-        const refContent = ref.content.endsWith("\n") ? ref.content : `${ref.content}\n`;
-        writeFileAtomically(absRef, refContent);
+      for (const ref of validatedRefs) {
+        desiredRelPaths.add(ref.rel);
+        const absRef = resolve(refsRoot, ref.rel);
+        writeFileAtomically(absRef, ref.content);
       }
 
       // Remove stale .md references that were deleted in the editor
@@ -309,7 +344,7 @@ export class SkillsService {
         for (const existing of listReferenceFiles(skillDir)) {
           if (!desiredRelPaths.has(existing.path)) {
             const absOld = resolve(refsRoot, existing.path);
-            if (absOld.startsWith(resolve(refsRoot) + sep)) {
+            if (absOld.startsWith(refsRoot + sep)) {
               rmSync(absOld, { force: true });
             }
           }
