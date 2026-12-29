@@ -12,6 +12,11 @@ import {
   TerminalWindow,
   TextAa,
 } from "@phosphor-icons/react";
+import {
+  handleTitlebarDoubleClick,
+  useIsDesktop,
+  useTrafficLightInsetPx,
+} from "../../lib/desktopBridge";
 import { useI18n } from "../../lib/i18n";
 import { registerRehearsalShortcuts } from "../../lib/rehearsalShortcuts";
 import { broadcastRehearsalQuery } from "../../lib/windowSync";
@@ -51,6 +56,8 @@ export function StandalonePanelView({ projectId, panel }: StandalonePanelViewPro
   const { theme, toggleTheme, setTerminalOpen, studioChatScope, setStudioChatScope } =
     useUiStore();
   const appActivity = useAppAgentActivity();
+  const isDesktop = useIsDesktop();
+  const trafficLightInsetPx = useTrafficLightInsetPx();
 
   const panelMeta: Record<StandalonePanelKind, { label: string; icon: React.ReactNode }> = {
     chat:
@@ -158,10 +165,16 @@ export function StandalonePanelView({ projectId, panel }: StandalonePanelViewPro
       style={{ background: "var(--cut-bg)", color: "var(--cut-text)" }}
     >
       <header
-        className="h-9 px-2.5 flex items-center justify-between gap-1.5 shrink-0"
+        onDoubleClick={handleTitlebarDoubleClick}
+        className={`h-9 px-2.5 flex items-center justify-between gap-1.5 shrink-0 ${
+          isDesktop ? "cut-titlebar-drag" : ""
+        }`}
         style={{
           background: "var(--cut-surface2)",
           borderBottom: "1px solid var(--cut-border)",
+          ...(isDesktop && trafficLightInsetPx > 0
+            ? { paddingLeft: trafficLightInsetPx + 8 }
+            : {}),
         }}
       >
         <div className="flex items-center gap-1.5 min-w-0 text-[12px]">

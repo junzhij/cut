@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { StudioHostHeaderState } from "@cut/studio";
 import { SpinnerGap } from "@phosphor-icons/react";
 import { LoginScreen } from "./components/auth/LoginScreen";
+import { WorkstationCenterModal } from "./components/desktop/WorkstationCenterModal";
 import { HomeWorkspace } from "./components/home/HomeWorkspace";
 import { BrandKitStudioModal } from "./components/modals/BrandKitStudioModal";
 import { CommandPaletteModal } from "./components/modals/CommandPaletteModal";
@@ -14,6 +15,12 @@ import {
 } from "./components/workspace/StandalonePanelView";
 import { StudioWorkspace } from "./components/workspace/StudioWorkspace";
 import { api } from "./lib/api";
+import {
+  getDesktopBridge,
+  initDesktopBridge,
+  useDesktopStore,
+  useIsDesktop,
+} from "./lib/desktopBridge";
 import { isImeComposing, useI18n } from "./lib/i18n";
 import { subscribeBrandKitSync, subscribeLibrarySync, subscribeLocaleSync } from "./lib/windowSync";
 import { useAuthStore } from "./stores/authStore";
@@ -107,9 +114,14 @@ export function App() {
     setLibraryStudioOpen,
     commandPaletteOpen,
     setCommandPaletteOpen,
+    workstationCenterOpen,
+    setWorkstationCenterOpen,
     setTerminalOpen,
     setLocale,
   } = useUiStore();
+  const isDesktop = useIsDesktop();
+  const desktopToast = useDesktopStore((s) => s.toast);
+  const dismissDesktopToast = useDesktopStore((s) => s.dismissToast);
 
   const [route, setRoute] = useState<ParsedHashRoute>(() =>
     parseHashRoute(window.location.hash),
@@ -124,7 +136,9 @@ export function App() {
   } | null>(null);
 
   useEffect(() => {
+    const unsubDesktop = initDesktopBridge();
     void checkAuth();
+    return () => unsubDesktop();
   }, [checkAuth]);
 
   // Keep Global Application Producer session alive across all routes while authenticated
@@ -216,6 +230,7 @@ export function App() {
           if (ui.brandKitStudioOpen) ui.setBrandKitStudioOpen(false);
           if (ui.libraryStudioOpen) ui.setLibraryStudioOpen(false);
           if (ui.importModalOpen) ui.setImportModalOpen(false);
+          if (ui.workstationCenterOpen) ui.setWorkstationCenterOpen(false);
         }
         setCommandPaletteOpen(nextOpen);
         return;
@@ -312,20 +327,94 @@ export function App() {
     setPendingReveal(null);
   }, []);
 
+  const desktopOverlay = isDesktop ? (
+    <>
+      <WorkstationCenterModal
+        open={workstationCenterOpen}
+        onClose={() => setWorkstationCenterOpen(false)}
+      />
+      {desktopToast && (
+        <div
+          data-testid="desktop-render-toast"
+          className="fixed bottom-4 right-4 z-[140] max-w-[360px] rounded-xl px-3.5 py-2.5 flex items-center gap-3 shadow-lg"
+          style={{
+            background: "var(--cut-surface)",
+            border: `1px solid ${
+              desktopToast.isError
+                ? "var(--cut-accent-red-border)"
+                : "var(--cut-accent-green-border)"
+            }`,
+            boxShadow: "var(--cut-shadow-lg)",
+            color: "var(--cut-text)",
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <div
+              className="text-[12px] font-semibold truncate"
+              style={{
+                color: desktopToast.isError ? "var(--cut-accent-red)" : "var(--cut-heading)",
+              }}
+            >
+              {desktopToast.title}
+            </div>
+            <div
+              className="text-[11px] cut-mono truncate mt-0.5"
+              style={{ color: "var(--cut-text-secondary)" }}
+              title={desktopToast.savedPath ?? desktopToast.detail}
+            >
+              {desktopToast.detail}
+            </div>
+          </div>
+          {desktopToast.savedPath && (
+            <button
+              type="button"
+              data-testid="desktop-toast-reveal-btn"
+              onClick={() => {
+                const bridge = getDesktopBridge();
+                if (bridge && desktopToast.savedPath) {
+                  void bridge.revealInFinder(desktopToast.savedPath);
+                }
+              }}
+              className="cut-btn-secondary h-7 px-2.5 text-[11px] shrink-0 whitespace-nowrap"
+            >
+              {l("在访达中显示", "Reveal in Finder")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={dismissDesktopToast}
+            className="cut-btn-ghost h-6 px-1.5 text-[11px] shrink-0"
+            aria-label={l("关闭通知", "Dismiss")}
+          >
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  ) : null;
+
   if (!initialized && checking && !status) {
     return (
-      <div
-        className="h-screen w-screen flex items-center justify-center gap-2.5"
-        style={{ background: "var(--cut-bg)", color: "var(--cut-text-secondary)" }}
-      >
-        <SpinnerGap size={16} className="animate-spin" style={{ color: "var(--cut-accent-green)" }} />
-        <span className="text-[12.5px] cut-mono">{l("正在连接 Cut 服务…", "Connecting to Cut…")}</span>
-      </div>
+      <>
+        <div
+          className="h-screen w-screen flex items-center justify-center gap-2.5"
+          style={{ background: "var(--cut-bg)", color: "var(--cut-text-secondary)" }}
+        >
+          <SpinnerGap size={16} className="animate-spin" style={{ color: "var(--cut-accent-green)" }} />
+          <span className="text-[12.5px] cut-mono">{l("正在连接 Cut 服务…", "Connecting to Cut…")}</span>
+        </div>
+        {desktopOverlay}
+      </>
     );
   }
 
   if (!status?.authenticated) {
-    return <LoginScreen />;
+    return (
+      <>
+        <LoginScreen />
+        {desktopOverlay}
+      </>
+    );
   }
 
   if (route.projectId && route.standalone) {
@@ -360,6 +449,7 @@ export function App() {
           onOpenProject={handleOpenProject}
           onClose={() => setLibraryStudioOpen(false)}
         />
+        {desktopOverlay}
       </>
     );
   }
@@ -436,6 +526,7 @@ export function App() {
         onOpenProject={handleOpenProject}
         onBackHome={handleBackHome}
       />
+      {desktopOverlay}
     </>
   );
 }

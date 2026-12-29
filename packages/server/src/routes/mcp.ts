@@ -4,7 +4,7 @@ import {
   type AppMcpSnippetResponse,
 } from "@cut/shared";
 import { Hono } from "hono";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,17 +40,38 @@ export interface McpRoutesDeps {
   getAutoReadableTokenFile?: () => string | null;
 }
 
+function isExecutableFile(candidate: string | undefined): candidate is string {
+  if (!candidate) return false;
+  try {
+    if (!existsSync(candidate)) return false;
+    if (!statSync(candidate).isFile()) return false;
+    accessSync(candidate, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveBunExecutablePath(): string {
+  if (isExecutableFile(process.env.CUT_BUN_PATH)) {
+    return process.env.CUT_BUN_PATH;
+  }
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    const bundledBun = join(resourcesPath, "bin", "bun");
+    if (isExecutableFile(bundledBun)) return bundledBun;
+  }
   const fromWhich = typeof Bun !== "undefined" ? Bun.which("bun") : null;
-  if (fromWhich && existsSync(fromWhich)) return fromWhich;
+  if (fromWhich && isExecutableFile(fromWhich)) return fromWhich;
   const home = homedir();
   for (const candidate of [
-    join(home, ".local", "bin", "bun"),
+    "/opt/homebrew/bin/bun",
     join(home, ".bun", "bin", "bun"),
+    join(home, ".local", "bin", "bun"),
     "/usr/local/bin/bun",
     "/usr/bin/bun",
   ]) {
-    if (existsSync(candidate)) return candidate;
+    if (isExecutableFile(candidate)) return candidate;
   }
   return "bun";
 }

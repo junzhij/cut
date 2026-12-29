@@ -1,7 +1,17 @@
 import type { AuthStatusResponse } from "@cut/shared";
 import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
+import { getDesktopBridge, useDesktopStore } from "../lib/desktopBridge";
 import { getLocale, L, localizeServerError } from "../lib/i18n";
+
+const attemptedAutoAuthOrigins = new Set<string>();
+
+function resolveCurrentOriginKey(): string {
+  const runtimeOrigin = useDesktopStore.getState().state?.activeOrigin;
+  if (runtimeOrigin) return runtimeOrigin;
+  if (typeof window !== "undefined") return window.location.origin;
+  return "default";
+}
 
 interface AuthState {
   status: AuthStatusResponse | null;
@@ -26,8 +36,45 @@ export const useAuthStore = create<AuthState>((set) => ({
   checkAuth: async () => {
     set({ checking: true, error: null });
     try {
-      const status = await api.getAuthStatus();
-      set({ status, initialized: true, checking: false });
+      let status = await api.getAuthStatus();
+      let autoAuthError: string | null = null;
+
+      if (!status.authenticated) {
+        const desktop = getDesktopBridge();
+        if (desktop) {
+          const originKey = resolveCurrentOriginKey();
+          if (!attemptedAutoAuthOrigins.has(originKey)) {
+            attemptedAutoAuthOrigins.add(originKey);
+            try {
+              const savedToken = await desktop.getActiveSessionToken();
+              if (savedToken && savedToken.trim()) {
+                const loginRes = await api.login(savedToken.trim());
+                if (loginRes.ok) {
+                  status = await api.getAuthStatus();
+                } else {
+                  const loc = getLocale();
+                  autoAuthError = loginRes.error
+                    ? localizeServerError(loginRes.error, loc)
+                    : L(loc, "自动登录令牌无效，请重新输入或在工作站中心更新", "Saved token rejected; enter token or update in Workstation Center");
+                }
+              }
+            } catch (loginErr) {
+              const loc = getLocale();
+              const raw =
+                loginErr instanceof ApiError
+                  ? loginErr.message
+                  : loginErr instanceof Error
+                    ? loginErr.message
+                    : "";
+              autoAuthError = raw
+                ? localizeServerError(raw, loc)
+                : L(loc, "自动登录失败，请重新验证访问令牌", "Auto-login failed; verify access token");
+            }
+          }
+        }
+      }
+
+      set({ status, initialized: true, checking: false, error: autoAuthError });
     } catch (err) {
       const loc = getLocale();
       set({

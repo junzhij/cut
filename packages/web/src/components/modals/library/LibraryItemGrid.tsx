@@ -27,6 +27,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { api } from "../../../lib/api";
+import { tryDesktopIngestDroppedFiles } from "../../../lib/desktopBridge";
 import { isImeComposing, useI18n } from "../../../lib/i18n";
 import { useLibraryStore } from "../../../stores/libraryStore";
 import { formatFileSize } from "../../home/projectListUtils";
@@ -215,6 +216,25 @@ export function LibraryItemGrid({
     if (files.length === 0) return;
     setUploading(true);
     try {
+      const desktopIngest = await tryDesktopIngestDroppedFiles(files, {
+        scope: "library",
+        folderId: targetFolderForUpload,
+      });
+      if (desktopIngest) {
+        if (!desktopIngest.ok) {
+          onToast(desktopIngest.error || l("导入失败", "Ingest failed"), true);
+          return;
+        }
+        await notifyMutated("item_created");
+        onToast(
+          l(
+            `已导入 ${desktopIngest.uploadedCount} 个素材到全局库`,
+            `Imported ${desktopIngest.uploadedCount} item(s) to Global Library`,
+          ),
+        );
+        return;
+      }
+
       const res = await api.uploadLibraryFiles({
         files,
         folderId: targetFolderForUpload,

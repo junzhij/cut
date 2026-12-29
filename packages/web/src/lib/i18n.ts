@@ -900,6 +900,27 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   "Could not measure this clip": "无法测量此片段响度",
   "toolName must be a non-empty string": "工具名称不能为空",
   "Invalid encrypted payload": "加密数据格式无效",
+  "Desktop bridge unavailable": "桌面端桥接服务暂不可用",
+  "Remote URL is required": "请输入远程 Cut 服务地址 (URL)",
+  "Invalid remote URL format": "远程服务 URL 格式无效",
+  "Remote URL must use http:// or https://": "远程服务 URL 必须以 http:// 或 https:// 开头",
+  "Remote URL must include a host": "远程服务 URL 必须包含主机地址",
+  "Remote URL must not embed credentials; store tokens in Keychain instead":
+    "远程 URL 中请勿直接内嵌账号密码，请在下方使用加密令牌栏保存",
+  "Remote URL contains invalid whitespace or control characters":
+    "远程服务 URL 包含无效的空白符或控制字符",
+  "SSH host is required": "请输入 SSH 主机地址",
+  "SSH host must not start with '-'": "SSH 主机地址不能以 '-' 开头",
+  "SSH host contains invalid whitespace or characters": "SSH 主机地址包含非法空白或特殊字符",
+  "SSH user is required": "请输入 SSH 用户名",
+  "SSH user must not start with '-'": "SSH 用户名不能以 '-' 开头",
+  "SSH user contains invalid whitespace or characters": "SSH 用户名包含非法空白或特殊字符",
+  "SSH port must be an integer between 1 and 65535": "SSH 端口必须是 1 到 65535 之间的整数",
+  "SSH remoteHost must not start with '-'": "远端映射主机不能以 '-' 开头",
+  "SSH remoteHost contains invalid whitespace or characters": "远端映射主机包含非法空白或特殊字符",
+  "SSH remotePort must be an integer between 1 and 65535": "远端 Cut 端口必须是 1 到 65535 之间的整数",
+  "SSH identityFile must not start with '-'": "私钥文件路径不能以 '-' 开头",
+  "SSH identityFile contains invalid control characters": "私钥文件路径包含非法控制字符",
 
   // Projects, FS & sessions
   "Project not found": "未找到该项目",

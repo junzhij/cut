@@ -15,6 +15,7 @@ import {
 } from "@phosphor-icons/react";
 import { useModalFocusTrap } from "../../hooks/useModalFocusTrap";
 import { api } from "../../lib/api";
+import { getDesktopBridge, useDesktopState, useIsDesktop } from "../../lib/desktopBridge";
 import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
 import { useProjectStore } from "../../stores/projectStore";
 import { buildPathBreadcrumbs, findContainingRoot } from "./projectListUtils";
@@ -28,6 +29,9 @@ interface ImportDirectoryModalProps {
 export function ImportDirectoryModal({ open, onClose, onImported }: ImportDirectoryModalProps) {
   const { locale, isZh, l } = useI18n();
   const { importProject } = useProjectStore();
+  const isDesktop = useIsDesktop();
+  const desktopRuntime = useDesktopState();
+  const isLocalDesktopMode = isDesktop && desktopRuntime?.activeProfile.mode === "local";
   const [browse, setBrowse] = useState<FsBrowseResponse | null>(null);
   const [selectedDir, setSelectedDir] = useState<string>("");
   const [projectName, setProjectName] = useState<string>("");
@@ -158,6 +162,24 @@ export function ImportDirectoryModal({ open, onClose, onImported }: ImportDirect
   );
 
   if (!open) return null;
+
+  const handleNativePickDir = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    try {
+      const picked = await bridge.pickDirectory({
+        title: l("选择本地项目目录", "Select Local Project Directory"),
+        defaultPath: selectedDir.trim() || undefined,
+      });
+      if (picked) {
+        setSelectedDir(picked);
+        setError(null);
+        void loadDir(picked);
+      }
+    } catch {
+      // ignore cancelled dialog
+    }
+  };
 
   const handleImport = async () => {
     if (!selectedDir.trim() || importing) return;
@@ -666,6 +688,18 @@ export function ImportDirectoryModal({ open, onClose, onImported }: ImportDirect
               {l("双击文件夹进入浏览 · 单击选中待挂载", "Double-click to open · Click to select")}
             </span>
             <div className="flex items-center gap-2 ml-auto">
+              {isLocalDesktopMode && (
+                <button
+                  type="button"
+                  data-testid="import-native-pick-dir-btn"
+                  disabled={importing}
+                  onClick={() => void handleNativePickDir()}
+                  className="cut-btn-secondary h-8 px-3 text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <FolderOpen size={13} />
+                  <span>{l("选择本地项目目录…", "Choose Local Folder…")}</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={importing}

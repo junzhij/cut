@@ -49,6 +49,7 @@
     "tinypool": "2.1.2"
   },
   "trustedDependencies": [
+    "electron",
     "esbuild",
     "ffmpeg-static",
     "puppeteer"

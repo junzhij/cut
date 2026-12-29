@@ -43,6 +43,14 @@ import {
 } from "@phosphor-icons/react";
 import { isBlockingModalOpen } from "../../hooks/useModalFocusTrap";
 import { api } from "../../lib/api";
+import {
+  extractDroppedFilePaths,
+  getDesktopBridge,
+  handleTitlebarDoubleClick,
+  useDesktopState,
+  useIsDesktop,
+  useTrafficLightInsetPx,
+} from "../../lib/desktopBridge";
 import { persistSettingsPreferences } from "../../lib/settingsSync";
 import {
   APP_CHAT_STARTERS_EN,
@@ -65,6 +73,7 @@ import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
 import { AppProducerPane } from "../chat/AppProducerPane";
 import { LocaleToggle } from "../common/LocaleToggle";
+import { WorkstationStatusPill } from "../desktop/WorkstationStatusPill";
 import { getBrandTriSwatchFromColors } from "../panels/panelUtils";
 import { ImportDirectoryModal } from "./ImportDirectoryModal";
 import {
@@ -273,6 +282,9 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
   } = useUiStore();
   const { globalKits, loadGlobalKits } = useBrandKitStore();
   const appActivity = useAppAgentActivity();
+  const isDesktop = useIsDesktop();
+  const desktopRuntime = useDesktopState();
+  const trafficLightInsetPx = useTrafficLightInsetPx();
 
   // Creation deck state
   const [nameInput, setNameInput] = useState("");
@@ -289,6 +301,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     "copy_style",
   );
   const [refFile, setRefFile] = useState<File | null>(null);
+  const [localRefPath, setLocalRefPath] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
   const [creating, setCreating] = useState(false);
@@ -486,6 +499,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
   const activeDims = ASPECT_RATIO_DIMENSIONS[aspectRatio];
 
   const handleSelectReferenceFile = (file: File | null) => {
+    setLocalRefPath(null);
     if (!file) {
       setRefFile(null);
       return;
@@ -500,6 +514,37 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     }
     setError(null);
     setRefFile(file);
+  };
+
+  const handleSelectLocalRefPath = (filePath: string | null) => {
+    setRefFile(null);
+    if (!filePath) {
+      setLocalRefPath(null);
+      return;
+    }
+    if (!/\.(mp4|mov|webm|mkv|m4v|avi)$/i.test(filePath)) {
+      setError("Unsupported reference file type. Please choose an MP4, WebM, MOV, or MKV video.");
+      return;
+    }
+    setError(null);
+    setLocalRefPath(filePath);
+  };
+
+  const handlePickFinderReference = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    try {
+      const picked = await bridge.pickFiles({
+        title: l("从访达选择参考视频", "Select Reference Video from Finder"),
+        multi: false,
+        extensions: ["mp4", "mov", "webm", "mkv", "m4v", "avi"],
+      });
+      if (picked[0]) {
+        handleSelectLocalRefPath(picked[0]);
+      }
+    } catch {
+      // ignore cancelled dialog
+    }
   };
 
   const handleSelectStarter = (tpl: (typeof starterTemplates)[number]) => {
@@ -537,7 +582,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
       promptRef.current?.focus();
       return;
     }
-    if (mode === "reference" && !refFile && !promptInput.trim()) {
+    if (mode === "reference" && !refFile && !localRefPath && !promptInput.trim()) {
       setError(
         l(
           "请上传参考视频，或描述希望复刻的视觉与剪辑风格。",
@@ -555,11 +600,14 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
 
     setCreating(true);
     try {
+      const refBasename = localRefPath
+        ? localRefPath.split(/[\\/]/).pop() ?? localRefPath
+        : refFile?.name ?? "";
       const derivedName =
         nameInput.trim() ||
-        (mode === "reference" && refFile
+        (mode === "reference" && (refFile || localRefPath)
           ? deriveProjectName(
-              refFile.name.replace(/\.[^.]+$/, ""),
+              refBasename.replace(/\.[^.]+$/, ""),
               l("参考复刻项目", "Reference Cut"),
             )
           : deriveProjectName(
@@ -567,7 +615,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
               l("未命名视频项目", "Untitled Cut"),
             ));
 
-      if (mode === "reference" && refFile) {
+      if (mode === "reference" && (refFile || localRefPath)) {
         setCreateStatus(l("正在创建项目空间…", "Creating project workspace…"));
         const { project } = await createProject({
           name: derivedName,
@@ -579,16 +627,37 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
           duration,
         });
 
-        setCreateStatus(l(`正在上传 ${refFile.name}…`, `Uploading ${refFile.name}…`));
-        let uploaded;
+        setCreateStatus(l(`正在上传 ${refBasename}…`, `Uploading ${refBasename}…`));
+        let uploadedRelativePath: string;
         try {
-          uploaded = await api.uploadReferenceVideo(project.id, refFile);
+          if (localRefPath) {
+            const bridge = getDesktopBridge();
+            if (!bridge) throw new Error("Desktop bridge unavailable");
+            const ingestRes = await bridge.ingestLocalFiles([localRefPath], {
+              scope: "project_reference",
+              projectId: project.id,
+            });
+            if (!ingestRes.ok || ingestRes.uploadedCount <= 0) {
+              throw new Error(ingestRes.error || l("上传参考视频失败", "Failed to ingest reference video"));
+            }
+            const refsList = await api.getProjectReferences(project.id);
+            const addedRef = refsList.references[0];
+            uploadedRelativePath = addedRef?.relativePath ?? `assets/references/${refBasename}`;
+            if (addedRef) {
+              void api.analyzeProjectReference(project.id, addedRef.id).catch(() => {});
+            }
+          } else if (refFile) {
+            const uploaded = await api.uploadReferenceVideo(project.id, refFile);
+            uploadedRelativePath = uploaded.relativePath;
+            void api.analyzeReferenceVideo(project.id).catch(() => {});
+          } else {
+            uploadedRelativePath = `assets/references/${refBasename}`;
+          }
         } catch (uploadErr) {
           // Roll back newly-created project so a failed upload never leaves an orphan duplicate
           await deleteProject(project.id, true).catch(() => {});
           throw uploadErr;
         }
-        void api.analyzeReferenceVideo(project.id).catch(() => {});
 
         const strategyText =
           referenceStrategy === "copy_style"
@@ -600,8 +669,8 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
               : "Recreate its motion choreography, typography, and layout as a fresh brief.";
         const referencePrompt = [
           isZh
-            ? `/reverse-any-video 请复刻保存在 \`${uploaded.relativePath}\` 的参考视频。`
-            : `/reverse-any-video Replicate the reference video saved at \`${uploaded.relativePath}\`.`,
+            ? `/reverse-any-video 请复刻保存在 \`${uploadedRelativePath}\` 的参考视频。`
+            : `/reverse-any-video Replicate the reference video saved at \`${uploadedRelativePath}\`.`,
           strategyText,
           promptInput.trim()
             ? `${l("补充要求：", "Additional direction: ")}${promptInput.trim()}`
@@ -712,10 +781,16 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     >
       {/* Top Bar */}
       <header
-        className="h-12 px-4 sm:px-5 flex items-center justify-between shrink-0 gap-2"
+        onDoubleClick={handleTitlebarDoubleClick}
+        className={`h-12 px-4 sm:px-5 flex items-center justify-between shrink-0 gap-2 ${
+          isDesktop ? "cut-titlebar-drag" : ""
+        }`}
         style={{
           background: "var(--cut-surface)",
           borderBottom: "1px solid var(--cut-border)",
+          ...(isDesktop && trafficLightInsetPx > 0
+            ? { paddingLeft: trafficLightInsetPx + 8 }
+            : {}),
         }}
       >
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -739,20 +814,24 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
             aria-hidden="true"
           />
 
-          <span
-            className="hidden sm:inline-flex items-center gap-1.5 text-[11px] cut-mono px-2 py-0.5 rounded-md shrink-0"
-            style={{
-              background: "var(--cut-bg)",
-              border: "1px solid var(--cut-border)",
-              color: "var(--cut-text-secondary)",
-            }}
-          >
+          {isDesktop ? (
+            <WorkstationStatusPill />
+          ) : (
             <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ background: "var(--cut-accent-green)" }}
-            />
-            {status ? `${status.host}:${status.port}` : l("本地", "local")}
-          </span>
+              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] cut-mono px-2 py-0.5 rounded-md shrink-0"
+              style={{
+                background: "var(--cut-bg)",
+                border: "1px solid var(--cut-border)",
+                color: "var(--cut-text-secondary)",
+              }}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full"
+                style={{ background: "var(--cut-accent-green)" }}
+              />
+              {status ? `${status.host}:${status.port}` : l("本地", "local")}
+            </span>
+          )}
 
           <button
             type="button"
@@ -1423,8 +1502,15 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                     onDrop={(e) => {
                       e.preventDefault();
                       setDragActive(false);
-                      const file = e.dataTransfer.files?.[0] ?? null;
-                      if (file) handleSelectReferenceFile(file);
+                      const files = e.dataTransfer.files;
+                      if (files && files.length > 0) {
+                        const droppedPaths = extractDroppedFilePaths(files);
+                        if (droppedPaths?.[0]) {
+                          handleSelectLocalRefPath(droppedPaths[0]);
+                        } else {
+                          handleSelectReferenceFile(files[0] ?? null);
+                        }
+                      }
                     }}
                     onClick={() => fileInputRef.current?.click()}
                     onKeyDown={(e) => {
@@ -1437,7 +1523,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                     style={{
                       background: dragActive ? "var(--cut-surface2)" : "var(--cut-bg)",
                       border: `1px dashed ${
-                        dragActive || refFile
+                        dragActive || refFile || localRefPath
                           ? "var(--cut-accent-green)"
                           : "var(--cut-border-light)"
                       }`,
@@ -1454,7 +1540,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                         e.currentTarget.value = "";
                       }}
                     />
-                    {refFile ? (
+                    {refFile || localRefPath ? (
                       <div className="flex flex-wrap items-center justify-center gap-2.5">
                         <FilmSlate
                           size={18}
@@ -1464,8 +1550,11 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                         <span
                           className="text-[12.5px] font-medium truncate max-w-[260px]"
                           style={{ color: "var(--cut-heading)" }}
+                          title={localRefPath ?? refFile?.name}
                         >
-                          {refFile.name}
+                          {localRefPath
+                            ? localRefPath.split(/[\\/]/).pop() ?? localRefPath
+                            : refFile?.name}
                         </span>
                         <span
                           className="text-[11px] cut-mono px-1.5 py-0.5 rounded"
@@ -1475,13 +1564,18 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                             color: "var(--cut-text-secondary)",
                           }}
                         >
-                          {formatFileSize(refFile.size)}
+                          {localRefPath
+                            ? desktopRuntime?.activeProfile.mode === "local"
+                              ? l("本地文件", "Local File")
+                              : l("待上传", "Pending Upload")
+                            : formatFileSize(refFile?.size ?? 0)}
                         </span>
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             setRefFile(null);
+                            setLocalRefPath(null);
                           }}
                           className="cut-btn-ghost px-2 py-0.5 text-[11px]"
                         >
@@ -1505,6 +1599,22 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                             "MP4 / WebM / MOV up to 512 MB · Uploaded to assets/ before agent run",
                           )}
                         </div>
+                        {isDesktop && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              data-testid="home-finder-ref-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handlePickFinderReference();
+                              }}
+                              className="cut-btn-secondary h-7 px-2.5 text-[11.5px] inline-flex items-center gap-1.5"
+                            >
+                              <FolderOpen size={13} />
+                              <span>{l("从访达选择参考视频", "Choose from Finder")}</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1565,6 +1675,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
               {/* Prompt textarea */}
               <textarea
                 ref={promptRef}
+                data-cut-home-prompt="true"
                 rows={mode === "make" ? 3 : 2}
                 value={promptInput}
                 onChange={(e) => {

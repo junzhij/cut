@@ -17,6 +17,7 @@ import {
   Check,
   DotsSixVertical,
   FilmStrip,
+  FolderOpen,
   Link as LinkIcon,
   LockSimple,
   Plus,
@@ -26,6 +27,11 @@ import {
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
+import {
+  extractDroppedFilePaths,
+  getDesktopBridge,
+  useIsDesktop,
+} from "../../lib/desktopBridge";
 import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
 import {
   broadcastComposerMentions,
@@ -69,6 +75,7 @@ export function ReferencePanel({
   const currentTime = usePlayerStore((s) => s.currentTime);
   const projectResources = useProjectStore((s) => s.projectResources);
   const { openLibraryStudio, queueComposerMentions } = useUiStore();
+  const isDesktop = useIsDesktop();
 
   const bucket = useReferencesStore((s) => s.byProjectId[projectId]);
   const focusedRefId = useReferencesStore((s) => s.focusedRefIdByProject[projectId] ?? null);
@@ -211,9 +218,75 @@ export function ReferencePanel({
     [projectResources],
   );
 
+  const handleIngestLocalPaths = async (paths: string[]) => {
+    const bridge = getDesktopBridge();
+    if (!bridge || paths.length === 0) return;
+    const videoPaths = paths.filter((p) => /\.(mp4|mov|webm|mkv|m4v|avi)$/i.test(p));
+    if (videoPaths.length === 0) {
+      flashStatus(
+        l(
+          "不支持的参考文件格式（仅支持 MP4 / MOV / WebM / MKV / M4V / AVI）",
+          "Unsupported reference video file format",
+        ),
+        true,
+      );
+      return;
+    }
+    setUploading(true);
+    try {
+      const beforeIds = new Set(references.map((r) => r.id));
+      const res = await bridge.ingestLocalFiles(videoPaths, {
+        scope: "project_reference",
+        projectId,
+      });
+      if (!res.ok) {
+        flashStatus(localizeServerError(res.error || "Upload failed", locale), true);
+        return;
+      }
+      const refreshed = await loadReferences(projectId);
+      const newlyAdded = refreshed?.references.find((r) => !beforeIds.has(r.id));
+      if (newlyAdded) {
+        setFocusedRefId(projectId, newlyAdded.id);
+        void handleAnalyze(newlyAdded.id);
+      }
+      flashStatus(
+        l(
+          `已从本地添加 ${res.uploadedCount} 个参考视频`,
+          `Added ${res.uploadedCount} reference video(s)`,
+        ),
+      );
+    } catch (err) {
+      flashStatus(localizeServerError(err instanceof Error ? err.message : String(err), locale), true);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleFinderPickReferences = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    try {
+      const paths = await bridge.pickFiles({
+        title: l("从访达选择参考视频", "Select Reference Videos from Finder"),
+        multi: true,
+        extensions: ["mp4", "mov", "webm", "mkv", "m4v", "avi"],
+      });
+      if (paths.length > 0) {
+        await handleIngestLocalPaths(paths);
+      }
+    } catch {
+      // ignore cancelled dialog
+    }
+  };
+
   const handleUploadFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
     if (arr.length === 0) return;
+    const droppedPaths = extractDroppedFilePaths(arr);
+    if (droppedPaths) {
+      await handleIngestLocalPaths(droppedPaths);
+      return;
+    }
     const validVideos = arr.filter((f) => {
       const name = f.name || "";
       const dot = name.lastIndexOf(".");
@@ -490,6 +563,18 @@ export function ReferencePanel({
             <UploadSimple size={12} />
             <span className="hidden sm:inline">{l("上传", "Upload")}</span>
           </button>
+          {isDesktop && (
+            <button
+              type="button"
+              data-testid="ref-finder-pick-btn"
+              onClick={() => void handleFinderPickReferences()}
+              className="cut-btn-ghost h-6 px-1.5 text-[11px] inline-flex items-center gap-1"
+              title={l("从访达选择参考视频", "Choose reference video from Finder")}
+            >
+              <FolderOpen size={12} />
+              <span className="hidden lg:inline">{l("访达", "Finder")}</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="ref-link-project-btn"
@@ -626,6 +711,22 @@ export function ReferencePanel({
                 "Manage multiple references with drag-reorder, role tags, sync offset, keyframes, and drag-out to Agent chat.",
               )}
             </p>
+            {isDesktop && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  data-testid="ref-empty-finder-pick-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleFinderPickReferences();
+                  }}
+                  className="cut-btn-secondary h-7 px-2.5 text-[11.5px] inline-flex items-center gap-1.5"
+                >
+                  <FolderOpen size={12} />
+                  <span>{l("从访达选择参考视频", "Select Reference Video from Finder")}</span>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <>

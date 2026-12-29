@@ -8,20 +8,29 @@ import {
   Key,
   LockSimple,
   Moon,
+  PlugsConnected,
   SpinnerGap,
   Sun,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
+import {
+  handleTitlebarDoubleClick,
+  useIsDesktop,
+  useTrafficLightInsetPx,
+} from "../../lib/desktopBridge";
 import { localizeServerError, useI18n } from "../../lib/i18n";
 import { useAuthStore } from "../../stores/authStore";
 import { useUiStore } from "../../stores/uiStore";
 import { LocaleToggle } from "../common/LocaleToggle";
+import { WorkstationStatusPill } from "../desktop/WorkstationStatusPill";
 
 export function LoginScreen() {
   const { locale, isZh, l } = useI18n();
   const { status, checking, submitting, error, checkAuth, login, clearError } = useAuthStore();
-  const { theme, toggleTheme } = useUiStore();
+  const { theme, toggleTheme, setWorkstationCenterOpen } = useUiStore();
+  const isDesktop = useIsDesktop();
+  const trafficLightInsetPx = useTrafficLightInsetPx();
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -67,9 +76,37 @@ export function LoginScreen() {
   return (
     <div
       data-cut-web-ui="true"
-      className="min-h-screen w-full flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden"
+      className="min-h-screen w-full flex flex-col relative overflow-hidden"
       style={{ background: "var(--cut-bg)", color: "var(--cut-text)" }}
     >
+      {/* Top titlebar drag strip for macOS hiddenInset fusion (zero vertical overflow at 800px) */}
+      <div
+        onDoubleClick={handleTitlebarDoubleClick}
+        className={`h-10 shrink-0 px-3 flex items-center justify-between gap-2 relative z-10 ${
+          isDesktop ? "cut-titlebar-drag" : ""
+        }`}
+        style={
+          isDesktop && trafficLightInsetPx > 0
+            ? { paddingLeft: trafficLightInsetPx + 8 }
+            : undefined
+        }
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {isDesktop && <WorkstationStatusPill compact />}
+        </div>
+        {isDesktop && (
+          <button
+            type="button"
+            data-testid="login-switch-workstation-btn"
+            onClick={() => setWorkstationCenterOpen(true)}
+            className="cut-titlebar-nodrag cut-btn-ghost h-7 px-2 text-[11px] inline-flex items-center gap-1.5 shrink-0"
+          >
+            <PlugsConnected size={13} style={{ color: "var(--cut-accent-green)" }} />
+            <span>{l("切换工作站", "Switch Workstation")}</span>
+          </button>
+        )}
+      </div>
+
       {/* Ambient studio keylight + radial-masked architectural grid */}
       <div
         aria-hidden="true"
@@ -80,7 +117,8 @@ export function LoginScreen() {
         className="pointer-events-none absolute inset-0 cut-login-grid"
       />
 
-      <div className="w-full max-w-[432px] relative z-10 space-y-3.5">
+      <div className="flex-1 flex flex-col items-center justify-center px-4 pb-6 pt-1 sm:px-6 relative z-10">
+      <div className="w-full max-w-[432px] space-y-3">
         <div className="cut-studio-card rounded-2xl p-6 sm:p-7 relative">
           {/* Subtle cinema viewfinder corner registration brackets */}
           <span
@@ -407,6 +445,7 @@ export function LoginScreen() {
           <span aria-hidden="true">·</span>
           <span>HTML → MP4</span>
         </div>
+      </div>
       </div>
     </div>
   );

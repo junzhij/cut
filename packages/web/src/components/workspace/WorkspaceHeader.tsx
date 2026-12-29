@@ -31,6 +31,11 @@ import {
 } from "@phosphor-icons/react";
 import { isBlockingModalOpen } from "../../hooks/useModalFocusTrap";
 import { useViewportMetrics } from "../../hooks/useViewportMetrics";
+import {
+  handleTitlebarDoubleClick,
+  useIsDesktop,
+  useTrafficLightInsetPx,
+} from "../../lib/desktopBridge";
 import { localizeProjectSource, useI18n } from "../../lib/i18n";
 import { persistSettingsPreferences } from "../../lib/settingsSync";
 import { getWebMcpBridgeSnapshot, subscribeWebMcpBridge } from "../../lib/webmcpBridge";
@@ -40,6 +45,7 @@ import { useProjectStore } from "../../stores/projectStore";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore, type WorkspacePreset } from "../../stores/uiStore";
 import { LocaleToggle } from "../common/LocaleToggle";
+import { WorkstationStatusPill } from "../desktop/WorkstationStatusPill";
 
 interface WorkspaceHeaderProps {
   project: ProjectRecord | null;
@@ -102,6 +108,8 @@ export function WorkspaceHeader({
   const { projects } = useProjectStore();
   const { sessions, activeSessionId, mcpStatus } = useSessionStore();
   const appActivity = useAppAgentActivity();
+  const isDesktop = useIsDesktop();
+  const trafficLightInsetPx = useTrafficLightInsetPx();
   const {
     theme,
     toggleTheme,
@@ -227,10 +235,17 @@ export function WorkspaceHeader({
   return (
     <header
       data-cut-web-ui="true"
-      className="h-10 px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0"
+      data-desktop-inset={trafficLightInsetPx > 0 ? "true" : "false"}
+      onDoubleClick={handleTitlebarDoubleClick}
+      className={`h-10 px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 ${
+        isDesktop ? "cut-titlebar-drag" : ""
+      }`}
       style={{
         background: "var(--cut-surface)",
         borderBottom: "1px solid var(--cut-border)",
+        ...(isDesktop && trafficLightInsetPx > 0
+          ? { paddingLeft: trafficLightInsetPx + 8 }
+          : {}),
       }}
     >
       {/* Left: Back + Sidebar Toggle + Project Switcher */}
@@ -242,7 +257,7 @@ export function WorkspaceHeader({
           title={l("返回首页", "Back to Home")}
         >
           <ArrowLeft size={13} />
-          <span className="hidden sm:inline">{l("项目", "Projects")}</span>
+          <span className="hidden sm:inline cut-header-compact-label">{l("项目", "Projects")}</span>
         </button>
 
         <span className="h-3.5 w-px shrink-0" style={{ background: "var(--cut-border)" }} />
@@ -357,7 +372,9 @@ export function WorkspaceHeader({
       </div>
 
       {/* Right: Status Pills + Creative Panels + View Menu + Drawer Controls */}
-      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 cut-header-compact-gap">
+        {isDesktop && <WorkstationStatusPill compact />}
+
         {!timelineVisible && (
           <button
             type="button"
@@ -420,10 +437,12 @@ export function WorkspaceHeader({
               background: isBrowserMcp ? "var(--cut-accent-green)" : "var(--cut-accent-amber)",
             }}
           />
-          <span className="hidden lg:inline">
+          <span className={trafficLightInsetPx > 0 ? "hidden min-[1361px]:inline" : "hidden lg:inline"}>
             {isBrowserMcp ? l("MCP：实时画布", "MCP: Browser") : l("MCP：无头回退", "MCP: Headless")}
           </span>
-          <span className="lg:hidden">{isBrowserMcp ? "MCP" : l("离线", "Headless")}</span>
+          <span className={trafficLightInsetPx > 0 ? "min-[1361px]:hidden" : "lg:hidden"}>
+            {isBrowserMcp ? "MCP" : l("离线", "Headless")}
+          </span>
         </div>
 
         {/* Phase 4 Creative Panels Segmented Switcher */}
@@ -452,7 +471,7 @@ export function WorkspaceHeader({
                 }}
               >
                 <Icon size={12} weight={active ? "fill" : "regular"} />
-                <span className="hidden xl:inline">{item.label}</span>
+                <span className="hidden xl:inline cut-header-compact-label">{item.label}</span>
               </button>
             );
           })}
@@ -504,7 +523,7 @@ export function WorkspaceHeader({
                 ) : (
                   <Camera size={12} />
                 )}
-                <span className="hidden xl:inline">
+                <span className="hidden xl:inline cut-header-compact-label">
                   {studioHeaderState.capturing ? l("截帧中…", "Capturing…") : l("截帧", "Capture")}
                 </span>
               </a>
@@ -535,7 +554,7 @@ export function WorkspaceHeader({
                   size={12}
                   weight={studioHeaderState.inspectorActive ? "fill" : "regular"}
                 />
-                <span className="hidden xl:inline">{l("属性", "Inspector")}</span>
+                <span className="hidden xl:inline cut-header-compact-label">{l("属性", "Inspector")}</span>
               </button>
             </div>
 
@@ -586,7 +605,7 @@ export function WorkspaceHeader({
             }}
           >
             <Layout size={14} />
-            <span className="hidden md:inline">{l("视图", "View")}</span>
+            <span className="hidden md:inline cut-header-compact-label">{l("视图", "View")}</span>
           </button>
 
           {viewMenuOpen && (

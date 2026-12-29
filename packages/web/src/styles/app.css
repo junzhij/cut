@@ -1649,3 +1649,28 @@ body {
 html[data-cut-resource-dragging="true"] iframe {
   pointer-events: none !important;
 }
+
+/* ── Desktop Electron Titlebar Fusion & Responsive Header Density ───────── */
+.cut-titlebar-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.cut-titlebar-nodrag,
+.cut-titlebar-drag button,
+.cut-titlebar-drag a,
+.cut-titlebar-drag input,
+.cut-titlebar-drag select,
+.cut-titlebar-drag textarea,
+.cut-titlebar-drag [role="button"] {
+  -webkit-app-region: no-drag;
+}
+
+@media (max-width: 1360px) {
+  [data-desktop-inset="true"] .cut-header-compact-label {
+    display: none;
+  }
+  [data-desktop-inset="true"] .cut-header-compact-gap {
+    gap: 3px;
+  }
+}

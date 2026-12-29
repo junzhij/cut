@@ -17,6 +17,7 @@ import {
   MagnifyingGlass,
   Moon,
   Palette,
+  PlugsConnected,
   Plus,
   SidebarSimple,
   SlidersHorizontal,
@@ -29,6 +30,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { useModalFocusTrap } from "../../hooks/useModalFocusTrap";
+import { useIsDesktop } from "../../lib/desktopBridge";
 import { isImeComposing, useI18n } from "../../lib/i18n";
 import { persistSettingsPreferences } from "../../lib/settingsSync";
 import { useAuthStore } from "../../stores/authStore";
@@ -116,7 +118,9 @@ export function CommandPaletteModal({
     homeProducerSidebarOpen,
     setHomeProducerSidebarOpen,
     setImportModalOpen,
+    setWorkstationCenterOpen,
   } = useUiStore();
+  const isDesktop = useIsDesktop();
 
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -502,6 +506,22 @@ export function CommandPaletteModal({
     }
 
     const prefGroup = l("系统与外观", "Preferences & System");
+    if (isDesktop) {
+      list.push({
+        id: "open-workstation-center",
+        group: prefGroup,
+        label: l("工作站连接中心", "Workstation Connection Center"),
+        detail: l(
+          "切换本机引擎 / 远程直连 / SSH 隧道，查看本地诊断与 Mac 导出目录",
+          "Switch Local Engine / Remote URL / SSH Tunnel, inspect diagnostics & exports",
+        ),
+        keywords:
+          "workstation connection center ssh remote local engine diagnostics mac 工作站 连接中心 远程 隧道 诊断 本机 gongzuozhan lianjie",
+        shiftsFocus: true,
+        icon: <PlugsConnected size={14} style={{ color: "var(--cut-accent-green)" }} />,
+        run: () => setWorkstationCenterOpen(true),
+      });
+    }
     list.push(
       {
         id: "open-settings",
@@ -616,6 +636,8 @@ export function CommandPaletteModal({
     resetWorkspaceLayout,
     setRehearsalMode,
     setImportModalOpen,
+    setWorkstationCenterOpen,
+    isDesktop,
     setSettingsOpen,
     setLocale,
     toggleTheme,

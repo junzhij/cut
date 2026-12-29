@@ -11,6 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import { useModalFocusTrap } from "../../../hooks/useModalFocusTrap";
 import { api } from "../../../lib/api";
+import { getDesktopBridge, useDesktopState, useIsDesktop } from "../../../lib/desktopBridge";
 import { isImeComposing, localizeServerError, useI18n } from "../../../lib/i18n";
 
 interface MountFolderDialogProps {
@@ -21,6 +22,9 @@ interface MountFolderDialogProps {
 
 export function MountFolderDialog({ open, onClose, onMounted }: MountFolderDialogProps) {
   const { locale, l } = useI18n();
+  const isDesktop = useIsDesktop();
+  const desktopRuntime = useDesktopState();
+  const isLocalDesktopMode = isDesktop && desktopRuntime?.activeProfile.mode === "local";
   const [browse, setBrowse] = useState<FsBrowseResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -81,6 +85,24 @@ export function MountFolderDialog({ open, onClose, onMounted }: MountFolderDialo
   }, [open, loadDir]);
 
   if (!open) return null;
+
+  const handleNativePickDirectory = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    try {
+      const picked = await bridge.pickDirectory({
+        title: l("选择本地素材文件夹", "Select Local Asset Folder"),
+        defaultPath: dirInput.trim() || undefined,
+      });
+      if (picked) {
+        userEditedDirRef.current = true;
+        setDirInput(picked);
+        void loadDir(picked, true);
+      }
+    } catch {
+      // ignore cancelled dialog
+    }
+  };
 
   const handleMount = async () => {
     const dir = dirInput.trim();
@@ -189,6 +211,16 @@ export function MountFolderDialog({ open, onClose, onMounted }: MountFolderDialo
               >
                 {l("浏览", "Browse")}
               </button>
+              {isLocalDesktopMode && (
+                <button
+                  type="button"
+                  data-testid="library-mount-native-pick-btn"
+                  onClick={() => void handleNativePickDirectory()}
+                  className="cut-btn-secondary h-8 px-2.5 text-[11.5px] whitespace-nowrap shrink-0"
+                >
+                  {l("选择本地文件夹…", "Choose Folder…")}
+                </button>
+              )}
               {browse?.parentPath && (
                 <button
                   type="button"

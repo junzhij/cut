@@ -4,6 +4,9 @@ node_modules/
 # Build outputs
 dist/
 *.tsbuildinfo
+packages/desktop/.engine-bundle/
+packages/desktop/release/
+packages/desktop/dist/
 
 # Environment & secrets
 .env

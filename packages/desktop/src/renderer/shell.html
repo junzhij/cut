@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cut 桌面端 — 工作站连接与恢复</title>
+    <style>
+      @font-face {
+        font-family: "Noto Sans SC";
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url("./fonts/noto-sans-sc-chinese-simplified-400-normal.woff2") format("woff2");
+      }
+
+      @font-face {
+        font-family: "Noto Sans SC";
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url("./fonts/noto-sans-sc-latin-400-normal.woff2") format("woff2");
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+FEFF, U+FFFD;
+      }
+
+      :root {
+        --bg: #171615;
+        --surface: #1e1d1b;
+        --surface2: #262522;
+        --surface3: #2f2e2b;
+        --border: rgba(255, 252, 245, 0.09);
+        --border-strong: rgba(255, 252, 245, 0.17);
+        --text: #ebe9e4;
+        --text-secondary: #a8a49c;
+        --text-muted: #78746c;
+        --heading: #faf8f5;
+        --code-bg: #131211;
+        --green: #3ce6ac;
+        --green-bg: rgba(60, 230, 172, 0.12);
+        --green-border: rgba(60, 230, 172, 0.3);
+        --green-ink: #07291e;
+        --amber: #f5b942;
+        --amber-bg: rgba(245, 185, 66, 0.12);
+        --amber-border: rgba(245, 185, 66, 0.32);
+        --red: #f87171;
+        --red-bg: rgba(248, 113, 113, 0.12);
+        --red-border: rgba(248, 113, 113, 0.32);
+        --shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+        --font-sans: "Inter", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-mono: "IBM Plex Mono", "SF Mono", "Menlo", "Noto Sans SC", monospace;
+      }
+
+      :root[data-theme="paper"] {
+        --bg: #f3f1ec;
+        --surface: #fbfaf7;
+        --surface2: #f0eee8;
+        --surface3: #e6e3db;
+        --border: rgba(28, 25, 23, 0.09);
+        --border-strong: rgba(28, 25, 23, 0.18);
+        --text: #201e1c;
+        --text-secondary: #5e5a54;
+        --text-muted: #87827a;
+        --heading: #121110;
+        --code-bg: #ffffff;
+        --green: #147a5b;
+        --green-bg: rgba(20, 122, 91, 0.09);
+        --green-border: rgba(20, 122, 91, 0.26);
+        --green-ink: #ffffff;
+        --amber: #b45309;
+        --amber-bg: rgba(180, 83, 9, 0.08);
+        --amber-border: rgba(180, 83, 9, 0.26);
+        --red: #dc2626;
+        --red-bg: rgba(220, 38, 38, 0.08);
+        --red-border: rgba(220, 38, 38, 0.26);
+        --shadow: 0 18px 48px rgba(28, 25, 23, 0.14);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-sans);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app-frame {
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+      }
+
+      .titlebar {
+        height: 44px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 16px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+        -webkit-app-region: drag;
+        user-select: none;
+      }
+
+      .titlebar-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .brand-mark {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: var(--green-bg);
+        border: 1px solid var(--green-border);
+        color: var(--green);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 12px;
+      }
+
+      .brand-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--heading);
+        letter-spacing: -0.01em;
+      }
+
+      .titlebar-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        -webkit-app-region: no-drag;
+      }
+
+      .main-content {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+
+      .shell-card {
+        width: 100%;
+        max-width: 980px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: 280px 1fr;
+      }
+
+      @media (max-width: 780px) {
+        .shell-card {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .sidebar {
+        background: var(--surface2);
+        border-right: 1px solid var(--border);
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .sidebar-header {
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+      }
+
+      .profile-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex: 1;
+      }
+
+      .profile-item {
+        width: 100%;
+        text-align: left;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 10px 12px;
+        color: var(--text);
+        cursor: pointer;
+        transition: border-color 140ms ease, background 140ms ease;
+      }
+
+      .profile-item:hover {
+        border-color: var(--border-strong);
+      }
+
+      .profile-item.active {
+        border-color: var(--green-border);
+        background: var(--green-bg);
+      }
+
+      .profile-item-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--heading);
+      }
+
+      .profile-mode-chip {
+        font-size: 10px;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: var(--surface3);
+        color: var(--text-secondary);
+        font-weight: 500;
+      }
+
+      .profile-sub {
+        margin-top: 4px;
+        font-size: 11px;
+        color: var(--text-secondary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .detail-pane {
+        padding: 22px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .status-hero {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .status-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--surface2);
+      }
+
+      .status-badge.connected {
+        color: var(--green);
+        background: var(--green-bg);
+        border-color: var(--green-border);
+      }
+
+      .status-badge.connecting,
+      .status-badge.starting,
+      .status-badge.reconnecting {
+        color: var(--amber);
+        background: var(--amber-bg);
+        border-color: var(--amber-border);
+      }
+
+      .status-badge.error,
+      .status-badge.stopped {
+        color: var(--red);
+        background: var(--red-bg);
+        border-color: var(--red-border);
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      .hero-title {
+        margin: 8px 0 4px;
+        font-size: 18px;
+        font-weight: 650;
+        color: var(--heading);
+      }
+
+      .hero-desc {
+        margin: 0;
+        font-size: 13px;
+        color: var(--text-secondary);
+        line-height: 1.5;
+      }
+
+      .action-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      button {
+        font-family: inherit;
+      }
+
+      .btn {
+        border: 1px solid var(--border-strong);
+        background: var(--surface2);
+        color: var(--text);
+        border-radius: 8px;
+        padding: 7px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: opacity 120ms ease, background 120ms ease;
+      }
+
+      .btn:hover:not(:disabled) {
+        background: var(--surface3);
+      }
+
+      .btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: var(--green);
+        color: var(--green-ink);
+        border-color: transparent;
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        opacity: 0.92;
+        background: var(--green);
+      }
+
+      .error-banner {
+        display: none;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: var(--red-bg);
+        border: 1px solid var(--red-border);
+        color: var(--red);
+        font-size: 12px;
+        line-height: 1.5;
+        word-break: break-word;
+      }
+
+      .error-banner.visible {
+        display: block;
+      }
+
+      .section-box {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface2);
+        padding: 12px 14px;
+      }
+
+      .section-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--heading);
+        margin-bottom: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .form-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .form-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .form-field.full {
+        grid-column: 1 / -1;
+      }
+
+      .form-label {
+        font-size: 11px;
+        color: var(--text-secondary);
+      }
+
+      .input {
+        background: var(--code-bg);
+        border: 1px solid var(--border-strong);
+        border-radius: 7px;
+        padding: 7px 10px;
+        font-size: 12px;
+        color: var(--text);
+        font-family: var(--font-mono);
+        outline: none;
+      }
+
+      .input:focus {
+        border-color: var(--green-border);
+      }
+
+      .binaries-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .bin-chip {
+        font-size: 11px;
+        font-family: var(--font-mono);
+        padding: 3px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-secondary);
+      }
+
+      .bin-chip.ok {
+        border-color: var(--green-border);
+        color: var(--green);
+      }
+
+      .log-tail {
+        margin: 0;
+        background: var(--code-bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        line-height: 1.45;
+        color: var(--text-secondary);
+        max-height: 150px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+
+      .inline-feedback {
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-frame">
+      <header class="titlebar" id="titlebar">
+        <div class="titlebar-left" id="titlebar-left">
+          <span class="brand-mark">C</span>
+          <span class="brand-title">Cut 桌面工作台</span>
+        </div>
+        <div class="titlebar-actions">
+          <button type="button" class="btn" id="btn-theme-toggle">切换暖白纸面</button>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <div class="shell-card">
+          <aside class="sidebar">
+            <div class="sidebar-header">工作站配置</div>
+            <div class="profile-list" id="profile-list"></div>
+            <button type="button" class="btn" id="btn-switch-local">切换为本机引擎</button>
+          </aside>
+
+          <section class="detail-pane">
+            <div class="status-hero">
+              <div>
+                <div class="status-badge starting" id="status-badge">
+                  <span class="dot"></span>
+                  <span id="status-badge-text">正在初始化…</span>
+                </div>
+                <h1 class="hero-title" id="hero-title">本机引擎 (Mac)</h1>
+                <p class="hero-desc" id="hero-desc">正在准备 Cut 工作站连接与会话鉴权…</p>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn-primary" id="btn-reconnect">立即重连</button>
+                <button type="button" class="btn" id="btn-restart-local">重启本地引擎</button>
+              </div>
+            </div>
+
+            <div class="error-banner" id="error-banner"></div>
+
+            <div class="section-box" id="quick-edit-box" style="display: none">
+              <div class="section-title">
+                <span>连接参数快速修复</span>
+                <span class="inline-feedback" id="probe-feedback"></span>
+              </div>
+              <div class="form-grid" id="quick-edit-fields"></div>
+              <div class="action-row" style="margin-top: 10px">
+                <button type="button" class="btn btn-primary" id="btn-save-connect">保存并连接</button>
+                <button type="button" class="btn" id="btn-probe-conn">探测连通性</button>
+                <button type="button" class="btn" id="btn-clear-token">清除已存令牌</button>
+              </div>
+            </div>
+
+            <div class="section-box">
+              <div class="section-title">
+                <span>运行环境与工具链诊断</span>
+                <span class="inline-feedback" id="login-shell-badge"></span>
+              </div>
+              <div class="binaries-grid" id="binaries-grid"></div>
+            </div>
+
+            <div class="section-box">
+              <div class="section-title">
+                <span>引擎日志尾部</span>
+                <span class="inline-feedback" id="engine-meta"></span>
+              </div>
+              <pre class="log-tail" id="log-tail">正在等待日志输出…</pre>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+    <script src="./shell.js"></script>
+  </body>
+</html>

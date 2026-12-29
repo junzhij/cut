@@ -254,6 +254,7 @@ interface UiState extends PersistedLayout {
   studioChatScope: StudioChatScope;
   importModalOpen: boolean;
   commandPaletteOpen: boolean;
+  workstationCenterOpen: boolean;
   composerDraftInsert: string | null;
   pendingComposerMentions: ContextMention[];
   isDraggingLayout: boolean;
@@ -309,6 +310,7 @@ interface UiState extends PersistedLayout {
   toggleStudioChatScope: () => void;
   setImportModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setWorkstationCenterOpen: (open: boolean) => void;
   requestComposerDraftInsert: (text: string) => void;
   consumeComposerDraftInsert: () => void;
   queueComposerMentions: (mentions: ContextMention[]) => void;
@@ -357,6 +359,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   studioChatScope: "project",
   importModalOpen: false,
   commandPaletteOpen: false,
+  workstationCenterOpen: false,
   composerDraftInsert: null,
   pendingComposerMentions: [],
   isDraggingLayout: false,
@@ -698,6 +701,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     set((s) => ({ studioChatScope: s.studioChatScope === "app" ? "project" : "app" })),
   setImportModalOpen: (open) => set({ importModalOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  setWorkstationCenterOpen: (open) => set({ workstationCenterOpen: open }),
   requestComposerDraftInsert: (text) => set({ composerDraftInsert: text }),
   consumeComposerDraftInsert: () => set({ composerDraftInsert: null }),
   queueComposerMentions: (mentions) =>

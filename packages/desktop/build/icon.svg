@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="cutBg" x1="512" y1="64" x2="512" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22201E"/>
+      <stop offset="100%" stop-color="#121110"/>
+    </linearGradient>
+    <linearGradient id="cutAccent" x1="490" y1="310" x2="730" y2="710" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5CF2BF"/>
+      <stop offset="100%" stop-color="#1FC992"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer Apple squircle base -->
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#cutBg)" stroke="#33302C" stroke-width="10"/>
+  <!-- Inner subtle frame -->
+  <rect x="196" y="232" width="632" height="560" rx="52" stroke="#36332E" stroke-width="16" fill="#181715"/>
+  <!-- Left editorial C-frame / film gate -->
+  <path d="M 320 326 H 510 L 424 512 L 510 698 H 320 C 294 698 274 678 274 652 V 372 C 274 346 294 326 320 326 Z" fill="#F3F1EC"/>
+  <!-- Right precision cut play/splice wedge -->
+  <path d="M 556 326 L 758 512 L 556 698 L 484 512 Z" fill="url(#cutAccent)"/>
+  <!-- Precision timeline hairline -->
+  <rect x="466" y="272" width="14" height="480" rx="7" fill="#121110"/>
+  <rect x="470" y="284" width="6" height="456" rx="3" fill="#F3F1EC" opacity="0.28"/>
+</svg>

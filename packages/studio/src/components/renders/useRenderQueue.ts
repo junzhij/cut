@@ -105,6 +105,7 @@ export function useRenderQueue(
   // never trigger a feedback prompt — the user did not just watch them happen.
   const sessionJobs = useRef(new Map<string, FeedbackContext>());
   const promptedJobIds = useRef(new Set<string>());
+  const notifiedCompleteIdsRef = useRef(new Set<string>());
 
   /**
    * The one way a render started here enters the list. Every start path — the
@@ -475,6 +476,29 @@ export function useRenderQueue(
       });
     }
   }, [jobs]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    for (const job of jobs) {
+      if (job.status !== "complete") continue;
+      if (!sessionJobs.current.has(job.id)) continue;
+      if (notifiedCompleteIdsRef.current.has(job.id)) continue;
+      notifiedCompleteIdsRef.current.add(job.id);
+      window.dispatchEvent(
+        new CustomEvent("cut:render-complete", {
+          detail: {
+            projectId,
+            jobId: job.id,
+            filename: job.filename,
+            url: buildProjectApiPath(
+              projectId,
+              `/renders/file/${encodeURIComponent(job.filename)}`,
+            ),
+          },
+        }),
+      );
+    }
+  }, [jobs, projectId]);
 
   // Clean up EventSource on unmount or projectId change
   useEffect(() => {

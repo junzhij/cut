@@ -8,6 +8,7 @@ import type {
 import {
   Books,
   Copy,
+  FolderOpen,
   HardDrives,
   Heartbeat,
   Plugs,
@@ -18,6 +19,7 @@ import {
 import { useModalFocusTrap } from "../../hooks/useModalFocusTrap";
 import { api } from "../../lib/api";
 import { copyTextSafe } from "../../lib/clipboard";
+import { getDesktopBridge, useIsDesktop } from "../../lib/desktopBridge";
 import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
 import { useAppAgentActivity, useAppSessionStore } from "../../stores/appSessionStore";
 import { useLibraryStore } from "../../stores/libraryStore";
@@ -78,6 +80,7 @@ export function LibraryStudioModal({
   const setLibraryAiOpen = useUiStore((s) => s.setLibraryAiOpen);
   const toggleLibraryAiOpen = useUiStore((s) => s.toggleLibraryAiOpen);
   const appActivity = useAppAgentActivity();
+  const isDesktop = useIsDesktop();
 
   const [mountOpen, setMountOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
@@ -300,6 +303,57 @@ export function LibraryStudioModal({
     }
   };
 
+  const handleFinderPickFiles = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    try {
+      const paths = await bridge.pickFiles({
+        title: l("从访达选择素材文件", "Select Library Assets from Finder"),
+        multi: true,
+        extensions: [
+          "mp4",
+          "mov",
+          "webm",
+          "mkv",
+          "m4v",
+          "mp3",
+          "wav",
+          "m4a",
+          "aac",
+          "ogg",
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "gif",
+          "svg",
+          "woff2",
+          "woff",
+          "ttf",
+          "otf",
+        ],
+      });
+      if (paths.length === 0) return;
+      const res = await bridge.ingestLocalFiles(paths, {
+        scope: "library",
+        folderId: uploadFolderId,
+      });
+      if (!res.ok) {
+        showToast(res.error || l("导入素材失败", "Failed to import files"), true);
+        return;
+      }
+      await notifyMutated("item_created");
+      showToast(
+        l(
+          `已从本地导入 ${res.uploadedCount} 个素材到全局库`,
+          `Imported ${res.uploadedCount} file(s) to Global Library`,
+        ),
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
   const handleCopyMcpSnippet = async () => {
     try {
       const data = await api.getAppMcpSnippet();
@@ -413,6 +467,19 @@ export function LibraryStudioModal({
               <UploadSimple size={13} />
               <span className="hidden sm:inline">{l("上传素材", "Upload")}</span>
             </button>
+
+            {isDesktop && (
+              <button
+                type="button"
+                data-testid="library-finder-pick-btn"
+                onClick={() => void handleFinderPickFiles()}
+                className="cut-btn-secondary h-8 px-2.5 text-[12px] inline-flex items-center gap-1.5"
+                title={l("从访达选择本地文件直接入库", "Select local files from Finder")}
+              >
+                <FolderOpen size={13} />
+                <span className="hidden lg:inline">{l("从访达选择文件", "Finder…")}</span>
+              </button>
+            )}
 
             <button
               type="button"

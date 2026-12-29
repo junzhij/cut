@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentProviderId, AgentStatusInfo } from "@cut/shared";
@@ -10,21 +10,39 @@ import {
 } from "./modelCatalog.js";
 import type { ProbeAgentOptions } from "./types.js";
 
+function isExecutableFile(candidate: string | undefined): candidate is string {
+  if (!candidate) return false;
+  try {
+    if (!existsSync(candidate)) return false;
+    if (!statSync(candidate).isFile()) return false;
+    accessSync(candidate, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveBinaryPath(name: string): string | undefined {
+  if (name === "bun" && isExecutableFile(process.env.CUT_BUN_PATH)) {
+    return process.env.CUT_BUN_PATH;
+  }
+
   const fromPath = Bun.which(name);
-  if (fromPath) return fromPath;
+  if (fromPath && isExecutableFile(fromPath)) return fromPath;
 
   const home = homedir();
   const candidates = [
+    join("/opt", "homebrew", "bin", name),
+    join("/opt", "homebrew", "sbin", name),
+    join(home, ".bun", "bin", name),
     join(home, ".local", "bin", name),
     join("/usr", "local", "bin", name),
     join("/usr", "bin", name),
     join(home, ".npm-global", "bin", name),
-    join(home, ".bun", "bin", name),
   ];
 
   for (const candidate of candidates) {
-    if (existsSync(candidate)) {
+    if (isExecutableFile(candidate)) {
       return candidate;
     }
   }
