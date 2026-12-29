@@ -13,6 +13,7 @@ import {
   TokenStore,
 } from "./auth/index.js";
 import {
+  LibraryRepo,
   openDatabase,
   PendingEditsRepo,
   ProjectsRepo,
@@ -20,6 +21,12 @@ import {
   SettingsRepo,
 } from "./db/index.js";
 import { ShadowGitService } from "./git/index.js";
+import { ensureAppAgentWorkspace } from "./mcp/appAgentWorkspace.js";
+import {
+  GlobalBrandKitService,
+  GlobalLibraryService,
+  importLibraryFileAsReference,
+} from "./media/index.js";
 import {
   createCutStudioAdapter,
   ProjectService,
@@ -29,6 +36,7 @@ import {
 import { PtyService, type PtySessionHandle } from "./pty/index.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createFsRoutes } from "./routes/fs.js";
+import { createLibraryRoutes } from "./routes/library.js";
 import { createMediaRoutes } from "./routes/media.js";
 import { createProjectRoutes } from "./routes/projects.js";
 import { createSettingsRoutes } from "./routes/settings.js";
@@ -68,10 +76,14 @@ export interface CutServerContext {
   sessionsRepo: SessionsRepo;
   pendingEditsRepo: PendingEditsRepo;
   settingsRepo: SettingsRepo;
+  libraryRepo: LibraryRepo;
   tokenStore: TokenStore;
   skillsService: SkillsService;
   shadowGit: ShadowGitService;
+  globalBrandKitService: GlobalBrandKitService;
+  globalLibraryService: GlobalLibraryService;
   projectService: ProjectService;
+  appAgentDir: string;
   studioHandle: CutStudioAdapterHandle;
   studioAdapter: StudioApiAdapter;
   emitSseFileChange: (projectId: string, relPath?: string) => void;
@@ -93,6 +105,9 @@ export interface CreateCutAppOptions {
   projectsDir?: string;
   snapshotsDir?: string;
   skillsDir?: string;
+  brandKitsDir?: string;
+  libraryDir?: string;
+  appAgentDir?: string;
   historyRoot?: string;
   webDistDir?: string;
   extraAllowedHosts?: string[];
@@ -171,6 +186,7 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
   const sessionsRepo = new SessionsRepo(db);
   const pendingEditsRepo = new PendingEditsRepo(db);
   const settingsRepo = new SettingsRepo(db, options.settingsKeyFile);
+  const libraryRepo = new LibraryRepo(db);
 
   const tokenStore = new TokenStore(db, {
     authToken: options.authToken,
@@ -179,12 +195,19 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
   });
 
   const skillsService = new SkillsService(options.skillsDir);
+  const appAgentDir = ensureAppAgentWorkspace({
+    appAgentDir: options.appAgentDir,
+    dbPath: options.dbPath,
+    skillsService,
+  });
   const shadowGit = new ShadowGitService({ snapshotsDir: options.snapshotsDir });
+  const globalBrandKitService = new GlobalBrandKitService(options.brandKitsDir);
   const projectService = new ProjectService(
     projectsRepo,
     skillsService,
     shadowGit,
     options.projectsDir,
+    globalBrandKitService,
   );
   const ptyService = new PtyService();
 
@@ -202,6 +225,22 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
     projectsRepo,
     getServerOrigin,
     historyRoot: options.historyRoot,
+  });
+
+  const globalLibraryService = new GlobalLibraryService({
+    libraryDir: options.libraryDir,
+    libraryRepo,
+    projectsRepo,
+    projectService,
+    onProjectFileMutated: (id, dir, relPath) => {
+      studioHandle.invalidateProjectSignature(dir);
+      studioHandle.emitFileChange(id, relPath);
+    },
+  });
+  globalLibraryService.setReferenceImporter(async (opts) => {
+    const imported = await importLibraryFileAsReference(opts);
+    studioHandle.emitReferencesChange(opts.projectId, "updated");
+    return imported;
   });
 
   shadowGit.setOnRollback((projectId, projectDir) => {
@@ -222,10 +261,14 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
     sessionsRepo,
     pendingEditsRepo,
     settingsRepo,
+    libraryRepo,
     tokenStore,
     skillsService,
     shadowGit,
+    globalBrandKitService,
+    globalLibraryService,
     projectService,
+    appAgentDir,
     studioHandle,
     studioAdapter: studioHandle.adapter,
     emitSseFileChange: studioHandle.emitFileChange,
@@ -255,20 +298,39 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
       projectService,
       skillsService,
       pendingEditsRepo,
-      onProjectCreated: (id, dir) => studioHandle.ensureProjectWatched(id, dir),
-      onProjectDeleted: (_id, dir) => studioHandle.unwatchProject(dir),
+      onProjectCreated: (id, dir, reason = "created") => {
+        studioHandle.ensureProjectWatched(id, dir);
+        studioHandle.emitProjectsChange(reason, id);
+      },
+      onProjectUpdated: (id) => studioHandle.emitProjectsChange("updated", id),
+      onProjectDeleted: (id, dir) => {
+        studioHandle.unwatchProject(dir);
+        studioHandle.emitProjectsChange("deleted", id);
+      },
+      onReferencesMutated: (id, reason) => studioHandle.emitReferencesChange(id, reason),
     }),
   );
   app.route("/", createFsRoutes());
   app.route(
     "/",
+    createLibraryRoutes({
+      libraryService: globalLibraryService,
+      getServerOrigin,
+    }),
+  );
+  app.route(
+    "/",
     createMediaRoutes({
       projectService,
       settingsRepo,
+      globalBrandKitService,
+      libraryRepo,
+      shadowGit,
       onProjectFileMutated: (id, dir, relPath) => {
         studioHandle.invalidateProjectSignature(dir);
         studioHandle.emitFileChange(id, relPath);
       },
+      onReferencesMutated: (id, reason) => studioHandle.emitReferencesChange(id, reason),
     }),
   );
   app.route("/", createSettingsRoutes(settingsRepo));
@@ -279,7 +341,7 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
   }
 
   // HyperFrames Studio routes + /api/* fallback
-  app.route("/", createStudioRoutes({ studioHandle, allowedHosts }));
+  app.route("/", createStudioRoutes({ studioHandle, allowedHosts, libraryService: globalLibraryService }));
 
   // Built frontend static serving + SPA fallback
   const webDistDir = resolveWebDistDir(options.webDistDir);
@@ -342,7 +404,7 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
     server?: { upgrade: (req: Request, opts: { data: CutWsData }) => boolean },
   ) => {
     const url = new URL(req.url);
-    if (url.pathname.startsWith("/ws/") && server) {
+    if ((url.pathname.startsWith("/ws/") || url.pathname.startsWith("/api/cut/ws/")) && server) {
       if (!isWebSocketRequestAuthenticated(req, url, tokenStore)) {
         return new Response(JSON.stringify({ error: "Unauthorized WebSocket connection" }), {
           status: 401,

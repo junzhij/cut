@@ -10,7 +10,7 @@ import type {
   PendingVideoEdit,
   PermissionDecision,
   PermissionRequestPayload,
-  StudioToolName,
+  StudioAnyCallableToolName,
 } from "@cut/shared";
 import {
   AgentOrchestrator,
@@ -225,6 +225,48 @@ describe("promptBuilder", () => {
     expect(built).toContain("normalized (0.500, 0.500)");
     expect(built).toContain("4.00s to 6.50s");
     expect(built).toContain("Apply these updates smoothly.");
+  });
+
+  it("injects lightweight Brand Kit pointer ONLY when project is bound, and zero constraints when unbound", () => {
+    const unboundPrompt = buildAgentPrompt({
+      prompt: "Create a vibrant opener.",
+      compositionPath: "index.html",
+      playheadTime: 0,
+      boundBrandKit: null,
+    });
+    expect(unboundPrompt).toContain("## Studio Context");
+    expect(unboundPrompt).not.toContain("Brand Kit");
+    expect(unboundPrompt).not.toContain("frame.md");
+
+    const boundPrompt = buildAgentPrompt({
+      prompt: "Create a vibrant opener.",
+      compositionPath: "index.html",
+      playheadTime: 0,
+      boundBrandKit: { name: "Acme Motion", filePath: "frame.md" },
+    });
+    expect(boundPrompt).toContain("## Studio Context");
+    expect(boundPrompt).toContain(
+      "- Brand Kit (Acme Motion): `frame.md` (follow palette, typography, logo, motion pacing & rules in this file)",
+    );
+
+    // Avoid duplicating Brand Kit line when user explicitly @-mentioned frame.md
+    const explicitMentionPrompt = buildAgentPrompt({
+      prompt: "Apply brand tokens.",
+      compositionPath: "index.html",
+      boundBrandKit: { name: "Acme Motion", filePath: "frame.md" },
+      mentions: [
+        {
+          id: "m-bk",
+          trigger: "@",
+          kind: "brand_kit",
+          label: "Brand Kit (frame.md)",
+          value: "frame.md",
+        },
+      ],
+    });
+    const matches = explicitMentionPrompt.match(/frame\.md/g) ?? [];
+    expect(matches.length).toBe(2); // once in label, once in value — no duplicate pointer line
+    expect(explicitMentionPrompt).not.toContain("- Brand Kit (Acme Motion):");
   });
 });
 
@@ -600,7 +642,7 @@ describe("AgentOrchestrator + SandboxAdapter end-to-end", () => {
     expect(html).toContain("#f5c542");
 
     // Check real MCP tool calls executed
-    const calledTools = mcpCalls.map((c) => c.toolName as StudioToolName);
+    const calledTools = mcpCalls.map((c) => c.toolName as StudioAnyCallableToolName);
     expect(calledTools).toContain("studio_look");
     expect(calledTools).toContain("studio_seek");
     expect(calledTools).toContain("studio_frame");
@@ -845,5 +887,85 @@ describe("AgentOrchestrator + SandboxAdapter end-to-end", () => {
     expect((await store.getSession(session.id))?.cliSessionId).toBe(
       "550e8400-e29b-41d4-a716-446655440000",
     );
+  });
+
+  it("SandboxAdapter prefers hand-edited frame.md over stale .cut-cache/brand-kit.json and injects @font-face into index.html", async () => {
+    const projectDir = makeTempDir("cut-sandbox-brand-");
+    const mcpConfigsDir = makeTempDir("cut-sandbox-brand-mcp-");
+    mkdirSync(join(projectDir, ".cut-cache"), { recursive: true });
+    writeFileSync(
+      join(projectDir, "index.html"),
+      `<!doctype html><html><head><style>:root { --ground: #0a0a0a; --ink: #f5f5f5; --accent: #22c55e; --font-display: Inter, sans-serif; } html, body { background: #0a0a0a; }</style></head><body><div id="root"><h1 id="title">Hi</h1></div></body></html>`,
+      "utf8",
+    );
+    // Write STALE cache JSON with old accent #111111
+    writeFileSync(
+      join(projectDir, ".cut-cache", "brand-kit.json"),
+      JSON.stringify({
+        name: "Stale Cache",
+        colors: [{ role: "accent", hex: "#111111" }],
+        typography: { displayFont: "OldFont" },
+      }),
+      "utf8",
+    );
+    // Write hand-edited frame.md with fresh accent #ff5500 and @font-face
+    writeFileSync(
+      join(projectDir, "frame.md"),
+      `# Fresh Brand — frame.md
+
+\`\`\`css
+@font-face {
+  font-family: "AcmeDisplay Bold";
+  src: url("assets/brand-kit/AcmeDisplay-Bold.woff2") format("woff2");
+  font-display: swap;
+}
+
+:root {
+  --ground: #10141f;
+  --ink: #ffffff;
+  --accent: #ff5500;
+}
+\`\`\`
+
+| Token | Value |
+| --- | --- |
+| Display Font | \`AcmeDisplay Bold\` |
+`,
+      "utf8",
+    );
+
+    const session = makeSession({ agentId: "sandbox" });
+    const { store } = createInMemoryStore(session);
+    const orchestrator = new AgentOrchestrator({
+      store,
+      mcpConfigsDir,
+      enableSandbox: true,
+      getProjectContext: () => ({
+        projectDir,
+        boundBrandKit: { name: "Fresh Brand", filePath: "frame.md" },
+      }),
+    });
+
+    await orchestrator.send(session.id, {
+      prompt: "Apply brand kit from frame.md",
+      mentions: [
+        {
+          id: "m-brand",
+          trigger: "@",
+          kind: "brand_kit",
+          label: "Brand Kit",
+          value: "frame.md",
+        },
+      ],
+    });
+    await orchestrator.waitForSessionIdle(session.id);
+
+    const html = readFileSync(join(projectDir, "index.html"), "utf8");
+    expect(html).toContain("--accent: #ff5500;");
+    expect(html).toContain("--ground: #10141f;");
+    expect(html).toContain('"AcmeDisplay Bold"');
+    expect(html).toContain('@font-face {');
+    expect(html).toContain('url("assets/brand-kit/AcmeDisplay-Bold.woff2")');
+    expect(html).not.toContain("#111111");
   });
 });

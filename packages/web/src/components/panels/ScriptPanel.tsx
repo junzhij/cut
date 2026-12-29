@@ -9,10 +9,14 @@ import {
   AppWindow,
   ArrowCounterClockwise,
   ArrowSquareOut,
+  CaretDown,
   ChatText,
   DownloadSimple,
+  Eye,
+  EyeSlash,
   FilmSlate,
   Key,
+  MagnifyingGlass,
   MagnifyingGlassPlus,
   PencilSimple,
   Plus,
@@ -29,6 +33,7 @@ import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
 import { broadcastPlayheadSeek } from "../../lib/windowSync";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
+import { computeTranscriptStats } from "./panelUtils";
 
 interface ScriptPanelProps {
   projectId: string;
@@ -97,6 +102,8 @@ export function ScriptPanel({
   const [importText, setImportText] = useState("");
   const [importing, setImporting] = useState(false);
   const [hideFillersBar, setHideFillersBar] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [hideCutWords, setHideCutWords] = useState(false);
 
   const [anchorIndex, setAnchorIndex] = useState<number | null>(null);
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
@@ -131,6 +138,8 @@ export function ScriptPanel({
     setInlineMode(null);
     setAsrNotice(null);
     setHideFillersBar(false);
+    setSearchQuery("");
+    setHideCutWords(false);
     void loadTranscript();
   }, [loadTranscript]);
 
@@ -140,7 +149,25 @@ export function ScriptPanel({
   );
 
   const words = transcript?.words ?? [];
-  const paragraphs = useMemo(() => buildParagraphs(words), [words]);
+  const stats = useMemo(() => computeTranscriptStats(words), [words]);
+
+  // Reset hideCutWords automatically when no cut words remain so future cuts never vanish silently
+  useEffect(() => {
+    if (hideCutWords && stats.cutWords === 0) {
+      setHideCutWords(false);
+    }
+  }, [hideCutWords, stats.cutWords]);
+  const visibleWords = useMemo(
+    () => (hideCutWords ? words.filter((w) => !w.cut) : words),
+    [words, hideCutWords],
+  );
+  const paragraphs = useMemo(() => buildParagraphs(visibleWords), [visibleWords]);
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const matchingWordCount = useMemo(() => {
+    if (!normalizedSearch) return 0;
+    return visibleWords.filter((w) => w.text.toLowerCase().includes(normalizedSearch)).length;
+  }, [visibleWords, normalizedSearch]);
 
   const selectedWordList = useMemo(() => {
     const idxs = Array.from(selectedIndices).sort((a, b) => a - b);
@@ -317,7 +344,11 @@ export function ScriptPanel({
     if (shiftKey && anchorIndex !== null) {
       const [lo, hi] = anchorIndex <= idx ? [anchorIndex, idx] : [idx, anchorIndex];
       const next = new Set<number>();
-      for (let i = lo; i <= hi; i++) next.add(i);
+      for (let i = lo; i <= hi; i++) {
+        // When "Hide cuts" is active, only select visible non-cut words in the range
+        if (hideCutWords && words[i]?.cut) continue;
+        next.add(i);
+      }
       setSelectedIndices(next);
     } else {
       setAnchorIndex(idx);
@@ -390,23 +421,27 @@ export function ScriptPanel({
           setInlineMode(null);
         }
       }}
-      className="h-full flex flex-col min-h-0 outline-none"
+      className="cut-side-panel h-full flex flex-col min-h-0 outline-none"
       style={{ background: "var(--cut-surface)", color: "var(--cut-text)" }}
     >
       {/* Header (hidden when inside FloatingPanelWindow or StandalonePanelView) */}
       {!embeddedInFloating && !standalone && (
         <div
-          className="h-10 px-3 flex items-center justify-between gap-2 shrink-0"
+          data-testid="script-panel-header"
+          className="h-10 px-3 flex items-center justify-between gap-1.5 shrink-0"
           style={{ borderBottom: "1px solid var(--cut-border)" }}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <TextAa size={15} style={{ color: "var(--cut-accent-green)" }} />
-            <span className="text-[12.5px] font-semibold whitespace-nowrap" style={{ color: "var(--cut-heading)" }}>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <TextAa size={15} className="shrink-0" style={{ color: "var(--cut-accent-green)" }} />
+            <span
+              className="text-[12.5px] font-semibold whitespace-nowrap truncate"
+              style={{ color: "var(--cut-heading)" }}
+            >
               {l("文稿剪辑", "Script")}
             </span>
             {words.length > 0 && (
               <span
-                className="text-[10px] cut-mono px-1.5 py-0.5 rounded whitespace-nowrap"
+                className="cut-panel-badge-optional text-[10px] cut-mono px-1.5 py-0.5 rounded whitespace-nowrap shrink-0"
                 style={{
                   background: "var(--cut-surface2)",
                   border: "1px solid var(--cut-border)",
@@ -418,20 +453,20 @@ export function ScriptPanel({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             {transcript?.exists && (
               <>
                 <a
                   href={api.getTranscriptExportUrl(projectId, "srt", true)}
-                  className="cut-btn-ghost h-6 px-1.5 text-[10.5px] cut-mono inline-flex items-center gap-1"
+                  className="cut-btn-ghost h-6 px-1.5 text-[10.5px] cut-mono inline-flex items-center gap-1 shrink-0"
                   title={l("下载 SRT 字幕（已排除删剪字词）", "Download SRT captions (excluding cut words)")}
                 >
-                  <DownloadSimple size={11} />
+                  <DownloadSimple size={11} className="cut-panel-badge-optional shrink-0" />
                   SRT
                 </a>
                 <a
                   href={api.getTranscriptExportUrl(projectId, "vtt", true)}
-                  className="cut-btn-ghost h-6 px-1.5 text-[10.5px] cut-mono inline-flex items-center gap-1"
+                  className="cut-btn-ghost h-6 px-1.5 text-[10.5px] cut-mono inline-flex items-center gap-1 shrink-0"
                   title={l("下载 VTT 字幕（已排除删剪字词）", "Download VTT captions (excluding cut words)")}
                 >
                   VTT
@@ -480,22 +515,53 @@ export function ScriptPanel({
           borderBottom: "1px solid var(--cut-border)",
         }}
       >
+        {(embeddedInFloating || standalone) && words.length > 0 && (
+          <div className="flex items-center justify-between gap-2 pb-1 text-[10.5px] cut-mono" style={{ borderBottom: "1px solid var(--cut-border)" }}>
+            <span style={{ color: "var(--cut-text-secondary)" }}>
+              {stats.keptWords}/{stats.totalWords}
+              {isZh ? "词" : "w"} · {stats.keptDurationSec.toFixed(1)}s
+            </span>
+            {transcript?.exists && (
+              <div className="flex items-center gap-1">
+                <a
+                  href={api.getTranscriptExportUrl(projectId, "srt", true)}
+                  className="cut-btn-ghost h-5 px-1.5 text-[10px] inline-flex items-center gap-1"
+                  title={l("下载 SRT 字幕（已排除删剪字词）", "Download SRT captions (excluding cut words)")}
+                >
+                  <DownloadSimple size={10} />
+                  SRT
+                </a>
+                <a
+                  href={api.getTranscriptExportUrl(projectId, "vtt", true)}
+                  className="cut-btn-ghost h-5 px-1.5 text-[10px] inline-flex items-center gap-1"
+                  title={l("下载 VTT 字幕（已排除删剪字词）", "Download VTT captions (excluding cut words)")}
+                >
+                  VTT
+                </a>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="flex items-center gap-1.5">
-          <select
-            aria-label={l("选择要转写的音视频素材", "Select media asset to transcribe")}
-            value={selectedAsset}
-            onChange={(e) => setSelectedAsset(e.target.value)}
-            className="cut-input h-7 px-2 text-[11px] cut-mono flex-1 min-w-0 truncate"
-          >
-            <option value="">
-              {avAssets.length ? l("选择音视频素材…", "Choose clip…") : l("暂无音视频素材", "No clips yet")}
-            </option>
-            {avAssets.map((a) => (
-              <option key={a.relativePath} value={a.relativePath}>
-                {a.name} {a.duration ? `(${a.duration.toFixed(1)}s)` : ""}
+          <div className="cut-select-wrap flex-1 min-w-0">
+            <select
+              aria-label={l("选择要转写的音视频素材", "Select media asset to transcribe")}
+              value={selectedAsset}
+              onChange={(e) => setSelectedAsset(e.target.value)}
+              className="cut-input cut-select h-7 px-2 text-[11px] cut-mono w-full truncate"
+            >
+              <option value="">
+                {avAssets.length ? l("选择音视频素材…", "Choose clip…") : l("暂无音视频素材", "No clips yet")}
               </option>
-            ))}
-          </select>
+              {avAssets.map((a) => (
+                <option key={a.relativePath} value={a.relativePath}>
+                  {a.name} {a.duration ? `(${a.duration.toFixed(1)}s)` : ""}
+                </option>
+              ))}
+            </select>
+            <CaretDown size={10} className="cut-select-caret" />
+          </div>
 
           <input
             ref={fileInputRef}
@@ -521,18 +587,21 @@ export function ScriptPanel({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <select
-            aria-label={l("语音转写引擎", "Transcription engine")}
-            value={engine}
-            onChange={(e) => setEngine(e.target.value as typeof engine)}
-            className="cut-input h-7 px-2 text-[11px] cut-mono w-[112px] shrink-0"
-          >
-            <option value="auto">{l("自动选择", "Auto")}</option>
-            <option value="whisper">Whisper</option>
-            <option value="parakeet">Parakeet</option>
-            <option value="openai">OpenAI</option>
-            <option value="heygen">HeyGen</option>
-          </select>
+          <div className="cut-select-wrap w-[112px] shrink-0">
+            <select
+              aria-label={l("语音转写引擎", "Transcription engine")}
+              value={engine}
+              onChange={(e) => setEngine(e.target.value as typeof engine)}
+              className="cut-input cut-select h-7 px-2 text-[11px] cut-mono w-full"
+            >
+              <option value="auto">{l("自动选择", "Auto")}</option>
+              <option value="whisper">Whisper</option>
+              <option value="parakeet">Parakeet</option>
+              <option value="openai">OpenAI</option>
+              <option value="heygen">HeyGen</option>
+            </select>
+            <CaretDown size={10} className="cut-select-caret" />
+          </div>
 
           <button
             type="button"
@@ -573,16 +642,15 @@ export function ScriptPanel({
           }}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
+            <div className="cut-segmented inline-flex items-center gap-0.5">
               {(["text", "srt", "vtt", "json"] as const).map((fmt) => (
                 <button
                   key={fmt}
                   type="button"
+                  data-active={importFormat === fmt ? "true" : "false"}
                   onClick={() => setImportFormat(fmt)}
-                  className="h-6 px-2 rounded text-[10.5px] cut-mono uppercase"
+                  className="cut-segmented-item h-5 px-2 text-[10.5px] cut-mono uppercase"
                   style={{
-                    background: importFormat === fmt ? "var(--cut-surface)" : "transparent",
-                    border: `1px solid ${importFormat === fmt ? "var(--cut-border-light)" : "transparent"}`,
                     color: importFormat === fmt ? "var(--cut-heading)" : "var(--cut-text-secondary)",
                   }}
                 >
@@ -610,6 +678,16 @@ export function ScriptPanel({
             rows={4}
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && importText.trim()) {
+                e.preventDefault();
+                void handleImport();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                setShowImport(false);
+              }
+            }}
             placeholder={
               importFormat === "text"
                 ? l("粘贴口播纯文本（将自动生成词级时间戳）…", "Paste narration text (auto-generates word timestamps)…")
@@ -619,23 +697,28 @@ export function ScriptPanel({
             }
             className="cut-input w-full p-2 text-[11.5px] cut-mono resize-y"
           />
-          <div className="flex justify-end gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowImport(false)}
-              className="cut-btn-ghost h-7 px-2.5 text-[11px]"
-            >
-              {l("取消", "Cancel")}
-            </button>
-            <button
-              type="button"
-              disabled={importing || !importText.trim()}
-              onClick={() => void handleImport()}
-              className="cut-btn-primary h-7 px-3 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              {importing && <SpinnerGap size={11} className="animate-spin" />}
-              {l("载入文稿", "Load Script")}
-            </button>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] cut-mono" style={{ color: "var(--cut-text-tertiary)" }}>
+              {l("⌘/Ctrl+Enter 载入", "⌘/Ctrl+Enter to load")}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowImport(false)}
+                className="cut-btn-ghost h-7 px-2.5 text-[11px]"
+              >
+                {l("取消", "Cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={importing || !importText.trim()}
+                onClick={() => void handleImport()}
+                className="cut-btn-primary h-7 px-3 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                {importing && <SpinnerGap size={11} className="animate-spin" />}
+                {l("载入文稿", "Load Script")}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -731,11 +814,7 @@ export function ScriptPanel({
             <button
               type="button"
               onClick={() => void handleCutAllFillers()}
-              className="h-6 px-2 rounded text-[10.5px] font-medium whitespace-nowrap"
-              style={{
-                background: "var(--cut-accent-amber)",
-                color: "#0a0a0a",
-              }}
+              className="cut-btn-amber h-6 px-2 text-[10.5px] whitespace-nowrap"
             >
               {l("一键删剪", "Cut all")}
             </button>
@@ -793,9 +872,89 @@ export function ScriptPanel({
           </div>
         ) : (
           <>
-            <div className="text-[10.5px] cut-mono" style={{ color: "var(--cut-text-tertiary)" }}>
-              {l("单击跳帧 · Shift+单击框选区间 · Backspace 删剪", "Click word to seek · Shift+Click range · Backspace to cut")}
+            {/* Search + Hide Cut Preview Utility Strip */}
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
+                <MagnifyingGlass
+                  size={12}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"
+                  style={{ color: "var(--cut-text-tertiary)" }}
+                />
+                <input
+                  type="text"
+                  data-testid="script-word-search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={l("检索文稿字词…", "Find word in script…")}
+                  className="cut-input w-full h-7 pl-6 pr-6 text-[11px]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label={l("清空检索", "Clear search")}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--cut-surface2)]"
+                    style={{ color: "var(--cut-text-tertiary)" }}
+                  >
+                    <X size={10} />
+                  </button>
+                )}
+              </div>
+
+              {stats.cutWords > 0 && (
+                <button
+                  type="button"
+                  data-testid="script-toggle-hide-cuts"
+                  aria-pressed={hideCutWords}
+                  onClick={() => {
+                    const nextHide = !hideCutWords;
+                    setHideCutWords(nextHide);
+                    if (nextHide) {
+                      setSelectedIndices((prev) => {
+                        const filtered = new Set<number>();
+                        for (const idx of prev) {
+                          if (!words[idx]?.cut) filtered.add(idx);
+                        }
+                        return filtered;
+                      });
+                      if (anchorIndex !== null && words[anchorIndex]?.cut) {
+                        setAnchorIndex(null);
+                      }
+                    }
+                  }}
+                  className="h-7 px-2 rounded-md text-[10.5px] inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+                  style={{
+                    background: hideCutWords ? "var(--cut-accent-green-light)" : "var(--cut-bg)",
+                    border: `1px solid ${hideCutWords ? "var(--cut-accent-green-border)" : "var(--cut-border)"}`,
+                    color: hideCutWords ? "var(--cut-accent-green)" : "var(--cut-text-secondary)",
+                  }}
+                  title={
+                    hideCutWords
+                      ? l("显示已删剪的字词", "Show cut words")
+                      : l("隐藏已删剪字词，预览成片口播", "Hide cut words to preview tightened script")
+                  }
+                >
+                  {hideCutWords ? <EyeSlash size={11} /> : <Eye size={11} />}
+                  <span>{hideCutWords ? l("仅看保留", "Kept only") : l("隐藏删剪", "Hide cuts")}</span>
+                </button>
+              )}
             </div>
+
+            <div className="flex items-center justify-between gap-2 text-[10.5px] cut-mono" style={{ color: "var(--cut-text-tertiary)" }}>
+              <span className="truncate">
+                {l("单击跳帧 · Shift+单击框选区间 · Backspace 删剪", "Click word to seek · Shift+Click range · Backspace to cut")}
+              </span>
+              {normalizedSearch ? (
+                <span className="shrink-0" style={{ color: "var(--cut-accent-blue)" }}>
+                  {isZh ? `${matchingWordCount} 处匹配` : `${matchingWordCount} match${matchingWordCount === 1 ? "" : "es"}`}
+                </span>
+              ) : (
+                <span className="shrink-0">
+                  {stats.keptDurationSec.toFixed(1)}s
+                </span>
+              )}
+            </div>
+
             {paragraphs.map((para, pIdx) => (
               <div key={`${pIdx}-${para.start}`} className="flex items-start gap-2.5">
                 <button
@@ -804,7 +963,7 @@ export function ScriptPanel({
                     usePlayerStore.getState().requestSeek(para.start);
                     broadcastPlayheadSeek(projectId, para.start);
                   }}
-                  className="text-[10px] cut-mono pt-1 shrink-0 hover:underline"
+                  className="text-[10px] cut-mono pt-1 shrink-0 hover:underline hover:text-[var(--cut-heading)]"
                   style={{ color: "var(--cut-text-tertiary)", width: "36px" }}
                 >
                   {formatMmSs(para.start)}
@@ -814,10 +973,15 @@ export function ScriptPanel({
                     const idx = wordIndexMap.get(w.id) ?? 0;
                     const isSelected = selectedIndices.has(idx);
                     const isPlayhead = currentTime >= w.start && currentTime < w.end;
+                    const isSearchHit =
+                      normalizedSearch.length > 0 && w.text.toLowerCase().includes(normalizedSearch);
                     return (
                       <button
                         key={w.id}
                         type="button"
+                        data-word-cut={w.cut ? "true" : "false"}
+                        data-word-selected={isSelected ? "true" : "false"}
+                        data-word-match={isSearchHit ? "true" : "false"}
                         onClick={(e) => handleWordClick(idx, w, e.shiftKey)}
                         title={`${w.start.toFixed(2)}s–${w.end.toFixed(2)}s${
                           w.correctedFrom
@@ -829,14 +993,16 @@ export function ScriptPanel({
                         className="px-1 rounded transition-colors cursor-pointer text-left"
                         style={{
                           textDecoration: w.cut ? "line-through" : "none",
-                          opacity: w.cut ? 0.42 : 1,
+                          opacity: w.cut ? 0.42 : normalizedSearch && !isSearchHit ? 0.45 : 1,
                           background: isSelected
                             ? "var(--cut-accent-blue-light)"
-                            : isPlayhead
-                              ? "var(--cut-accent-green-light)"
-                              : w.filler && !w.cut
-                                ? "var(--cut-accent-amber-light)"
-                                : "transparent",
+                            : isSearchHit
+                              ? "var(--cut-accent-purple-light)"
+                              : isPlayhead
+                                ? "var(--cut-accent-green-light)"
+                                : w.filler && !w.cut
+                                  ? "var(--cut-accent-amber-light)"
+                                  : "transparent",
                           color: isSelected
                             ? "var(--cut-heading)"
                             : isPlayhead
@@ -846,9 +1012,11 @@ export function ScriptPanel({
                                 : "var(--cut-text)",
                           boxShadow: isSelected
                             ? "inset 0 0 0 1px var(--cut-accent-blue-border)"
-                            : isPlayhead
-                              ? "inset 0 -2px 0 var(--cut-accent-green)"
-                              : "none",
+                            : isSearchHit
+                              ? "inset 0 0 0 1px var(--cut-accent-purple-border)"
+                              : isPlayhead
+                                ? "inset 0 -2px 0 var(--cut-accent-green)"
+                                : "none",
                         }}
                       >
                         {w.text}
@@ -877,10 +1045,25 @@ export function ScriptPanel({
                 ? `已选中 ${selectedWordList.length} 个词`
                 : `${selectedWordList.length} ${selectedWordList.length === 1 ? "word" : "words"} selected`}
             </span>
-            <span style={{ color: "var(--cut-text-secondary)" }}>
-              {selectedWordList[0]!.start.toFixed(2)}s–
-              {selectedWordList[selectedWordList.length - 1]!.end.toFixed(2)}s
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span style={{ color: "var(--cut-text-secondary)" }}>
+                {selectedWordList[0]!.start.toFixed(2)}s–
+                {selectedWordList[selectedWordList.length - 1]!.end.toFixed(2)}s
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedIndices(new Set());
+                  setAnchorIndex(null);
+                  setInlineMode(null);
+                }}
+                className="cut-btn-ghost h-5 w-5 inline-flex items-center justify-center"
+                title={l("取消选择 (Esc)", "Clear selection (Esc)")}
+                aria-label={l("取消选择", "Clear selection")}
+              >
+                <X size={11} />
+              </button>
+            </div>
           </div>
 
           {inlineMode === "fix" && (
@@ -892,13 +1075,20 @@ export function ScriptPanel({
                 onChange={(e) => setInlineDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (isImeComposing(e)) return;
-                  if (e.key === "Enter") void handleSaveFixWords();
+                  if (e.key === "Enter" && inlineDraft.trim()) {
+                    e.preventDefault();
+                    void handleSaveFixWords();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setInlineMode(null);
+                  }
                 }}
                 placeholder={l("输入修正后的文稿文字…", "Corrected transcript text…")}
                 className="cut-input flex-1 h-7 px-2 text-[11.5px]"
               />
               <button
                 type="button"
+                disabled={!inlineDraft.trim()}
                 onClick={() => void handleSaveFixWords()}
                 className="cut-btn-primary h-7 px-2.5 text-[11px] whitespace-nowrap"
               >
@@ -916,13 +1106,20 @@ export function ScriptPanel({
                 onChange={(e) => setInlineDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (isImeComposing(e)) return;
-                  if (e.key === "Enter") void handleSubmitComment();
+                  if (e.key === "Enter" && inlineDraft.trim()) {
+                    e.preventDefault();
+                    void handleSubmitComment();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setInlineMode(null);
+                  }
                 }}
                 placeholder={l("针对所选词给智能体写批注…", "Note for agent on these words…")}
                 className="cut-input flex-1 h-7 px-2 text-[11.5px]"
               />
               <button
                 type="button"
+                disabled={!inlineDraft.trim()}
                 onClick={() => void handleSubmitComment()}
                 className="cut-btn-primary h-7 px-2.5 text-[11px] whitespace-nowrap"
               >
@@ -960,7 +1157,7 @@ export function ScriptPanel({
             </div>
           )}
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleCutOrRestore(allSelectedAreCut ? "restore" : "cut")}
@@ -983,11 +1180,20 @@ export function ScriptPanel({
 
             <button
               type="button"
+              aria-pressed={inlineMode === "fix"}
               onClick={() => {
                 setInlineMode(inlineMode === "fix" ? null : "fix");
                 setInlineDraft(selectedWordList.map((w) => w.text).join(" "));
               }}
               className="cut-btn-secondary h-7 px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
+              style={
+                inlineMode === "fix"
+                  ? {
+                      borderColor: "var(--cut-accent-green-border)",
+                      color: "var(--cut-heading)",
+                    }
+                  : undefined
+              }
             >
               <PencilSimple size={12} />
               {l("改词", "Fix")}
@@ -995,8 +1201,17 @@ export function ScriptPanel({
 
             <button
               type="button"
+              aria-pressed={inlineMode === "add"}
               onClick={() => setInlineMode(inlineMode === "add" ? null : "add")}
               className="cut-btn-secondary h-7 px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
+              style={
+                inlineMode === "add"
+                  ? {
+                      borderColor: "var(--cut-accent-green-border)",
+                      color: "var(--cut-heading)",
+                    }
+                  : undefined
+              }
             >
               <Plus size={12} />
               {l("加画面", "Add")}
@@ -1004,11 +1219,20 @@ export function ScriptPanel({
 
             <button
               type="button"
+              aria-pressed={inlineMode === "comment"}
               onClick={() => {
                 setInlineMode(inlineMode === "comment" ? null : "comment");
                 setInlineDraft("");
               }}
               className="cut-btn-secondary h-7 px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
+              style={
+                inlineMode === "comment"
+                  ? {
+                      borderColor: "var(--cut-accent-green-border)",
+                      color: "var(--cut-heading)",
+                    }
+                  : undefined
+              }
             >
               <ChatText size={12} />
               {l("批注", "Note")}

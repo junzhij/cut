@@ -5,12 +5,14 @@ import type {
   AgentStreamEvent,
   AgentStreamEventType,
   AgentTurn,
+  AppTurnActionSummary,
   ChatSession,
   ContextMention,
   PendingVideoEdit,
   PermissionDecision,
   PermissionMode,
   PermissionRequestPayload,
+  SessionScope,
   SnapshotDiffSummary,
   ThinkingEffort,
   TurnUsage,
@@ -19,7 +21,8 @@ import { randomUUID } from "node:crypto";
 
 interface ChatSessionRow {
   id: string;
-  project_id: string;
+  scope?: SessionScope;
+  project_id: string | null;
   title: string;
   agent_id: AgentProviderId;
   model: string;
@@ -45,6 +48,7 @@ interface AgentTurnRow {
   pre_snapshot_oid: string | null;
   post_snapshot_oid: string | null;
   diff_summary_json: string | null;
+  app_summary_json?: string | null;
   agent_id: AgentProviderId;
   model: string | null;
   usage_json: string | null;
@@ -95,9 +99,12 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
 }
 
 function rowToSession(row: ChatSessionRow): ChatSession {
+  const scope: SessionScope =
+    row.scope === "app" || row.project_id === null ? "app" : "project";
   return {
     id: row.id,
-    projectId: row.project_id,
+    scope,
+    projectId: scope === "app" ? null : row.project_id,
     title: row.title,
     agentId: row.agent_id,
     model: row.model,
@@ -125,6 +132,7 @@ function rowToTurn(row: AgentTurnRow): AgentTurn {
     preSnapshotOid: row.pre_snapshot_oid,
     postSnapshotOid: row.post_snapshot_oid,
     diffSummary: safeJsonParse<SnapshotDiffSummary | null>(row.diff_summary_json, null),
+    appSummary: safeJsonParse<AppTurnActionSummary | null>(row.app_summary_json, null),
     agentId: row.agent_id,
     model: row.model,
     usage: safeJsonParse<TurnUsage | null>(row.usage_json, null),
@@ -161,7 +169,8 @@ function rowToPermissionRequest(row: PermissionRequestRow): PermissionRequestPay
 
 export interface CreateSessionInput {
   id?: string;
-  projectId: string;
+  scope?: SessionScope;
+  projectId?: string | null;
   title?: string;
   agentId?: AgentProviderId;
   model?: string;
@@ -198,6 +207,7 @@ export interface FinishTurnInput {
   seqEnd: number;
   postSnapshotOid?: string | null;
   diffSummary?: SnapshotDiffSummary | null;
+  appSummary?: AppTurnActionSummary | null;
   usage?: TurnUsage | null;
   error?: string | null;
 }
@@ -265,9 +275,18 @@ export class SessionsRepo {
   listByProject(projectId: string): ChatSession[] {
     const rows = this.db
       .query<ChatSessionRow, [string]>(
-        "SELECT * FROM chat_sessions WHERE project_id = ? ORDER BY updated_at DESC, created_at DESC",
+        "SELECT * FROM chat_sessions WHERE scope = 'project' AND project_id = ? ORDER BY updated_at DESC, created_at DESC",
       )
       .all(projectId);
+    return rows.map(rowToSession);
+  }
+
+  listAppSessions(): ChatSession[] {
+    const rows = this.db
+      .query<ChatSessionRow, []>(
+        "SELECT * FROM chat_sessions WHERE scope = 'app' ORDER BY updated_at DESC, created_at DESC",
+      )
+      .all();
     return rows.map(rowToSession);
   }
 
@@ -279,20 +298,28 @@ export class SessionsRepo {
   }
 
   create(input: CreateSessionInput): ChatSession {
+    const scope: SessionScope =
+      input.scope === "app" || input.projectId === null ? "app" : "project";
+    if (scope === "project" && (!input.projectId || !input.projectId.trim())) {
+      throw new Error("projectId is required when creating a project-scoped session");
+    }
+    const projectId = scope === "app" ? null : input.projectId!.trim();
+    const defaultTitle = scope === "app" ? "总制片会话" : "New Session";
     const id = input.id ?? `sess_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const now = Date.now();
     this.db
       .query(
         `INSERT INTO chat_sessions (
-          id, project_id, title, agent_id, model, permission_mode,
+          id, scope, project_id, title, agent_id, model, permission_mode,
           thinking_effort, cli_session_id, active_skills_json, is_running, last_seq,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, 0, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, 0, ?, ?)`,
       )
       .run(
         id,
-        input.projectId,
-        input.title ?? "New Session",
+        scope,
+        projectId,
+        input.title ?? defaultTitle,
         input.agentId ?? (isSandboxEnabled() ? "sandbox" : "claude"),
         input.model ?? "default",
         input.permissionMode ?? "auto",
@@ -436,6 +463,7 @@ export class SessionsRepo {
              seq_end = ?,
              post_snapshot_oid = ?,
              diff_summary_json = ?,
+             app_summary_json = COALESCE(?, app_summary_json),
              usage_json = ?,
              error = ?,
              completed_at = ?
@@ -446,12 +474,43 @@ export class SessionsRepo {
         input.seqEnd,
         input.postSnapshotOid ?? null,
         input.diffSummary ? JSON.stringify(input.diffSummary) : null,
+        input.appSummary ? JSON.stringify(input.appSummary) : null,
         input.usage ? JSON.stringify(input.usage) : null,
         input.error ?? null,
         now,
         turnId,
       );
     return this.getTurnById(turnId);
+  }
+
+  setTurnAppSummary(turnId: string, summary: AppTurnActionSummary): void {
+    this.db
+      .query("UPDATE agent_turns SET app_summary_json = ? WHERE id = ?")
+      .run(JSON.stringify(summary), turnId);
+  }
+
+  markSingleTurnRolledBack(
+    sessionId: string,
+    turnId: string,
+    updatedSummary?: AppTurnActionSummary,
+  ): AgentTurn[] {
+    const tx = this.db.transaction(() => {
+      if (updatedSummary) {
+        this.db
+          .query(
+            "UPDATE agent_turns SET status = 'rolled_back', app_summary_json = ? WHERE id = ? AND session_id = ?",
+          )
+          .run(JSON.stringify(updatedSummary), turnId, sessionId);
+      } else {
+        this.db
+          .query(
+            "UPDATE agent_turns SET status = 'rolled_back' WHERE id = ? AND session_id = ?",
+          )
+          .run(turnId, sessionId);
+      }
+      return this.listTurns(sessionId);
+    });
+    return tx();
   }
 
   setTurnPreSnapshot(turnId: string, preSnapshotOid: string): void {

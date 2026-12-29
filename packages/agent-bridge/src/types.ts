@@ -1,9 +1,11 @@
 import type {
+  ActiveAppViewContext,
   AgentProviderId,
   AgentStatusInfo,
   AgentStreamEvent,
   AgentStreamEventType,
   AgentTurn,
+  AppTurnActionSummary,
   ChatSession,
   ContextMention,
   McpInvokeResult,
@@ -26,7 +28,7 @@ export interface ConversationHistoryTurn {
 }
 
 export interface AgentExecutionContext {
-  projectId: string;
+  projectId: string | null;
   projectDir: string;
   session: ChatSession;
   turn: AgentTurn;
@@ -34,9 +36,10 @@ export interface AgentExecutionContext {
   rawPrompt?: string;
   pendingEdits?: PendingVideoEdit[];
   mentions?: ContextMention[];
+  appViewContext?: ActiveAppViewContext | null;
   activeSkillsInfo?: SkillInfo[];
   mcpConfigPath: string;
-  mcpEnv?: Record<string, string>;
+  mcpEnv?: Record<string, string | null | undefined>;
   envOverrides?: Record<string, string>;
   abortSignal: AbortSignal;
   invokeMcpTool?: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -144,19 +147,102 @@ export interface McpInvoker {
   ): Promise<McpInvokeResult | unknown>;
 }
 
+export interface ProjectBrandKitPointer {
+  name: string;
+  filePath: "frame.md" | "DESIGN.md";
+}
+
+export interface ProjectReferenceSummaryPointer {
+  id: string;
+  index: number;
+  label: string;
+  roleTag: string;
+  relativePath: string;
+  storageLocation: "project" | "cut_home";
+  status: "ready" | "missing";
+  duration?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  syncOffsetSec: number;
+  notes: string;
+  keyframeCount: number;
+}
+
 export interface ProjectExecutionContext {
   projectDir: string;
   playhead?: number;
   compositionPath?: string;
+  /** Present ONLY when the project has a bound Brand Kit (`frame.md`). Null/undefined when unbound. */
+  boundBrandKit?: ProjectBrandKitPointer | null;
+  /** Compact summary of project reference videos (zero injection when empty). */
+  projectReferences?: ProjectReferenceSummaryPointer[];
+}
+
+export interface AppProjectOverviewItem {
+  id: string;
+  name: string;
+  aspectRatio: string;
+  duration: number;
+  source: string;
+  boundBrandName?: string | null;
+  referenceCount?: number;
+  hasRunningSession?: boolean;
+  updatedAt: number;
+}
+
+export interface AppBrandOverviewItem {
+  id: string;
+  name: string;
+  tagline: string;
+  version: number;
+  primaryHexes: string[];
+  displayFont: string;
+}
+
+export interface AppLibraryOverview {
+  roots: Array<{ id: string; name: string; kind: string; readOnly: boolean; itemCount: number }>;
+  totalItems: number;
+  totalFolders: number;
+  auditGaps?: {
+    uncategorized: number;
+    missingDescription: number;
+    untagged: number;
+    duplicates: number;
+  };
+}
+
+export interface AppExecutionContext {
+  appAgentDir: string;
+  totalProjects: number;
+  recentProjects: AppProjectOverviewItem[];
+  brandKits: AppBrandOverviewItem[];
+  library: AppLibraryOverview;
+  resolveMentionDetail?: (mention: ContextMention) => string | null;
+}
+
+export interface AppMcpInvoker {
+  invoke(
+    toolName: string,
+    args: Record<string, unknown>,
+    ctx: { callerSessionId: string; turnId: string; signal?: AbortSignal },
+  ): Promise<unknown>;
 }
 
 export interface AgentOrchestratorOptions {
   store: SessionStoreAdapter;
   snapshots?: SnapshotAdapter;
   mcpInvoker?: McpInvoker;
+  appMcpInvoker?: AppMcpInvoker;
   getProjectContext: (
     projectId: string,
   ) => Promise<ProjectExecutionContext | null> | ProjectExecutionContext | null;
+  getAppContext?: () => Promise<AppExecutionContext> | AppExecutionContext;
+  onAppTurnSettled?: (info: {
+    sessionId: string;
+    turnId: string;
+    status: "completed" | "failed" | "cancelled";
+  }) => Promise<AppTurnActionSummary | null> | AppTurnActionSummary | null;
   getSkills?: () => Promise<SkillInfo[]> | SkillInfo[];
   adapters?: Partial<Record<AgentProviderId, CodingAgentAdapter>>;
   mcpServerUrl?: string;
@@ -180,4 +266,5 @@ export type OrchestratorSendInput = SendMessageRequest & {
   pendingEdits?: PendingVideoEdit[];
   playheadTime?: number;
   compositionPath?: string;
+  dispatchDepth?: number;
 };

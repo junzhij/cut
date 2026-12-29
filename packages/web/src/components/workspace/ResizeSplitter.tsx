@@ -1,4 +1,10 @@
-import { useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { useI18n } from "../../lib/i18n";
 import { useUiStore } from "../../stores/uiStore";
 
@@ -23,11 +29,30 @@ export function ResizeSplitter({
 }: ResizeSplitterProps) {
   const { l } = useI18n();
   const [dragging, setDragging] = useState(false);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
 
-  const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+  // Always clean up window listeners & global drag shield if splitter unmounts mid-drag
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+      cleanupDragRef.current = null;
+    };
+  }, []);
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+
+    cleanupDragRef.current?.();
+
+    const splitterEl = e.currentTarget;
+    const activePointerId = e.pointerId;
+    try {
+      splitterEl.setPointerCapture?.(activePointerId);
+    } catch {
+      // Synthetic pointer events in unit/E2E harnesses may not have an active pointer capture
+    }
 
     const startX = e.clientX;
     const startY = e.clientY;
@@ -35,7 +60,34 @@ export function ResizeSplitter({
     let lastY = e.clientY;
     let dragStarted = false;
 
-    const onMove = (ev: globalThis.MouseEvent) => {
+    const finishDrag = (notifyEnd: boolean) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onCancel);
+      try {
+        if (splitterEl.hasPointerCapture?.(activePointerId)) {
+          splitterEl.releasePointerCapture(activePointerId);
+        }
+      } catch {
+        // ignore release errors if node was unmounted
+      }
+      cleanupDragRef.current = null;
+      if (dragStarted) {
+        dragStarted = false;
+        setDragging(false);
+        useUiStore.getState().setDraggingLayout(false, null);
+        if (notifyEnd) onDragEnd?.();
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      // Recover immediately if the mouse button was released outside the browser window
+      if (ev.pointerType === "mouse" && ev.buttons === 0) {
+        finishDrag(true);
+        return;
+      }
       if (!dragStarted) {
         if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) < 2) {
           return;
@@ -53,39 +105,88 @@ export function ResizeSplitter({
       onDelta(orientation === "vertical" ? dx : dy);
     };
 
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      if (dragStarted) {
-        setDragging(false);
-        useUiStore.getState().setDraggingLayout(false, null);
-        onDragEnd?.();
-      }
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      finishDrag(true);
     };
 
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    const onCancel = () => {
+      finishDrag(true);
+    };
+
+    cleanupDragRef.current = () => finishDrag(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onCancel);
   };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 48 : 16;
+    if (orientation === "vertical") {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        e.stopPropagation();
+        onDelta(-step);
+        onDragEnd?.();
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        e.stopPropagation();
+        onDelta(step);
+        onDragEnd?.();
+        return;
+      }
+    } else {
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        onDelta(-step);
+        onDragEnd?.();
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        onDelta(step);
+        onDragEnd?.();
+        return;
+      }
+    }
+    if (e.key === "Enter" && onReset) {
+      e.preventDefault();
+      e.stopPropagation();
+      onReset();
+      onDragEnd?.();
+    }
+  };
+
+  const defaultLabel = onReset
+    ? l(
+        "拖拽或按方向键调整尺寸 · 双击或按回车恢复默认",
+        "Drag or use arrow keys to resize · Double-click or press Enter to reset",
+      )
+    : l("拖拽或按方向键调整尺寸", "Drag or use arrow keys to resize");
 
   return (
     <div
       role="separator"
+      tabIndex={0}
       aria-orientation={orientation}
+      aria-label={title ?? defaultLabel}
       data-testid={testId}
       data-dragging={dragging ? "true" : "false"}
-      onMouseDown={handleMouseDown}
+      onPointerDown={handlePointerDown}
+      onKeyDown={handleKeyDown}
       onDoubleClick={(e) => {
         if (!onReset) return;
         e.preventDefault();
         e.stopPropagation();
         onReset();
+        onDragEnd?.();
       }}
-      title={
-        title ??
-        (onReset
-          ? l("拖拽调整尺寸 · 双击恢复默认", "Drag to resize · Double-click to reset")
-          : l("拖拽调整尺寸", "Drag to resize"))
-      }
+      title={title ?? defaultLabel}
       className={`cut-splitter cut-splitter-${orientation} ${className}`}
     >
       <span className="cut-splitter-line" aria-hidden="true" />

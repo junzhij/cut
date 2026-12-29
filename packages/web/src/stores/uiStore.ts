@@ -1,4 +1,4 @@
-import type { CutLocale } from "@cut/shared";
+import type { ContextMention, CutLocale, ToolRehearsalMode } from "@cut/shared";
 import { setStudioLocale } from "@cut/studio";
 import { create } from "zustand";
 import { broadcastLocaleChange } from "../lib/windowSync";
@@ -10,6 +10,9 @@ export type DetachablePanelId = "chat" | "creative" | "terminal";
 export type PanelPlacement = "docked" | "floating";
 export type WorkspacePreset = "studio" | "agent_preview" | "canvas_focus" | "clean_preview";
 export type DragCursor = "col-resize" | "row-resize" | "nwse-resize" | "nesw-resize" | "grabbing" | null;
+export type LibraryStudioMode = "manage" | "pick_asset" | "pick_reference";
+export type HomeCreationTab = "make" | "reference" | "script" | "producer";
+export type StudioChatScope = "project" | "app";
 
 export interface FloatingRect {
   x: number;
@@ -151,11 +154,11 @@ function readPersistedLayout(): PersistedLayout {
       studioLeftDockVisible: parsed.studioLeftDockVisible !== false,
       studioRightDockVisible: parsed.studioRightDockVisible !== false,
       workspacePreset: safePreset(parsed.workspacePreset),
-      floatingRects: {
+      floatingRects: normalizeFloatingZOrder({
         chat: clampFloatingRect(rects?.chat ?? DEFAULT_FLOATING_RECTS.chat, vw, vh),
         creative: clampFloatingRect(rects?.creative ?? DEFAULT_FLOATING_RECTS.creative, vw, vh),
         terminal: clampFloatingRect(rects?.terminal ?? DEFAULT_FLOATING_RECTS.terminal, vw, vh),
-      },
+      }),
     };
   } catch {
     return cloneDefaultLayout();
@@ -238,9 +241,21 @@ interface UiState extends PersistedLayout {
   overlayTool: OverlayToolMode;
   settingsOpen: boolean;
   skillStudioOpen: boolean;
+  brandKitStudioOpen: boolean;
+  brandKitStudioInitialId: string | null;
+  brandAiOpen: boolean;
+  libraryStudioOpen: boolean;
+  libraryStudioMode: LibraryStudioMode;
+  libraryStudioInitialItemId: string | null;
+  libraryStudioInitialFolderId: string | null;
+  libraryAiOpen: boolean;
+  homeCreationTab: HomeCreationTab;
+  homeProducerSidebarOpen: boolean;
+  studioChatScope: StudioChatScope;
   importModalOpen: boolean;
   commandPaletteOpen: boolean;
   composerDraftInsert: string | null;
+  pendingComposerMentions: ContextMention[];
   isDraggingLayout: boolean;
   dragCursor: DragCursor;
 
@@ -274,16 +289,49 @@ interface UiState extends PersistedLayout {
   setOverlayTool: (tool: OverlayToolMode) => void;
   setSettingsOpen: (open: boolean) => void;
   setSkillStudioOpen: (open: boolean) => void;
+  setBrandKitStudioOpen: (open: boolean) => void;
+  openBrandKitStudio: (initialKitId?: string | null, opts?: { openAi?: boolean }) => void;
+  setBrandAiOpen: (open: boolean) => void;
+  toggleBrandAiOpen: () => void;
+  setLibraryStudioOpen: (open: boolean) => void;
+  openLibraryStudio: (opts?: {
+    mode?: LibraryStudioMode;
+    initialItemId?: string | null;
+    initialFolderId?: string | null;
+    openAi?: boolean;
+  }) => void;
+  setLibraryAiOpen: (open: boolean) => void;
+  toggleLibraryAiOpen: () => void;
+  setHomeCreationTab: (tab: HomeCreationTab) => void;
+  setHomeProducerSidebarOpen: (open: boolean) => void;
+  toggleHomeProducerSidebar: () => void;
+  setStudioChatScope: (scope: StudioChatScope) => void;
+  toggleStudioChatScope: () => void;
   setImportModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   requestComposerDraftInsert: (text: string) => void;
   consumeComposerDraftInsert: () => void;
+  queueComposerMentions: (mentions: ContextMention[]) => void;
+  consumeComposerMentions: () => ContextMention[];
 }
 
 const initialLayout = readPersistedLayout();
 
-function maxZIndex(rects: Record<DetachablePanelId, FloatingRect>): number {
-  return Math.max(50, rects.chat.zIndex, rects.creative.zIndex, rects.terminal.zIndex);
+function normalizeFloatingZOrder(
+  rects: Record<DetachablePanelId, FloatingRect>,
+  frontId?: DetachablePanelId,
+): Record<DetachablePanelId, FloatingRect> {
+  const order: DetachablePanelId[] = ["chat", "creative", "terminal"];
+  order.sort((a, b) => {
+    if (frontId && a === frontId) return 1;
+    if (frontId && b === frontId) return -1;
+    return rects[a].zIndex - rects[b].zIndex;
+  });
+  return {
+    chat: { ...rects.chat, zIndex: 51 + order.indexOf("chat") },
+    creative: { ...rects.creative, zIndex: 51 + order.indexOf("creative") },
+    terminal: { ...rects.terminal, zIndex: 51 + order.indexOf("terminal") },
+  };
 }
 
 export const useUiStore = create<UiState>((set, get) => ({
@@ -296,9 +344,21 @@ export const useUiStore = create<UiState>((set, get) => ({
   overlayTool: "select",
   settingsOpen: false,
   skillStudioOpen: false,
+  brandKitStudioOpen: false,
+  brandKitStudioInitialId: null,
+  brandAiOpen: false,
+  libraryStudioOpen: false,
+  libraryStudioMode: "manage",
+  libraryStudioInitialItemId: null,
+  libraryStudioInitialFolderId: null,
+  libraryAiOpen: false,
+  homeCreationTab: "make",
+  homeProducerSidebarOpen: false,
+  studioChatScope: "project",
   importModalOpen: false,
   commandPaletteOpen: false,
   composerDraftInsert: null,
+  pendingComposerMentions: [],
   isDraggingLayout: false,
   dragCursor: null,
 
@@ -394,13 +454,13 @@ export const useUiStore = create<UiState>((set, get) => ({
       const vh = typeof window !== "undefined" ? window.innerHeight : 900;
       const floatingRects =
         placement === "floating"
-          ? {
-              ...s.floatingRects,
-              chat: {
-                ...clampFloatingRect(s.floatingRects.chat, vw, vh),
-                zIndex: maxZIndex(s.floatingRects) + 1,
+          ? normalizeFloatingZOrder(
+              {
+                ...s.floatingRects,
+                chat: clampFloatingRect(s.floatingRects.chat, vw, vh),
               },
-            }
+              "chat",
+            )
           : s.floatingRects;
       const next = { ...s, chatPlacement: placement, floatingRects };
       saveLayout(next);
@@ -413,13 +473,13 @@ export const useUiStore = create<UiState>((set, get) => ({
       const vh = typeof window !== "undefined" ? window.innerHeight : 900;
       const floatingRects =
         placement === "floating"
-          ? {
-              ...s.floatingRects,
-              creative: {
-                ...clampFloatingRect(s.floatingRects.creative, vw, vh),
-                zIndex: maxZIndex(s.floatingRects) + 1,
+          ? normalizeFloatingZOrder(
+              {
+                ...s.floatingRects,
+                creative: clampFloatingRect(s.floatingRects.creative, vw, vh),
               },
-            }
+              "creative",
+            )
           : s.floatingRects;
       const next = { ...s, creativePlacement: placement, floatingRects };
       saveLayout(next);
@@ -432,13 +492,13 @@ export const useUiStore = create<UiState>((set, get) => ({
       const vh = typeof window !== "undefined" ? window.innerHeight : 900;
       const floatingRects =
         placement === "floating"
-          ? {
-              ...s.floatingRects,
-              terminal: {
-                ...clampFloatingRect(s.floatingRects.terminal, vw, vh),
-                zIndex: maxZIndex(s.floatingRects) + 1,
+          ? normalizeFloatingZOrder(
+              {
+                ...s.floatingRects,
+                terminal: clampFloatingRect(s.floatingRects.terminal, vw, vh),
               },
-            }
+              "terminal",
+            )
           : s.floatingRects;
       const next = {
         ...s,
@@ -479,12 +539,13 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   bringFloatingToFront: (id) => {
     set((s) => {
-      const top = maxZIndex(s.floatingRects);
-      if (s.floatingRects[id].zIndex === top) return s;
-      const floatingRects = {
-        ...s.floatingRects,
-        [id]: { ...s.floatingRects[id], zIndex: top + 1 },
-      };
+      const top = Math.max(
+        s.floatingRects.chat.zIndex,
+        s.floatingRects.creative.zIndex,
+        s.floatingRects.terminal.zIndex,
+      );
+      if (s.floatingRects[id].zIndex === top && top <= 53) return s;
+      const floatingRects = normalizeFloatingZOrder(s.floatingRects, id);
       saveLayout({ ...s, floatingRects });
       return { floatingRects };
     });
@@ -598,8 +659,54 @@ export const useUiStore = create<UiState>((set, get) => ({
   setOverlayTool: (tool) => set({ overlayTool: tool }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setSkillStudioOpen: (open) => set({ skillStudioOpen: open }),
+  setBrandKitStudioOpen: (open) =>
+    set((s) => ({
+      brandKitStudioOpen: open,
+      brandKitStudioInitialId: open ? s.brandKitStudioInitialId : null,
+    })),
+  openBrandKitStudio: (initialKitId = null, opts) =>
+    set((s) => ({
+      brandKitStudioOpen: true,
+      brandKitStudioInitialId: initialKitId,
+      brandAiOpen: opts?.openAi ?? s.brandAiOpen,
+    })),
+  setBrandAiOpen: (open) => set({ brandAiOpen: open }),
+  toggleBrandAiOpen: () => set((s) => ({ brandAiOpen: !s.brandAiOpen })),
+  setLibraryStudioOpen: (open) =>
+    set((s) => ({
+      libraryStudioOpen: open,
+      libraryStudioMode: open ? s.libraryStudioMode : "manage",
+      libraryStudioInitialItemId: open ? s.libraryStudioInitialItemId : null,
+      libraryStudioInitialFolderId: open ? s.libraryStudioInitialFolderId : null,
+    })),
+  openLibraryStudio: (opts) =>
+    set((s) => ({
+      libraryStudioOpen: true,
+      libraryStudioMode: opts?.mode ?? "manage",
+      libraryStudioInitialItemId: opts?.initialItemId ?? null,
+      libraryStudioInitialFolderId: opts?.initialFolderId ?? null,
+      libraryAiOpen: opts?.openAi ?? s.libraryAiOpen,
+    })),
+  setLibraryAiOpen: (open) => set({ libraryAiOpen: open }),
+  toggleLibraryAiOpen: () => set((s) => ({ libraryAiOpen: !s.libraryAiOpen })),
+  setHomeCreationTab: (tab) => set({ homeCreationTab: tab }),
+  setHomeProducerSidebarOpen: (open) => set({ homeProducerSidebarOpen: open }),
+  toggleHomeProducerSidebar: () =>
+    set((s) => ({ homeProducerSidebarOpen: !s.homeProducerSidebarOpen })),
+  setStudioChatScope: (scope) => set({ studioChatScope: scope }),
+  toggleStudioChatScope: () =>
+    set((s) => ({ studioChatScope: s.studioChatScope === "app" ? "project" : "app" })),
   setImportModalOpen: (open) => set({ importModalOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   requestComposerDraftInsert: (text) => set({ composerDraftInsert: text }),
   consumeComposerDraftInsert: () => set({ composerDraftInsert: null }),
+  queueComposerMentions: (mentions) =>
+    set((s) => ({
+      pendingComposerMentions: [...s.pendingComposerMentions, ...mentions],
+    })),
+  consumeComposerMentions: () => {
+    const items = get().pendingComposerMentions;
+    if (items.length > 0) set({ pendingComposerMentions: [] });
+    return items;
+  },
 }));

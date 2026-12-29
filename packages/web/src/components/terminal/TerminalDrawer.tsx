@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import {
   AppWindow,
   ArrowsClockwise,
@@ -15,8 +15,60 @@ import {
 import { useViewportMetrics } from "../../hooks/useViewportMetrics";
 import { localizeServerError, useI18n } from "../../lib/i18n";
 import { buildAuthenticatedWsUrl } from "../../lib/ws";
-import { useUiStore } from "../../stores/uiStore";
+import { useUiStore, type CutTheme } from "../../stores/uiStore";
 import { ResizeSplitter } from "../workspace/ResizeSplitter";
+
+const DARK_TERMINAL_THEME: ITheme = {
+  background: "#141312",
+  foreground: "#ebe9e4",
+  cursor: "#3ce6ac",
+  cursorAccent: "#141312",
+  selectionBackground: "rgba(60, 230, 172, 0.22)",
+  black: "#262522",
+  red: "#f87171",
+  green: "#3ce6ac",
+  yellow: "#f5b942",
+  blue: "#60a5fa",
+  magenta: "#b794f6",
+  cyan: "#38bdf8",
+  white: "#ebe9e4",
+  brightBlack: "#78746c",
+  brightRed: "#fca5a5",
+  brightGreen: "#6ee7c0",
+  brightYellow: "#fcd34d",
+  brightBlue: "#93c5fd",
+  brightMagenta: "#d8b4fe",
+  brightCyan: "#7dd3fc",
+  brightWhite: "#faf8f5",
+};
+
+const PAPER_TERMINAL_THEME: ITheme = {
+  background: "#fbfaf7",
+  foreground: "#201e1c",
+  cursor: "#147a5b",
+  cursorAccent: "#fbfaf7",
+  selectionBackground: "rgba(20, 122, 91, 0.16)",
+  black: "#201e1c",
+  red: "#b91c1c",
+  green: "#147a5b",
+  yellow: "#a16207",
+  blue: "#1d4ed8",
+  magenta: "#6d28d9",
+  cyan: "#0e7490",
+  white: "#e6e3db",
+  brightBlack: "#6b665f",
+  brightRed: "#dc2626",
+  brightGreen: "#0f766e",
+  brightYellow: "#b45309",
+  brightBlue: "#2563eb",
+  brightMagenta: "#7c3aed",
+  brightCyan: "#0369a1",
+  brightWhite: "#faf8f5",
+};
+
+function getXtermTheme(theme: CutTheme): ITheme {
+  return theme === "paper" ? PAPER_TERMINAL_THEME : DARK_TERMINAL_THEME;
+}
 
 interface TerminalDrawerProps {
   projectId: string;
@@ -72,7 +124,11 @@ export function TerminalDrawer({
     return Math.max(140, Math.min(terminalHeight, Math.floor(vp.height * 0.55)));
   })();
 
-  const fontSize = vp.isCompactHeight || vp.isNarrow ? 11 : 12;
+  const fontSize = vp.isTinyHeight ? 11 : 12;
+
+  useEffect(() => {
+    setCwdLabel("");
+  }, [projectId]);
 
   useEffect(() => {
     if (!active || !hostRef.current) return;
@@ -83,22 +139,11 @@ export function TerminalDrawer({
     const term = new Terminal({
       cursorBlink: true,
       fontSize,
+      fontWeight: "400",
+      fontWeightBold: "600",
       lineHeight: 1.32,
       fontFamily: '"IBM Plex Mono", "SF Mono", "Fira Code", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", monospace',
-      theme:
-        theme === "paper"
-          ? {
-              background: "#ffffff",
-              foreground: "#1a1a1a",
-              cursor: "#0a0a0a",
-              selectionBackground: "rgba(0, 0, 0, 0.14)",
-            }
-          : {
-              background: "#0a0a0a",
-              foreground: "#e5e5e5",
-              cursor: "#22c55e",
-              selectionBackground: "rgba(255, 255, 255, 0.16)",
-            },
+      theme: getXtermTheme(theme),
     });
 
     const fitAddon = new FitAddon();
@@ -108,6 +153,36 @@ export function TerminalDrawer({
       fitAddon.fit();
     } catch {
       // container may still be settling
+    }
+
+    // Re-measure xterm cell widths whenever async webfonts (IBM Plex Mono) finish loading so
+    // cold-boot / standalone windows never keep fallback cell metrics (overlapping/skewed glyphs).
+    const remeasureXtermFont = () => {
+      if (disposed || !hostRef.current || hostRef.current.clientHeight < 20) return;
+      try {
+        // Xterm ignores identical option values and rounds letterSpacing to int; nudge fontSize by +1/-1
+        // to guarantee CharSizeService re-measures with the newly loaded monospace webfont.
+        const curSize = term.options.fontSize ?? fontSize;
+        term.options.fontSize = curSize + 1;
+        term.options.fontSize = curSize;
+        if (typeof term.clearTextureAtlas === "function") {
+          term.clearTextureAtlas();
+        }
+        fitAddon.fit();
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+        }
+      } catch {
+        // ignore
+      }
+    };
+    const fontsApi = typeof document !== "undefined" ? document.fonts : undefined;
+    if (fontsApi) {
+      void fontsApi.ready.then(remeasureXtermFont);
+      void fontsApi.load?.(`400 ${fontSize}px "IBM Plex Mono"`).then(remeasureXtermFont).catch(() => {});
+      void fontsApi.load?.(`600 ${fontSize}px "IBM Plex Mono"`).then(remeasureXtermFont).catch(() => {});
+      fontsApi.addEventListener?.("loadingdone", remeasureXtermFont);
     }
 
     termRef.current = term;
@@ -203,6 +278,12 @@ export function TerminalDrawer({
           }
         };
 
+        ws.onerror = () => {
+          if (!disposed) {
+            setConnState("error");
+          }
+        };
+
         ws.onclose = () => {
           if (pingTimer !== null) {
             window.clearInterval(pingTimer);
@@ -226,6 +307,7 @@ export function TerminalDrawer({
 
     return () => {
       disposed = true;
+      fontsApi?.removeEventListener?.("loadingdone", remeasureXtermFont);
       ro.disconnect();
       dataDisp.dispose();
       if (pingTimer !== null) window.clearInterval(pingTimer);
@@ -243,28 +325,20 @@ export function TerminalDrawer({
     };
   }, [active, projectId, reconnectSeq]);
 
-  // Dynamically update theme & fontSize without tearing down PTY WebSocket
+  // Dynamically update theme & fontSize without tearing down PTY WebSocket, and resync PTY size on un-minimize
   useEffect(() => {
-    if (!termRef.current) return;
-    termRef.current.options.fontSize = fontSize;
-    termRef.current.options.theme =
-      theme === "paper"
-        ? {
-            background: "#ffffff",
-            foreground: "#1a1a1a",
-            cursor: "#0a0a0a",
-            selectionBackground: "rgba(0, 0, 0, 0.14)",
-          }
-        : {
-            background: "#0a0a0a",
-            foreground: "#e5e5e5",
-            cursor: "#22c55e",
-            selectionBackground: "rgba(255, 255, 255, 0.16)",
-          };
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontSize = fontSize;
+    term.options.theme = getXtermTheme(theme);
     if (!isMinimized) {
       window.requestAnimationFrame(() => {
         try {
           fitRef.current?.fit();
+          const ws = wsRef.current;
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+          }
         } catch {
           // ignore
         }
@@ -280,6 +354,15 @@ export function TerminalDrawer({
       : connState === "connecting"
         ? "var(--cut-accent-amber)"
         : "var(--cut-accent-red)";
+
+  const statusLabel =
+    connState === "ready"
+      ? l("已连接", "Ready")
+      : connState === "connecting"
+        ? l("连接中", "Connecting")
+        : connState === "closed"
+          ? l("已断开", "Closed")
+          : l("异常", "Error");
 
   const handleToggleMaximize = () => {
     const targetMax = Math.max(240, Math.min(520, Math.floor(vp.height * 0.5)));
@@ -309,7 +392,7 @@ export function TerminalDrawer({
               borderTop: "1px solid var(--cut-border)",
             }
           : {}),
-        background: theme === "paper" ? "#ffffff" : "#0a0a0a",
+        background: theme === "paper" ? "#fbfaf7" : "#141312",
       }}
     >
       {/* Top Drag Resize Splitter (docked & expanded only) */}
@@ -331,11 +414,11 @@ export function TerminalDrawer({
         />
       )}
 
-      {/* Header Strip (hidden inside FloatingPanelWindow? Keep slim toolbar for Clear/Restart/Status!) */}
+      {/* Header Strip (seamless slim utility strip when inside FloatingPanelWindow or StandalonePanelView) */}
       <div
-        className={`${vp.isCompactHeight || isMinimized ? "h-7" : "h-8"} px-2.5 flex items-center justify-between gap-2 shrink-0`}
+        className={`${floating || standalone || vp.isCompactHeight || isMinimized ? "h-7" : "h-8"} px-2.5 flex items-center justify-between gap-2 shrink-0`}
         style={{
-          background: "var(--cut-surface)",
+          background: floating || standalone ? "var(--cut-bg)" : "var(--cut-surface)",
           borderBottom: isMinimized ? "none" : "1px solid var(--cut-border)",
         }}
       >
@@ -343,9 +426,9 @@ export function TerminalDrawer({
           className="flex items-center gap-2 min-w-0 flex-1"
           onDoubleClick={isDocked ? toggleTerminalMinimized : undefined}
         >
-          {!floating && (
+          {!floating && !standalone && (
             <>
-              <TerminalWindow size={13} style={{ color: "var(--cut-text-secondary)" }} />
+              <TerminalWindow size={13} style={{ color: "var(--cut-text-secondary)" }} className="shrink-0" />
               <span
                 className="text-[11px] font-medium cut-mono shrink-0"
                 style={{ color: "var(--cut-heading)" }}
@@ -355,9 +438,32 @@ export function TerminalDrawer({
             </>
           )}
           <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ background: statusColor }}
-          />
+            data-terminal-status={connState}
+            className="inline-flex items-center gap-1.5 text-[10px] cut-mono px-1.5 py-0.5 rounded shrink-0"
+            style={{
+              background: "var(--cut-surface2)",
+              border: "1px solid var(--cut-border)",
+              color:
+                connState === "ready"
+                  ? "var(--cut-text-secondary)"
+                  : statusColor,
+            }}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${connState === "connecting" ? "cut-pulse-dot" : ""}`}
+              style={{ background: statusColor }}
+            />
+            <span>{statusLabel}</span>
+          </span>
+          {(connState === "closed" || connState === "error") && (
+            <button
+              type="button"
+              onClick={() => setReconnectSeq((n) => n + 1)}
+              className="cut-btn-secondary h-5 px-1.5 text-[10px] cut-mono shrink-0 whitespace-nowrap"
+            >
+              {l("重连", "Reconnect")}
+            </button>
+          )}
           {cwdLabel && (
             <span
               className="text-[10.5px] cut-mono truncate"

@@ -86,6 +86,8 @@ export interface EditorShellProps extends TimelineEditCallbackDeps {
   lockUserCanvasEditsReason?: string;
   /** Optional host-supplied WebMCP tools registered alongside Studio's built-in tools. */
   extraAgentTools?: ExtraAgentToolsInput;
+  /** Optional host-known canvas dimensions so 9:16 / 1:1 stages size accurately before iframe boot. */
+  compositionSizeHint?: { width: number; height: number };
 }
 
 // The dockable shell: every panel lives in one Dock, arranged by the user's
@@ -136,6 +138,7 @@ export const EditorShell = memo(function EditorShell({
   lockUserCanvasEdits = false,
   lockUserCanvasEditsReason,
   extraAgentTools,
+  compositionSizeHint,
 }: EditorShellProps) {
   const { projectId, activeCompPath, setActiveCompPath, handlePreviewIframeRef, showToast } =
     useStudioShellContext();
@@ -237,6 +240,7 @@ export const EditorShell = memo(function EditorShell({
               splitShortcut={splitShortcut}
               lockUserCanvasEdits={lockUserCanvasEdits}
               extraAgentTools={extraAgentTools}
+              compositionSizeHint={compositionSizeHint}
               previewOverlay={
                 <PreviewOverlays
                   shouldShowMotionPath={shouldShowMotionPath}
@@ -284,6 +288,7 @@ interface EditorShellBodyProps {
   splitShortcut?: TimelineProps["splitShortcut"];
   lockUserCanvasEdits?: boolean;
   extraAgentTools?: ExtraAgentToolsInput;
+  compositionSizeHint?: { width: number; height: number };
 }
 
 function EditorShellBody({
@@ -308,6 +313,7 @@ function EditorShellBody({
   splitShortcut,
   lockUserCanvasEdits = false,
   extraAgentTools,
+  compositionSizeHint,
 }: EditorShellBodyProps) {
   const { updateCompositionStack, containerRef } = useNLEContext();
 
@@ -316,6 +322,13 @@ function EditorShellBody({
   const seekCaptionTime = useCallback((time: number) => {
     usePlayerStore.getState().requestSeek(time);
   }, []);
+
+  // Measure the actual Studio container width (falling back to window.innerWidth before first layout
+  // or in headless DOM unit tests) so embedded hosts with sidebars size Studio's docks proportionally.
+  const getDockWidth = useCallback(() => {
+    const w = containerRef.current?.clientWidth ?? 0;
+    return w > 0 ? w : window.innerWidth;
+  }, [containerRef]);
 
   const handleKeyDown = useCompositionEscape(updateCompositionStack, containerRef);
 
@@ -329,11 +342,12 @@ function EditorShellBody({
       {/* Renders nothing; exposes Studio's state to an agentic browser. Mounted
           here rather than in App because it needs the DomEdit contexts. */}
       <StudioAgentTools extraAgentTools={extraAgentTools} />
-      <Dock.Root projectId={projectId}>
+      <Dock.Root projectId={projectId} dockWidth={getDockWidth}>
         <Dock.Panel id="preview">
           <PreviewStage projectId={projectId}>
             <div className="relative flex h-full w-full min-w-0 flex-col">
               <PreviewPane
+                compositionSizeHint={compositionSizeHint}
                 previewOverlay={previewOverlay}
                 onSelectTimelineElement={onSelectTimelineElement}
                 onPreviewBlockDrop={onPreviewBlockDrop}

@@ -12,7 +12,7 @@
  * Switching to another not-added asset replaces the current preview.
  */
 import { useEffect, useCallback } from "react";
-import { VIDEO_EXT, IMAGE_EXT } from "../../utils/mediaTypes";
+import { VIDEO_EXT, IMAGE_EXT, FONT_EXT } from "../../utils/mediaTypes";
 import { useAssetPreviewStore } from "../../utils/assetPreviewStore";
 import { usePlayerStore } from "../../player/store/playerStore";
 import { shouldDismissAssetPreview } from "../../utils/assetPreviewDismiss";
@@ -22,12 +22,32 @@ function basename(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
-type AssetKind = "image" | "video" | "audio";
+type AssetKind = "image" | "video" | "audio" | "font";
 
 function resolveAssetKind(path: string): AssetKind {
   if (VIDEO_EXT.test(path)) return "video";
   if (IMAGE_EXT.test(path)) return "image";
+  if (FONT_EXT.test(path)) return "font";
   return "audio";
+}
+
+function FontPreviewSpecimen({ serveUrl, name }: { serveUrl: string; name: string }) {
+  const family = `hf_preview_${name.replace(/[^a-zA-Z0-9]/g, "_")}`;
+  useEffect(() => {
+    const style = document.createElement("style");
+    style.textContent = `@font-face { font-family: "${family}"; src: url("${serveUrl}"); font-display: swap; }`;
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, [family, serveUrl]);
+  return (
+    <div
+      className="px-5 py-4 text-center space-y-2 bg-surface rounded-sm border border-border min-w-[240px]"
+      style={{ fontFamily: `"${family}", var(--font-sans, sans-serif)` }}
+    >
+      <p className="text-xl text-text-0">AaBbCc 永和九年 012345</p>
+      <p className="text-xs text-text-2">The quick brown fox jumps over the lazy dog</p>
+    </div>
+  );
 }
 
 /** The media element for a previewed asset, chosen by kind. */
@@ -40,6 +60,9 @@ function AssetPreviewMedia({
   serveUrl: string;
   name: string;
 }) {
+  if (kind === "font") {
+    return <FontPreviewSpecimen serveUrl={serveUrl} name={name} />;
+  }
   if (kind === "image") {
     return (
       <img

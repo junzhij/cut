@@ -1,6 +1,12 @@
 import { memo, useState, useCallback, useMemo, useRef } from "react";
 import { Plus, FolderSimplePlus } from "@phosphor-icons/react";
 import {
+  CUT_RESOURCES_MIME,
+  classifyPathFallback,
+  isMediaCategory,
+} from "../sidebar/resourceExplorerHelpers";
+import { setGlobalResourceDragging } from "../../utils/resourceRevealStore";
+import {
   buildTree,
   sortChildren,
   isActiveInSubtree,
@@ -179,8 +185,29 @@ export const FileTree = memo(function FileTree({
 
   const handleDragStart = useCallback((e: React.DragEvent, path: string) => {
     dragSourceRef.current = path;
-    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.effectAllowed = "copyMove";
     e.dataTransfer.setData("text/plain", path);
+    const cat = classifyPathFallback(path);
+    const slash = path.lastIndexOf("/");
+    const label = slash >= 0 ? path.slice(slash + 1) : path;
+    e.dataTransfer.setData(
+      CUT_RESOURCES_MIME,
+      JSON.stringify([
+        {
+          kind: cat === "composition" ? "composition" : isMediaCategory(cat) ? "asset" : "file",
+          path,
+          label,
+          mediaKind: cat,
+        },
+      ]),
+    );
+    setGlobalResourceDragging(true);
+  }, []);
+
+  const handleDragEnd = useCallback(() => {
+    dragSourceRef.current = null;
+    setDragOverFolder(null);
+    setGlobalResourceDragging(false);
   }, []);
 
   const handleDragOver = useCallback((_e: React.DragEvent, folderPath: string) => {
@@ -214,7 +241,8 @@ export const FileTree = memo(function FileTree({
     [onMoveFile, onImportFiles],
   );
 
-  const handleDragLeave = useCallback(() => {
+  const handleDragLeave = useCallback((e?: React.DragEvent) => {
+    if (e && e.currentTarget.contains(e.relatedTarget as Node | null)) return;
     setDragOverFolder(null);
   }, []);
 
@@ -272,8 +300,9 @@ export const FileTree = memo(function FileTree({
           if (e.target === e.currentTarget) setDragOverFolder("");
         }}
         onDragLeave={(e) => {
-          if (e.target === e.currentTarget) setDragOverFolder(null);
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOverFolder(null);
         }}
+        onDragEnd={handleDragEnd}
         onDrop={(e) => {
           e.preventDefault();
           handleDrop(e, "");

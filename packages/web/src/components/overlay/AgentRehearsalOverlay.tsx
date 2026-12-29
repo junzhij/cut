@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { usePreviewCompositionRect, usePreviewIframeStore } from "@cut/studio";
 import {
@@ -225,6 +225,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
     mode,
     turboDelaySec,
     queue,
+    remoteQueuedCount,
     paused,
     remainingMs,
     totalDelayMs,
@@ -242,10 +243,55 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
     height: 0,
   });
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const ghostElRef = useRef<HTMLDivElement | null>(null);
+  const [measuredGhostCorner, setMeasuredGhostCorner] = useState<{
+    callId: string;
+    right: number;
+    bottom: number;
+  } | null>(null);
   const compRect = usePreviewCompositionRect(overlayRef, previewIframe);
 
   const activeItem = queue[0] ?? null;
-  const queuedCount = Math.max(0, queue.length - 1);
+  const queuedCount = Math.max(remoteQueuedCount, Math.max(0, queue.length - 1));
+
+  // Measure the actual rendered text/style ghost box so the AI cursor anchors
+  // cleanly outside its real bottom-right corner even when replacement text expands wider.
+  useLayoutEffect(() => {
+    if (
+      !activeItem ||
+      (activeItem.descriptor.toolName !== "studio_set_text" &&
+        activeItem.descriptor.toolName !== "studio_set_style")
+    ) {
+      setMeasuredGhostCorner(null);
+      return;
+    }
+    const overlay = overlayRef.current;
+    const ghost = ghostElRef.current;
+    if (!overlay || !ghost) return;
+    const updateCorner = () => {
+      const oRect = overlay.getBoundingClientRect();
+      const gRect = ghost.getBoundingClientRect();
+      if (gRect.width > 1 && gRect.height > 1) {
+        setMeasuredGhostCorner({
+          callId: activeItem.callId,
+          right: gRect.right - oRect.left,
+          bottom: gRect.bottom - oRect.top,
+        });
+      }
+    };
+    updateCorner();
+    const ro = new ResizeObserver(updateCorner);
+    ro.observe(ghost);
+    return () => ro.disconnect();
+  }, [
+    activeItem?.callId,
+    activeItem?.descriptor.toolName,
+    activeItem?.descriptor.nextText,
+    compRect.left,
+    compRect.top,
+    compRect.width,
+    compRect.height,
+  ]);
 
   // Locate `[data-preview-pan-surface="true"]` inside StudioApp
   useEffect(() => {
@@ -306,10 +352,17 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
         );
       }
       if (desc.target && hasComp) {
+        if (
+          measuredGhostCorner &&
+          measuredGhostCorner.callId === activeItem.callId &&
+          (desc.toolName === "studio_set_text" || desc.toolName === "studio_set_style")
+        ) {
+          return clamp(measuredGhostCorner.right + 3, measuredGhostCorner.bottom + 2);
+        }
         const mapped = mapBoxToOverlay(desc.target.box, compRect);
         return clamp(
-          compRect.left + mapped.left + mapped.width + 2,
-          compRect.top + mapped.top + mapped.height - 2,
+          compRect.left + mapped.left + mapped.width + 3,
+          compRect.top + mapped.top + mapped.height + 2,
         );
       }
       if (hasComp) {
@@ -342,7 +395,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
     }
 
     return null;
-  }, [activeItem, telemetryPulse, recentFeedback, compRect, surfaceSize]);
+  }, [activeItem, telemetryPulse, recentFeedback, compRect, surfaceSize, measuredGhostCorner]);
 
   if (!surfaceEl) return null;
 
@@ -559,9 +612,14 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                       (Number.parseFloat(String(typoStyle.fontSize ?? "14")) || 14) * 1.65;
                   const maxGhostW = Math.max(mapped.width, compRect.width - 16);
                   const tagGeom = floatingTagStyle(mapped, compRect.width, compRect.height);
+                  const tagCentered =
+                    isCenteredEl &&
+                    Math.abs(mapped.left + mapped.width / 2 - compRect.width / 2) <
+                      compRect.width * 0.26;
 
                   return (
                     <div
+                      ref={ghostElRef}
                       data-rehearsal-ghost={activeDesc.toolName}
                       className="absolute transition-all duration-200"
                       style={{
@@ -619,14 +677,18 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                         className={`absolute ${
                           tagGeom.placeBelow ? "top-[calc(100%+6px)]" : "-top-6"
                         } ${
-                          isCenteredEl
+                          tagCentered
                             ? "left-1/2 -translate-x-1/2"
                             : tagGeom.alignRight
                               ? "right-0"
                               : "left-0"
                         } inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] cut-mono whitespace-nowrap overflow-hidden shadow-lg`}
                         style={{
-                          maxWidth: `${Math.min(compRect.width - 12, 260)}px`,
+                          maxWidth: `${
+                            tagCentered
+                              ? Math.min(compRect.width - 12, 260)
+                              : Math.min(tagGeom.maxWidth, 260)
+                          }px`,
                           background: activeTone.badgeBg,
                           border: `1px solid ${activeTone.stroke}`,
                           color: activeTone.badgeText,
@@ -869,38 +931,36 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   return (
                     <div
                       data-rehearsal-ghost="studio_seek"
-                      className="absolute left-[8%] right-[8%] bottom-12 rounded-lg px-3 py-2 transition-opacity duration-200"
+                      className="cut-rehearsal-seek-card absolute left-[8%] right-[8%] bottom-14 rounded-lg px-3 py-2 transition-opacity duration-200"
                       style={{
-                        opacity: isApplying ? 0.96 : 0.72,
-                        background: "rgba(12, 12, 16, 0.78)",
+                        opacity: isApplying ? 0.96 : 0.84,
                         border: `1px dashed ${activeTone.stroke}`,
-                        backdropFilter: "blur(8px)",
-                        boxShadow: `0 8px 28px rgba(0,0,0,0.45), 0 0 18px ${activeTone.glow}`,
+                        boxShadow: `0 8px 26px rgba(0,0,0,0.34), 0 0 18px ${activeTone.glow}`,
                       }}
                     >
                       <div className="flex items-center justify-between text-[10px] cut-mono mb-1.5">
-                        <span style={{ color: activeTone.badgeText }}>
+                        <span className="font-semibold" style={{ color: "var(--cut-accent-blue)" }}>
                           {l("播放头跳转预演", "PLAYHEAD PREVIEW")} · {fromTime.toFixed(2)}s →{" "}
                           {toTime.toFixed(2)}s
                         </span>
-                        <span style={{ color: "rgba(255,255,255,0.5)" }}>
+                        <span style={{ color: "var(--cut-text-secondary)" }}>
                           {safeDur.toFixed(1)}s
                         </span>
                       </div>
-                      <div className="relative h-2 rounded-full bg-white/10">
+                      <div className="relative h-2 rounded-full cut-rehearsal-hud-track">
                         {/* Scrubbed span */}
                         <div
                           className="absolute top-0 bottom-0 rounded-full"
                           style={{
                             left: `${spanLeft}%`,
                             width: `${spanWidth}%`,
-                            background: `linear-gradient(90deg, rgba(255,255,255,0.28), ${activeTone.stroke})`,
+                            background: `linear-gradient(90deg, var(--cut-border-light), ${activeTone.stroke})`,
                           }}
                         />
                         {/* Current playhead tick */}
                         <div
-                          className="absolute -top-1 bottom-0 w-0.5 h-4 bg-white/60 rounded-full"
-                          style={{ left: `${fromPct}%` }}
+                          className="absolute -top-1 bottom-0 w-0.5 h-4 rounded-full"
+                          style={{ left: `${fromPct}%`, background: "var(--cut-text-secondary)" }}
                         />
                         {/* Target ghost playhead diamond */}
                         <div
@@ -1097,15 +1157,12 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
           {/* Attached Cursor Pill Tag (mathematically clamped so it NEVER clips at left or right edge) */}
           <div
             data-rehearsal-cursor-pill="true"
-            className={`absolute top-3.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9.5px] cut-mono font-medium whitespace-nowrap shadow-xl ${
+            className={`cut-rehearsal-cursor-pill absolute top-3.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9.5px] cut-mono font-medium whitespace-nowrap ${
               flipCursorPillLeft ? "right-2" : "left-4"
             }`}
             style={{
               maxWidth: `${cursorPillMaxW}px`,
-              background: "rgba(12, 13, 16, 0.92)",
               border: `1px solid ${cursorAccent}`,
-              color: "#f5f5f5",
-              backdropFilter: "blur(8px)",
             }}
           >
             <span
@@ -1120,27 +1177,25 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
       {/* ── Layer 3: Floating Rehearsal Action HUD (Zero Collision with Studio Top-Right Icons) ─ */}
       {activeItem && activeDesc && (
         <div
+          role="region"
+          aria-label={l("AI 工具预演操作栏", "AI Tool Rehearsal Bar")}
           data-rehearsal-hud="true"
           data-rehearsal-call-id={activeItem.callId}
           data-rehearsal-mode={mode}
-          className={`pointer-events-auto absolute z-50 rounded-xl overflow-hidden shadow-2xl ${
+          className={`cut-rehearsal-hud pointer-events-auto absolute z-50 rounded-xl overflow-hidden ${
             isWideLeftHud
               ? "left-3 max-w-[calc(100%-178px)]"
               : "left-1/2 -translate-x-1/2 w-[calc(100%-16px)] max-w-[440px]"
           }`}
           style={{
-            ...(dodgeToBottom ? { bottom: "42px" } : { top: `${hudTopOffset}px` }),
-            background: "rgba(14, 15, 18, 0.94)",
+            ...(dodgeToBottom ? { bottom: "56px" } : { top: `${hudTopOffset}px` }),
             border: `1px solid ${
               isApplying
-                ? "rgba(34, 197, 94, 0.65)"
+                ? "var(--cut-accent-green-border)"
                 : mode === "approve"
-                  ? "rgba(245, 158, 11, 0.6)"
-                  : "rgba(56, 189, 248, 0.48)"
+                  ? "var(--cut-accent-amber-border)"
+                  : "var(--cut-accent-green-border)"
             }`,
-            backdropFilter: "blur(14px)",
-            boxShadow:
-              "0 14px 36px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.05) inset",
           }}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -1157,21 +1212,21 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] cut-mono font-semibold uppercase tracking-wide shrink-0"
                 style={{
                   background: isApplying
-                    ? "rgba(34, 197, 94, 0.18)"
+                    ? "var(--cut-accent-green-light)"
                     : mode === "approve"
-                      ? "rgba(245, 158, 11, 0.18)"
-                      : "rgba(34, 197, 94, 0.15)",
+                      ? "var(--cut-accent-amber-light)"
+                      : "var(--cut-accent-green-light)",
                   color: isApplying
-                    ? "#86efac"
+                    ? "var(--cut-accent-green)"
                     : mode === "approve"
-                      ? "#fcd34d"
-                      : "#86efac",
+                      ? "var(--cut-accent-amber)"
+                      : "var(--cut-accent-green)",
                   border: `1px solid ${
                     isApplying
-                      ? "rgba(34, 197, 94, 0.4)"
+                      ? "var(--cut-accent-green-border)"
                       : mode === "approve"
-                        ? "rgba(245, 158, 11, 0.4)"
-                        : "rgba(34, 197, 94, 0.35)"
+                        ? "var(--cut-accent-amber-border)"
+                        : "var(--cut-accent-green-border)"
                   }`,
                 }}
               >
@@ -1191,14 +1246,14 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                 </span>
               </div>
 
-              <div className="min-w-0 flex-1 flex items-center gap-1.5 text-[11px] text-neutral-100">
+              <div className="min-w-0 flex-1 flex items-center gap-1.5 text-[11px]">
                 <span className="font-semibold shrink-0">{localizedVerb}</span>
-                <span className="text-neutral-400 cut-mono text-[10.5px] truncate">
+                <span className="cut-rehearsal-hud-summary cut-mono text-[10.5px] truncate">
                   {localizedSummary}
                 </span>
                 {queuedCount > 0 && (
                   <span
-                    className="text-[9.5px] cut-mono px-1.5 py-0.5 rounded bg-white/10 text-neutral-300 shrink-0"
+                    className="cut-rehearsal-hud-queue text-[9.5px] cut-mono px-1.5 py-0.5 rounded shrink-0"
                     title={l(
                       `预演队列中还有 ${queuedCount} 项操作等待确认`,
                       `${queuedCount} more operation(s) waiting in rehearsal queue`,
@@ -1221,7 +1276,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   <button
                     type="button"
                     onClick={() => togglePause()}
-                    className="h-6 w-6 rounded-md inline-flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
+                    className="cut-rehearsal-hud-btn h-6 w-6 rounded-md inline-flex items-center justify-center"
                     title={paused ? l("恢复倒计时 (P)", "Resume countdown (P)") : l("暂停倒计时 (P)", "Pause countdown (P)")}
                     aria-label={paused ? l("恢复极速倒计时", "Resume turbo countdown") : l("暂停极速倒计时", "Pause turbo countdown")}
                   >
@@ -1231,7 +1286,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   <button
                     type="button"
                     onClick={() => setMode("turbo")}
-                    className="h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[10px] cut-mono text-neutral-300 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap"
+                    className="cut-rehearsal-hud-btn h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[10px] cut-mono whitespace-nowrap"
                     title={l(
                       `切换为极速自动倒计时模式（${turboDelaySec.toFixed(1)}s）`,
                       `Switch to Turbo auto-countdown (${turboDelaySec.toFixed(1)}s)`,
@@ -1248,15 +1303,11 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   data-rehearsal-accept="true"
                   onClick={() => acceptActive()}
                   aria-label={l("接受 AI 操作", "Accept AI operation")}
-                  className="h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-all hover:brightness-110 active:scale-[0.98]"
-                  style={{
-                    background: "#22c55e",
-                    color: "#052e16",
-                  }}
+                  className="cut-rehearsal-accept-btn h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-all hover:brightness-110 active:scale-[0.98]"
                 >
                   <Check size={11} weight="bold" />
                   <span>{mode === "turbo" ? l("应用", "Apply") : l("接受", "Accept")}</span>
-                  <kbd className="cut-kbd-dark">A</kbd>
+                  <kbd className="cut-kbd-accept">A</kbd>
                 </button>
 
                 <button
@@ -1264,23 +1315,18 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                   data-rehearsal-decline="true"
                   onClick={() => declineActive()}
                   aria-label={l("拒绝 AI 操作", "Decline AI operation")}
-                  className="h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-all hover:bg-red-500/30 active:scale-[0.98]"
-                  style={{
-                    background: "rgba(239, 68, 68, 0.18)",
-                    border: "1px solid rgba(239, 68, 68, 0.5)",
-                    color: "#fca5a5",
-                  }}
+                  className="cut-rehearsal-decline-btn h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-all hover:brightness-110 active:scale-[0.98]"
                 >
                   <X size={11} weight="bold" />
                   <span>{l("拒绝", "Decline")}</span>
-                  <kbd className="cut-kbd-red">D</kbd>
+                  <kbd className="cut-kbd-decline">D</kbd>
                 </button>
               </div>
             )}
           </div>
 
           {/* Bottom Edge Progress Bar (Turbo countdown / Approval shimmer) */}
-          <div className="h-[2.5px] w-full bg-white/10 overflow-hidden">
+          <div className="cut-rehearsal-hud-track h-[2.5px] w-full overflow-hidden">
             {mode === "turbo" && !isApplying ? (
               <div
                 data-rehearsal-progress="true"
@@ -1288,8 +1334,8 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                 style={{
                   width: `${(countdownRatio * 100).toFixed(2)}%`,
                   background: paused
-                    ? "#f59e0b"
-                    : "linear-gradient(90deg, #22c55e 0%, #38bdf8 100%)",
+                    ? "var(--cut-accent-amber)"
+                    : "linear-gradient(90deg, var(--cut-accent-green) 0%, var(--cut-accent-blue) 100%)",
                   transition: paused ? "none" : "width 60ms linear",
                 }}
               />
@@ -1298,8 +1344,8 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
                 className={`h-full w-full ${isApplying ? "" : "cut-rehearsal-shimmer"}`}
                 style={{
                   background: isApplying
-                    ? "#22c55e"
-                    : "linear-gradient(90deg, rgba(245,158,11,0.35), #f59e0b, rgba(245,158,11,0.35))",
+                    ? "var(--cut-accent-green)"
+                    : "linear-gradient(90deg, var(--cut-accent-amber-light), var(--cut-accent-amber), var(--cut-accent-amber-light))",
                 }}
               />
             )}

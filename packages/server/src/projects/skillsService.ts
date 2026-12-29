@@ -379,7 +379,11 @@ export class SkillsService {
     if (!existsSync(this.skillsDir)) return false;
     const agentsDir = join(projectDir, ".agents");
     const targetLink = join(agentsDir, "skills");
-    mkdirSync(agentsDir, { recursive: true });
+    try {
+      mkdirSync(agentsDir, { recursive: true });
+    } catch {
+      return false;
+    }
     try {
       const stat = lstatSync(targetLink);
       if (stat.isSymbolicLink() || stat.isDirectory()) {

@@ -485,6 +485,27 @@ describe("usePlaybackKeyboard: modifier combos and named keys", () => {
     expect(spies.seek).toHaveBeenCalledTimes(1);
     expect(spies.playBackward).not.toHaveBeenCalled();
   });
+
+  it("ignores arrow keys when a focusable WAI-ARIA window splitter (role=separator) owns focus", () => {
+    const { dispatch, spies } = setupHook();
+    const splitter = document.createElement("div");
+    splitter.setAttribute("role", "separator");
+    splitter.setAttribute("tabindex", "0");
+    document.body.appendChild(splitter);
+
+    const arrowRight = new KeyboardEvent("keydown", {
+      code: "ArrowRight",
+      key: "ArrowRight",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(arrowRight, "target", { value: splitter });
+    dispatch(arrowRight);
+
+    expect(spies.seek).not.toHaveBeenCalled();
+    expect(arrowRight.defaultPrevented).toBe(false);
+  });
 });
 
 // fails without the fix: the sealed frame was asked to report playback keys, and every report it sent was acted on.

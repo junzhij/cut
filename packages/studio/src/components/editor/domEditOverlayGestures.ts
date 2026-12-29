@@ -314,6 +314,8 @@ export function hasDomEditRotationChanged(initialAngle: number, nextAngle: numbe
 export interface MoveCommitOptions {
   altKey?: boolean;
   plainTranslate?: boolean;
+  /** When true, fall back directly to element-offset (left/top) rather than throwing when GSAP script editing is unavailable (e.g. multi-timeline). */
+  fallbackToElementOffset?: boolean;
 }
 
 export interface DomEditGroupPathOffsetCommit {

@@ -66,6 +66,10 @@ import { readStudioUrlStateFromWindow, resolveMasterCompositionPath } from "./ut
 import { useActiveComposition } from "./hooks/useActiveComposition";
 import { requestPreviewReload } from "./player/previewReloading";
 import { StudioLocaleBridge } from "./i18n/StudioLocaleBridge";
+import type {
+  ExplorerDragItem,
+  ExplorerResourceItem,
+} from "./components/sidebar/resourceExplorerHelpers";
 const getTimelineSelectionSet = () => usePlayerStore.getState().selectedElementIds;
 
 export interface StudioAppProps {
@@ -86,6 +90,16 @@ export interface StudioAppProps {
   onHostHeaderStateChange?: (state: StudioHostHeaderState | null) => void;
   /** Optional host-supplied WebMCP tools registered alongside Studio's built-in 12 tools. */
   extraAgentTools?: ExtraAgentToolsInput;
+  /** Optional host-known canvas dimensions so 9:16 / 1:1 stages size accurately before iframe boot. */
+  compositionSizeHint?: { width: number; height: number };
+  /** Opt-in project-scoped unified Resource Explorer inside the `"assets"` panel. */
+  resourceExplorerMode?: "default" | "project";
+  hostResources?: ExplorerResourceItem[];
+  projectWritable?: boolean;
+  onOpenGlobalLibrary?: () => void;
+  onSaveToGlobalLibrary?: (path: string) => void;
+  onMentionResource?: (item: ExplorerDragItem) => void;
+  onSetReference?: (path: string) => void;
 }
 
 // fallow-ignore-next-line complexity
@@ -97,6 +111,14 @@ export function StudioApp({
   hideHeader = false,
   onHostHeaderStateChange,
   extraAgentTools,
+  compositionSizeHint,
+  resourceExplorerMode = "default",
+  hostResources,
+  projectWritable = true,
+  onOpenGlobalLibrary,
+  onSaveToGlobalLibrary,
+  onMentionResource,
+  onSetReference,
 }: StudioAppProps = {}) {
   const userCanvasLocked = readOnlyPreview || lockUserCanvasEdits;
   const { projectId, resolving, waitingForServer } = useServerConnection();
@@ -387,7 +409,8 @@ export function StudioApp({
         : null,
     effectiveTimelineDuration,
   });
-  const compositionDimensions = useCompositionDimensions(previewIframeRef);
+  const measuredCompositionDimensions = useCompositionDimensions(previewIframeRef);
+  const compositionDimensions = measuredCompositionDimensions ?? compositionSizeHint ?? null;
   const lint = useStableHandlers(useLintModal(projectId, refreshKey), projectId);
   const frameCaptureResult = useFrameCapture({
     projectId,
@@ -567,6 +590,13 @@ export function StudioApp({
       lintHasError: lint.hasLintError,
       onAddAssetToTimeline: handleAddAssetAtPlayhead,
       onAddCompositionToTimeline: handleAddCompositionAtPlayhead,
+      resourceExplorerMode,
+      hostResources,
+      projectWritable,
+      onOpenGlobalLibrary,
+      onSaveToGlobalLibrary,
+      onMentionResource,
+      onSetReference,
     },
     {
       activeBlockParams,
@@ -637,6 +667,7 @@ export function StudioApp({
                   lockUserCanvasEdits={lockUserCanvasEdits}
                   lockUserCanvasEditsReason={lockUserCanvasEditsReason}
                   extraAgentTools={extraAgentTools}
+                  compositionSizeHint={compositionSizeHint}
                   panels={panels}
                   timelineToolbar={timelineToolbar}
                   renderClipContent={renderClipContent}

@@ -9,7 +9,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 
 import { replaceFileAtomically } from "../atomicFile.js";
 import { fontShorthandFamilies } from "@cut/parsers/composition";
@@ -789,6 +790,151 @@ function bundledWeightsWithin(
   });
 }
 
+type LocalFontsourceSlice = {
+  weight: string;
+  style: "normal" | "italic";
+  unicodeRange: string;
+  ranges: Array<[number, number]>;
+  filePath: string;
+};
+
+const localNotoScSliceCache = new Map<string, LocalFontsourceSlice[]>();
+const localNotoScDataUriCache = new Map<string, string>();
+
+function parseUnicodeRangeHeader(header: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  for (const rawPart of header.split(",")) {
+    const part = rawPart.trim().replace(/^U\+/i, "");
+    if (!part) continue;
+    if (part.includes("-")) {
+      const [loHex, hiHex] = part.split("-");
+      const lo = Number.parseInt(loHex ?? "", 16);
+      const hi = Number.parseInt(hiHex ?? "", 16);
+      if (Number.isFinite(lo) && Number.isFinite(hi)) ranges.push([lo, hi]);
+    } else if (part.includes("?")) {
+      const lo = Number.parseInt(part.replace(/\?/g, "0"), 16);
+      const hi = Number.parseInt(part.replace(/\?/g, "F"), 16);
+      if (Number.isFinite(lo) && Number.isFinite(hi)) ranges.push([lo, hi]);
+    } else {
+      const cp = Number.parseInt(part, 16);
+      if (Number.isFinite(cp)) ranges.push([cp, cp]);
+    }
+  }
+  return ranges;
+}
+
+function loadLocalFontsourceSlices(
+  packageName: string,
+  weights: readonly string[],
+): LocalFontsourceSlice[] {
+  const cacheKey = `${packageName}:${weights.join(",")}`;
+  const cached = localNotoScSliceCache.get(cacheKey);
+  if (cached) return cached;
+
+  let pkgDir: string | null = null;
+  try {
+    const req = createRequire(import.meta.url);
+    pkgDir = dirname(req.resolve(`${packageName}/package.json`));
+  } catch {
+    pkgDir = null;
+  }
+  if (!pkgDir) {
+    localNotoScSliceCache.set(cacheKey, []);
+    return [];
+  }
+
+  const slices: LocalFontsourceSlice[] = [];
+  for (const weight of weights) {
+    const cssPath = join(pkgDir, `${weight}.css`);
+    if (!existsSync(cssPath)) continue;
+    let css = "";
+    try {
+      css = readFileSync(cssPath, "utf8");
+    } catch {
+      continue;
+    }
+    const blockRe = /@font-face\s*\{([\s\S]*?)\}/gi;
+    let m: RegExpExecArray | null;
+    while ((m = blockRe.exec(css)) !== null) {
+      const body = m[1] ?? "";
+      const woff2Match = /url\(\s*['"]?\.\/(files\/[^'")\s]+\.woff2)['"]?\s*\)/i.exec(body);
+      const rangeMatch = /unicode-range\s*:\s*([^;]+)/i.exec(body);
+      if (!woff2Match?.[1] || !rangeMatch?.[1]) continue;
+      const filePath = join(pkgDir, woff2Match[1]);
+      if (!existsSync(filePath)) continue;
+      const unicodeRange = rangeMatch[1].trim();
+      slices.push({
+        weight,
+        style: "normal",
+        unicodeRange,
+        ranges: parseUnicodeRangeHeader(unicodeRange),
+        filePath,
+      });
+    }
+  }
+
+  localNotoScSliceCache.set(cacheKey, slices);
+  return slices;
+}
+
+function resolveLocalFontsourceFacesForText(
+  packageName: string,
+  fontText: PageText | undefined,
+): GoogleFontFace[] {
+  if (packageName !== "@fontsource/noto-sans-sc") return [];
+  const seenCodepoints = new Set<number>();
+  const codepoints: number[] = [];
+  if (fontText) {
+    for (const chunk of fontText.sorted) {
+      for (const ch of chunk) {
+        const cp = ch.codePointAt(0);
+        // Only match non-ASCII / CJK codepoints (Latin is already covered by EMBEDDED_FONT_DATA)
+        if (cp !== undefined && cp > 0x024f && !seenCodepoints.has(cp)) {
+          seenCodepoints.add(cp);
+          codepoints.push(cp);
+        }
+      }
+    }
+  }
+  if (codepoints.length === 0) return [];
+
+  const slices = loadLocalFontsourceSlices(packageName, ["400", "500", "600", "700"]);
+  if (slices.length === 0) return [];
+
+  const faces: GoogleFontFace[] = [];
+  for (const slice of slices) {
+    let hit = false;
+    for (const cp of codepoints) {
+      for (const [lo, hi] of slice.ranges) {
+        if (cp >= lo && cp <= hi) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) break;
+    }
+    if (!hit) continue;
+
+    let dataUri = localNotoScDataUriCache.get(slice.filePath);
+    if (!dataUri) {
+      try {
+        const bytes = readFileSync(slice.filePath);
+        dataUri = `data:font/woff2;base64,${bytes.toString("base64")}`;
+        localNotoScDataUriCache.set(slice.filePath, dataUri);
+      } catch {
+        continue;
+      }
+    }
+    faces.push({
+      weight: slice.weight,
+      style: slice.style,
+      dataUri,
+      unicodeRange: slice.unicodeRange,
+    });
+  }
+  return faces;
+}
+
 // Path 1: pre-bundled fonts via FONT_ALIASES — emit embedded faces,
 // then fetch from Google Fonts to fill missing weights and character subsets.
 async function bundledFamilyFaceRules(
@@ -811,19 +957,23 @@ async function bundledFamilyFaceRules(
     coveredWeights.add(coverageKey(face.weight, style));
   }
 
-  // Fetch all weights from Google Fonts and add any that aren't
-  // already covered by the embedded bundle. This ensures that
-  // compositions requesting e.g. wght@200 get that weight even
-  // if the bundle only ships 400/700/900. Query the CANONICAL
-  // family, not the authored one: for a cross-typeface alias
-  // (helvetica → inter) the authored name is a different typeface,
-  // so supplementing from it would mix two typefaces under one
-  // font-family. The faces are still emitted under
-  // `emitFamily` so the authored CSS keeps matching.
+  // Offline-first local 101-chunk @fontsource/noto-sans-sc slice matching when
+  // running against the real environment (not an injected test fetchImpl and not failClosed).
+  const localOfflineFaces =
+    !options.failClosedFontFetch && options.fetchImpl === globalThis.fetch
+      ? resolveLocalFontsourceFacesForText(canonical.packageName, fontText)
+      : [];
+
   const canonicalFamily = resolveAliasDisplayName(normalizedFamily);
-  const googleFaces = canonicalFamily
-    ? await fetchFamilyFaces(canonicalFamily, "bundled_supplement", optional, options, fontText)
-    : [];
+  let googleFaces: GoogleFontFace[] =
+    localOfflineFaces.length > 0
+      ? localOfflineFaces
+      : canonicalFamily
+        ? await fetchFamilyFaces(canonicalFamily, "bundled_supplement", optional, options, fontText)
+        : [];
+  if (googleFaces.length === 0 && !options.failClosedFontFetch) {
+    googleFaces = resolveLocalFontsourceFacesForText(canonical.packageName, fontText);
+  }
 
   // Bundled weights only cover Latin. Keep other subsets (including
   // text= responses without a range), even for weights already embedded.

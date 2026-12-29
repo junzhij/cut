@@ -147,10 +147,14 @@ export function createAuthMiddleware(tokenStore: TokenStore, allowedHosts: strin
   return async function authMiddleware(c: Context, next: Next) {
     const path = c.req.path;
 
-    // Internal loopback RPC uses X-Cut-Mcp-Secret
+    // Internal MCP RPC accepts either ephemeral X-Cut-Mcp-Secret (in-session agents)
+    // or persistent Authorization: Bearer <masterToken> (external CLI/IDE MCP clients across server restarts)
     if (path.startsWith("/internal/")) {
       const secret = c.req.header("x-cut-mcp-secret");
-      if (!tokenStore.verifyInternalMcpSecret(secret)) {
+      const bearer = extractBearerToken(c.req.header("authorization"));
+      const validSecret = tokenStore.verifyInternalMcpSecret(secret);
+      const validBearer = Boolean(bearer && tokenStore.verifyMasterToken(bearer));
+      if (!validSecret && !validBearer) {
         return c.json({ error: "Unauthorized internal request" }, 401);
       }
       return next();

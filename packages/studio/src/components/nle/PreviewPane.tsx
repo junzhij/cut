@@ -40,6 +40,7 @@ function deselectIfPointerOutsideFrame(
 
 export interface PreviewPaneProps {
   portrait?: boolean;
+  compositionSizeHint?: { width: number; height: number };
   /** Slot for overlays rendered on top of the preview (cursors, highlights, etc.) */
   previewOverlay?: ReactNode;
   onSelectTimelineElement?: (element: TimelineElement | null) => void;
@@ -52,6 +53,7 @@ export interface PreviewPaneProps {
 // fallow-ignore-next-line complexity
 export function PreviewPane({
   portrait,
+  compositionSizeHint,
   previewOverlay,
   onSelectTimelineElement,
   onPreviewBlockDrop,
@@ -146,7 +148,13 @@ export function PreviewPane({
             setShadowIframeNode={setShadowIframeNode}
             resetPreviewSlots={resetPreviewSlots}
             onCompositionLoadingChange={setCompositionLoading}
-            portrait={portrait}
+            portrait={
+              portrait ??
+              (compositionSizeHint
+                ? compositionSizeHint.height > compositionSizeHint.width
+                : undefined)
+            }
+            compositionSizeHint={compositionSizeHint}
             directUrl={directUrl}
             suppressLoadingOverlay={hasLoadedOnceRef.current}
             onStageRef={handleStageRef}

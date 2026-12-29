@@ -21,6 +21,9 @@
           var saved = localStorage.getItem("cut.theme");
           if (saved === "paper") {
             document.documentElement.setAttribute("data-theme", "paper");
+            document.documentElement.style.backgroundColor = "#f3f1ec";
+          } else {
+            document.documentElement.style.backgroundColor = "#171615";
           }
           var params = new URLSearchParams(window.location.search);
           var rawLang = params.get("lang");
@@ -44,7 +47,7 @@
       })();
     </script>
   </head>
-  <body style="background-color: #0a0a0a">
+  <body style="background-color: #171615">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

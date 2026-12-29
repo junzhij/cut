@@ -498,6 +498,51 @@ export function buildRehearsalDescriptor(
       };
     }
 
+    case "studio_timeline_markers": {
+      const action = typeof args.action === "string" ? args.action : "set";
+      const count = Array.isArray(args.markers) ? args.markers.length : 0;
+      const audioPath = typeof args.audioPath === "string" ? args.audioPath : undefined;
+      const chips: RehearsalDiffChip[] = [{ label: "action", after: action }];
+      if (count > 0) chips.push({ label: "markers", after: String(count) });
+      if (audioPath) chips.push({ label: "audio", after: truncate(audioPath, 24) });
+      return {
+        toolName,
+        verb: action === "sync_beats" ? "Sync Beats" : "Timeline Markers",
+        targetLabel: "Timeline",
+        summary:
+          action === "sync_beats"
+            ? `Sync beat grid${audioPath ? ` · ${truncate(audioPath, 24)}` : ""}`
+            : action === "clear"
+              ? "Clear timeline markers"
+              : `Write ${count || "timeline"} marker(s)`,
+        tone: "amber",
+        target: null,
+        chips,
+      };
+    }
+
+    case "studio_export": {
+      const format = typeof args.format === "string" ? args.format.toUpperCase() : "MP4";
+      const quality = typeof args.quality === "string" ? args.quality : "standard";
+      const fps = typeof args.fps === "number" ? args.fps : 30;
+      const resolution = typeof args.resolution === "string" ? args.resolution : undefined;
+      const chips: RehearsalDiffChip[] = [
+        { label: "format", after: format },
+        { label: "quality", after: quality },
+        { label: "fps", after: `${fps}fps` },
+      ];
+      if (resolution) chips.push({ label: "res", after: resolution });
+      return {
+        toolName,
+        verb: "Export Video",
+        targetLabel: "Render Queue",
+        summary: `Export ${format} (${quality} · ${fps}fps${resolution ? ` · ${resolution}` : ""})`,
+        tone: "emerald",
+        target: null,
+        chips,
+      };
+    }
+
     default:
       return {
         toolName,
@@ -536,6 +581,10 @@ export function localizeRehearsalVerb(
       return "添加关键帧";
     case "studio_delete_animation":
       return "移除动效";
+    case "studio_timeline_markers":
+      return "写入时间轴标记";
+    case "studio_export":
+      return "导出成片";
     default:
       return fallbackVerb;
   }
@@ -544,6 +593,7 @@ export function localizeRehearsalVerb(
 export function localizeRehearsalTargetLabel(label: string, locale: CutLocale): string {
   if (locale !== "zh-CN") return label;
   if (label === "Timeline") return "时间轴";
+  if (label === "Render Queue") return "渲染队列";
   if (label === "element") return "元素";
   return label;
 }
@@ -563,6 +613,13 @@ export function localizeRehearsalChipLabel(label: string, locale: CutLocale): st
     at: "起点",
     kf: "关键帧",
     remove: "移除",
+    action: "操作",
+    markers: "标记数",
+    audio: "音频",
+    format: "格式",
+    quality: "质量",
+    fps: "帧率",
+    res: "分辨率",
   };
   return map[label] ?? label;
 }
@@ -603,6 +660,16 @@ export function localizeRehearsalTelemetryLabel(label: string, locale: CutLocale
   const lower = label.toLowerCase();
   if (lower.includes("scan") || lower.includes("look")) return "正在扫描画布";
   if (lower.includes("inspect")) return "正在检视元素";
-  if (lower.includes("frame") || lower.includes("captur")) return "正在截取画面";
+  if (lower.includes("diagnos")) return "正在体检画面与字体";
+  if (lower.includes("layout")) return "正在检测排版碰撞";
+  if (lower.includes("preview") || lower.includes("render")) return "正在快渲动态片段";
+  if (lower.includes("audio") || lower.includes("beat")) return "正在分析音频节拍";
+  if (lower.includes("media")) return "正在检视素材库";
+  if (lower.includes("seek")) return label.replace(/^Seeking to /i, "跳转至 ");
+  if (lower.includes("select")) return label.replace(/^Selected /i, "已选中 ");
+  if (lower.includes("loop") || lower.includes("play")) return label.replace(/^Playback:\s*/i, "审片播放：");
+  if (lower.includes("frame") || lower.includes("captur") || lower.includes("contact")) {
+    return "正在截取画面";
+  }
   return label;
 }

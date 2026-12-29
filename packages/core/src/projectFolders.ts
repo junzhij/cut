@@ -1,7 +1,9 @@
 /** Folders whose writes never reload Studio's preview, so nothing that judges a preview stale may count them. */
 export const PREVIEW_IGNORED_DIRS: ReadonlySet<string> = new Set([
   ".cache",
+  ".cut-cache",
   ".git",
+  ".hf-versions",
   ".hyperframes",
   ".next",
   ".thumbnails",

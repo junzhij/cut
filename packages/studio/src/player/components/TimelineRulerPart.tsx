@@ -1,8 +1,11 @@
 import { TimelineRuler as TimelineRulerImpl } from "./TimelineRuler";
 import { useTimelineContext } from "./TimelineProvider";
+import { useTimelineMarkers } from "../../hooks/useTimelineMarkers";
+import { usePlayerStore } from "../store/playerStore";
 
 export function TimelineRulerPart() {
   const { state } = useTimelineContext();
+  const markers = useTimelineMarkers();
   const props = state.canvas;
   return (
     <TimelineRulerImpl
@@ -16,6 +19,8 @@ export function TimelineRulerPart() {
       tickFrameRate={props.tickFrameRate}
       theme={props.theme}
       beatAnalysis={props.beatAnalysis}
+      markers={markers}
+      onSeekToMarker={(t) => usePlayerStore.getState().requestSeek(t)}
       contentOrigin={props.contentOrigin}
       renderTimeRange={props.rowsVirtualized ? props.renderTimeRange : undefined}
       scrollRef={props.scrollRef}

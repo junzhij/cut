@@ -91,6 +91,13 @@ export interface MediaColorMetadata {
   bitsPerRawSample?: string;
 }
 
+export interface MediaAudioMetadata {
+  codecName?: string;
+  channels?: number;
+  sampleRate?: number;
+  bitrate?: number;
+}
+
 export interface MediaMetadata {
   kind: "video" | "image" | "audio" | "unknown";
   color: MediaColorMetadata;
@@ -101,6 +108,8 @@ export interface MediaMetadata {
   hasAlpha?: boolean;
   durationSeconds?: number;
   source?: PreviewSourceFacts;
+  /** Probed audio stream details for pure audio files (or primary audio stream). */
+  audio?: MediaAudioMetadata;
   /** Every stream as `type:codec[flags]`, for a failure report. */
   streams?: string[];
   probeError?: string;
@@ -117,6 +126,8 @@ interface FfprobeStream {
   bits_per_raw_sample?: string;
   width?: number;
   height?: number;
+  channels?: number;
+  sample_rate?: string;
   bit_rate?: string;
   r_frame_rate?: string;
   avg_frame_rate?: string;
@@ -327,6 +338,30 @@ function metadataFromProbe(kind: MediaMetadata["kind"], parsed: ProbeOutput): Me
     const duration = Number(parsed.format?.duration);
     if (Number.isFinite(duration) && duration > 0) metadata.durationSeconds = duration;
     metadata.source = sourceFactsOf(stream, parsed.format?.bit_rate);
+    const audioStream = parsed.streams?.find((item) => item.codec_type === "audio");
+    if (audioStream) {
+      const sampleRate = Number(audioStream.sample_rate);
+      const bitrate = Number(audioStream.bit_rate);
+      metadata.audio = {
+        ...(audioStream.codec_name ? { codecName: audioStream.codec_name } : {}),
+        ...(typeof audioStream.channels === "number" ? { channels: audioStream.channels } : {}),
+        ...(Number.isFinite(sampleRate) && sampleRate > 0 ? { sampleRate } : {}),
+        ...(Number.isFinite(bitrate) && bitrate > 0 ? { bitrate } : {}),
+      };
+    }
+  } else if (kind === "audio") {
+    const duration = Number(parsed.format?.duration);
+    if (Number.isFinite(duration) && duration > 0) metadata.durationSeconds = duration;
+    if (stream) {
+      const sampleRate = Number(stream.sample_rate);
+      const bitrate = Number(stream.bit_rate ?? parsed.format?.bit_rate);
+      metadata.audio = {
+        ...(stream.codec_name ? { codecName: stream.codec_name } : {}),
+        ...(typeof stream.channels === "number" ? { channels: stream.channels } : {}),
+        ...(Number.isFinite(sampleRate) && sampleRate > 0 ? { sampleRate } : {}),
+        ...(Number.isFinite(bitrate) && bitrate > 0 ? { bitrate } : {}),
+      };
+    }
   }
   return metadata;
 }
@@ -415,7 +450,7 @@ export async function probeMediaMetadata(
   head?: Buffer,
 ): Promise<MediaMetadata> {
   const kind = inferKindFromPath(filePath);
-  if (kind === "audio" || kind === "unknown") {
+  if (kind === "unknown") {
     return { kind, color: classifyMediaColor(null) };
   }
   if (head !== undefined ? startsAsMediaPlaylist(head) : await readsAsMediaPlaylist(filePath)) {
@@ -437,7 +472,7 @@ export async function probeMediaMetadata(
       "-v",
       "error",
       "-show_entries",
-      "stream=codec_type,codec_name,profile,pix_fmt,color_space,color_transfer,color_primaries,bits_per_raw_sample,width,height,sample_aspect_ratio,bit_rate,r_frame_rate,avg_frame_rate:stream_disposition:stream_tags=alpha_mode,rotate:stream_side_data_list:format=duration,bit_rate",
+      "stream=codec_type,codec_name,profile,pix_fmt,color_space,color_transfer,color_primaries,bits_per_raw_sample,width,height,channels,sample_rate,sample_aspect_ratio,bit_rate,r_frame_rate,avg_frame_rate:stream_disposition:stream_tags=alpha_mode,rotate:stream_side_data_list:format=duration,bit_rate",
       "-of",
       "json",
       ...mediaInputArgs(filePath),

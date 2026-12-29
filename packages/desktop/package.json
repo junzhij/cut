@@ -1,0 +1,30 @@
+{
+  "name": "@cut/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cut macOS & cross-platform desktop client (Local Engine + Remote Linux / SSH Workstation)",
+  "main": "dist/main.cjs",
+  "type": "module",
+  "scripts": {
+    "build": "bun run build:main && bun run build:preload",
+    "build:main": "esbuild src/main.ts --bundle --platform=node --format=cjs --target=node22 --external:electron --outfile=dist/main.cjs",
+    "build:preload": "esbuild src/preload.ts --bundle --platform=node --format=cjs --target=node22 --external:electron --outfile=dist/preload.cjs",
+    "typecheck": "tsc --noEmit",
+    "dev": "bun run build && electron .",
+    "pack:dir": "bun run build && electron-builder --dir",
+    "dist:mac": "bun run build && electron-builder --mac dmg zip",
+    "dist:mac:arm64": "bun run build && electron-builder --mac dmg zip --arm64",
+    "dist:mac:x64": "bun run build && electron-builder --mac dmg zip --x64",
+    "test": "bun test src/__tests__"
+  },
+  "dependencies": {
+    "@cut/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.10",
+    "electron": "^35.2.1",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.8.0"
+  }
+}

@@ -3,7 +3,9 @@ import type { StudioHostHeaderState } from "@cut/studio";
 import { SpinnerGap } from "@phosphor-icons/react";
 import { LoginScreen } from "./components/auth/LoginScreen";
 import { HomeWorkspace } from "./components/home/HomeWorkspace";
+import { BrandKitStudioModal } from "./components/modals/BrandKitStudioModal";
 import { CommandPaletteModal } from "./components/modals/CommandPaletteModal";
+import { LibraryStudioModal } from "./components/modals/LibraryStudioModal";
 import { SkillStudioModal } from "./components/modals/SkillStudioModal";
 import { SettingsModal } from "./components/settings/SettingsModal";
 import {
@@ -12,14 +14,28 @@ import {
 } from "./components/workspace/StandalonePanelView";
 import { StudioWorkspace } from "./components/workspace/StudioWorkspace";
 import { api } from "./lib/api";
-import { useI18n } from "./lib/i18n";
-import { subscribeLocaleSync } from "./lib/windowSync";
+import { isImeComposing, useI18n } from "./lib/i18n";
+import { subscribeBrandKitSync, subscribeLibrarySync, subscribeLocaleSync } from "./lib/windowSync";
 import { useAuthStore } from "./stores/authStore";
+import { useAppSessionStore } from "./stores/appSessionStore";
+import { useBrandKitStore } from "./stores/brandKitStore";
+import { useLibraryStore } from "./stores/libraryStore";
+import { useProjectStore } from "./stores/projectStore";
+import { useReferencesStore } from "./stores/referencesStore";
 import { useUiStore } from "./stores/uiStore";
+
+export interface PendingRevealTarget {
+  projectId: string;
+  path: string;
+  line?: number;
+  endLine?: number;
+  col?: number;
+}
 
 interface ParsedHashRoute {
   projectId: string | null;
   standalone: StandalonePanelKind | null;
+  reveal: PendingRevealTarget | null;
 }
 
 const VALID_STANDALONE_PANELS = new Set<StandalonePanelKind>([
@@ -30,16 +46,22 @@ const VALID_STANDALONE_PANELS = new Set<StandalonePanelKind>([
   "terminal",
 ]);
 
+function parsePositiveIntParam(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 function parseHashRoute(hash: string): ParsedHashRoute {
   if (!hash.startsWith("#project/")) {
-    return { projectId: null, standalone: null };
+    return { projectId: null, standalone: null, reveal: null };
   }
   const rest = hash.slice("#project/".length);
   const qIdx = rest.indexOf("?");
   const rawId = qIdx >= 0 ? rest.slice(0, qIdx) : rest;
   const query = qIdx >= 0 ? rest.slice(qIdx + 1) : "";
   if (!rawId || rawId.includes("/")) {
-    return { projectId: null, standalone: null };
+    return { projectId: null, standalone: null, reveal: null };
   }
 
   let projectId: string;
@@ -53,18 +75,36 @@ function parseHashRoute(hash: string): ParsedHashRoute {
   const rawPanel = params.get("standalone") as StandalonePanelKind | null;
   const standalone =
     rawPanel && VALID_STANDALONE_PANELS.has(rawPanel) ? rawPanel : null;
+  const rawReveal = params.get("reveal")?.trim() ?? "";
+  const reveal: PendingRevealTarget | null = rawReveal
+    ? {
+        projectId,
+        path: rawReveal,
+        line: parsePositiveIntParam(params.get("line")),
+        endLine: parsePositiveIntParam(params.get("endLine")),
+        col: parsePositiveIntParam(params.get("col")),
+      }
+    : null;
 
-  return { projectId, standalone };
+  return { projectId, standalone, reveal };
 }
 
 export function App() {
   const { l } = useI18n();
-  const { status, checking, checkAuth } = useAuthStore();
+  const { status, initialized, checking, checkAuth } = useAuthStore();
   const {
     settingsOpen,
     setSettingsOpen,
     skillStudioOpen,
     setSkillStudioOpen,
+    brandKitStudioOpen,
+    brandKitStudioInitialId,
+    setBrandKitStudioOpen,
+    libraryStudioOpen,
+    libraryStudioMode,
+    libraryStudioInitialItemId,
+    libraryStudioInitialFolderId,
+    setLibraryStudioOpen,
     commandPaletteOpen,
     setCommandPaletteOpen,
     setTerminalOpen,
@@ -73,6 +113,9 @@ export function App() {
 
   const [route, setRoute] = useState<ParsedHashRoute>(() =>
     parseHashRoute(window.location.hash),
+  );
+  const [pendingReveal, setPendingReveal] = useState<PendingRevealTarget | null>(
+    () => parseHashRoute(window.location.hash).reveal,
   );
   const [studioHeaderState, setStudioHeaderState] = useState<StudioHostHeaderState | null>(null);
   const [pendingInitialPrompt, setPendingInitialPrompt] = useState<{
@@ -84,12 +127,53 @@ export function App() {
     void checkAuth();
   }, [checkAuth]);
 
+  // Keep Global Application Producer session alive across all routes while authenticated
+  useEffect(() => {
+    if (status?.authenticated) {
+      void useAppSessionStore.getState().ensureInitialized();
+    } else if (initialized) {
+      useAppSessionStore.getState().teardownOnLogout();
+    }
+  }, [status?.authenticated, initialized]);
+
   // Cross-tab & pop-out window live locale sync
   useEffect(() => {
     return subscribeLocaleSync((nextLocale) => {
       setLocale(nextLocale, { broadcast: false, persist: true });
     });
   }, [setLocale]);
+
+  // Cross-tab & pop-out window live Brand Kit library & project drift sync
+  useEffect(() => {
+    return subscribeBrandKitSync((payload) => {
+      const store = useBrandKitStore.getState();
+      if (payload.scope === "global") {
+        void store.loadGlobalKits().finally(() => {
+          store.bumpRevision({ broadcast: false });
+        });
+      } else if (payload.scope === "project" && payload.projectId) {
+        if (payload.replaced) {
+          store.notifyProjectMounted(payload.projectId, payload.bound ?? true, {
+            broadcast: false,
+          });
+        } else {
+          if (typeof payload.bound === "boolean") {
+            store.setProjectBound(payload.projectId, payload.bound);
+          }
+          store.bumpRevision({ broadcast: false });
+        }
+      }
+    });
+  }, []);
+
+  // Cross-tab & pop-out window live Global Library sync
+  useEffect(() => {
+    return subscribeLibrarySync(() => {
+      if (useUiStore.getState().libraryStudioOpen) {
+        void useLibraryStore.getState().refreshAll();
+      }
+    });
+  }, []);
 
   // Hydrate server-persisted locale on fresh devices when neither URL ?lang= nor localStorage is set
   useEffect(() => {
@@ -114,30 +198,90 @@ export function App() {
       .catch(() => {});
   }, [status?.authenticated, setLocale]);
 
-  // Global Cmd/Ctrl+K shortcut for Quick Command Palette (skip in standalone pop-outs and xterm/CodeMirror)
+  // Global Cmd/Ctrl+K (Command Palette) & Cmd/Ctrl+J (App Producer Agent) shortcuts
   useEffect(() => {
     if (!status?.authenticated || route.standalone) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+      if (isImeComposing(e)) return;
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && key === "k") {
         const target = e.target instanceof Element ? e.target : null;
         if (target?.closest(".xterm, .cm-editor")) return;
         e.preventDefault();
-        setCommandPaletteOpen(!useUiStore.getState().commandPaletteOpen);
+        const ui = useUiStore.getState();
+        const nextOpen = !ui.commandPaletteOpen;
+        if (nextOpen) {
+          if (ui.settingsOpen) ui.setSettingsOpen(false);
+          if (ui.skillStudioOpen) ui.setSkillStudioOpen(false);
+          if (ui.brandKitStudioOpen) ui.setBrandKitStudioOpen(false);
+          if (ui.libraryStudioOpen) ui.setLibraryStudioOpen(false);
+          if (ui.importModalOpen) ui.setImportModalOpen(false);
+        }
+        setCommandPaletteOpen(nextOpen);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && key === "j") {
+        const target = e.target instanceof Element ? e.target : null;
+        if (target?.closest(".xterm, .cm-editor")) return;
+        e.preventDefault();
+        const ui = useUiStore.getState();
+        if (ui.libraryStudioOpen) {
+          ui.toggleLibraryAiOpen();
+        } else if (ui.brandKitStudioOpen) {
+          ui.toggleBrandAiOpen();
+        } else if (route.projectId) {
+          if (ui.leftSidebarCollapsed) {
+            ui.setLeftSidebarCollapsed(false);
+            ui.setStudioChatScope("app");
+          } else {
+            ui.toggleStudioChatScope();
+          }
+        } else {
+          if (window.innerWidth < 1024) {
+            ui.setHomeCreationTab(ui.homeCreationTab === "producer" ? "make" : "producer");
+          } else if (ui.homeCreationTab === "producer") {
+            ui.setHomeCreationTab("make");
+          } else {
+            ui.toggleHomeProducerSidebar();
+          }
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [status?.authenticated, route.standalone, setCommandPaletteOpen]);
+  }, [status?.authenticated, route.standalone, route.projectId, setCommandPaletteOpen]);
 
   useEffect(() => {
     const onHashChange = () => {
-      setRoute(parseHashRoute(window.location.hash));
+      const parsed = parseHashRoute(window.location.hash);
+      setRoute(parsed);
+      if (parsed.reveal) {
+        setPendingReveal(parsed.reveal);
+      }
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
+  // Ensure global drag flag resets cleanly on dragend/drop across Home, Modals & StudioWorkspace
+  useEffect(() => {
+    const resetDrag = () => {
+      import("@cut/studio").then((m) => m.setGlobalResourceDragging(false)).catch(() => {});
+    };
+    window.addEventListener("dragend", resetDrag);
+    window.addEventListener("drop", resetDrag);
+    return () => {
+      window.removeEventListener("dragend", resetDrag);
+      window.removeEventListener("drop", resetDrag);
+    };
+  }, []);
+
   const handleOpenProject = useCallback((projectId: string, initialPrompt?: string) => {
+    const ui = useUiStore.getState();
+    if (ui.libraryStudioOpen) ui.setLibraryStudioOpen(false);
+    if (ui.brandKitStudioOpen) ui.setBrandKitStudioOpen(false);
+    if (ui.commandPaletteOpen) ui.setCommandPaletteOpen(false);
     if (initialPrompt) {
       setPendingInitialPrompt({ projectId, prompt: initialPrompt });
     } else {
@@ -147,23 +291,28 @@ export function App() {
     if (window.location.hash !== nextHash) {
       window.location.hash = nextHash;
     }
-    setRoute({ projectId, standalone: null });
+    setRoute({ projectId, standalone: null, reveal: null });
   }, []);
 
   const handleBackHome = useCallback(() => {
     setPendingInitialPrompt(null);
+    setPendingReveal(null);
     setStudioHeaderState(null);
     if (window.location.hash !== "#/" && window.location.hash !== "") {
       window.location.hash = "#/";
     }
-    setRoute({ projectId: null, standalone: null });
+    setRoute({ projectId: null, standalone: null, reveal: null });
   }, []);
 
   const consumeInitialPrompt = useCallback(() => {
     setPendingInitialPrompt(null);
   }, []);
 
-  if (checking && !status) {
+  const consumePendingReveal = useCallback(() => {
+    setPendingReveal(null);
+  }, []);
+
+  if (!initialized && checking && !status) {
     return (
       <div
         className="h-screen w-screen flex items-center justify-center gap-2.5"
@@ -195,6 +344,22 @@ export function App() {
           open={skillStudioOpen}
           onClose={() => setSkillStudioOpen(false)}
         />
+        <BrandKitStudioModal
+          open={brandKitStudioOpen}
+          initialKitId={brandKitStudioInitialId}
+          activeProjectId={route.projectId}
+          onOpenProject={handleOpenProject}
+          onClose={() => setBrandKitStudioOpen(false)}
+        />
+        <LibraryStudioModal
+          open={libraryStudioOpen}
+          mode={libraryStudioMode}
+          initialItemId={libraryStudioInitialItemId}
+          initialFolderId={libraryStudioInitialFolderId}
+          activeProjectId={route.projectId}
+          onOpenProject={handleOpenProject}
+          onClose={() => setLibraryStudioOpen(false)}
+        />
       </>
     );
   }
@@ -202,6 +367,11 @@ export function App() {
   const initialPromptForProject =
     route.projectId && pendingInitialPrompt?.projectId === route.projectId
       ? pendingInitialPrompt.prompt
+      : null;
+
+  const pendingRevealForProject =
+    route.projectId && pendingReveal?.projectId === route.projectId
+      ? pendingReveal
       : null;
 
   return (
@@ -212,6 +382,8 @@ export function App() {
           projectId={route.projectId}
           pendingInitialPrompt={initialPromptForProject}
           onConsumeInitialPrompt={consumeInitialPrompt}
+          pendingReveal={pendingRevealForProject}
+          onConsumePendingReveal={consumePendingReveal}
           onBackHome={handleBackHome}
           onSelectProject={handleOpenProject}
           onStudioHeaderStateChange={setStudioHeaderState}
@@ -229,6 +401,31 @@ export function App() {
       <SkillStudioModal
         open={skillStudioOpen}
         onClose={() => setSkillStudioOpen(false)}
+      />
+
+      <BrandKitStudioModal
+        open={brandKitStudioOpen}
+        initialKitId={brandKitStudioInitialId}
+        activeProjectId={route.projectId}
+        onOpenProject={handleOpenProject}
+        onClose={() => setBrandKitStudioOpen(false)}
+      />
+
+      <LibraryStudioModal
+        open={libraryStudioOpen}
+        mode={libraryStudioMode}
+        initialItemId={libraryStudioInitialItemId}
+        initialFolderId={libraryStudioInitialFolderId}
+        activeProjectId={route.projectId}
+        onOpenProject={handleOpenProject}
+        onClose={() => setLibraryStudioOpen(false)}
+        onProjectAssetImported={(_relPath, target) => {
+          if (!route.projectId) return;
+          void useProjectStore.getState().loadProjectResources(route.projectId, { force: true });
+          if (target === "reference") {
+            void useReferencesStore.getState().loadReferences(route.projectId);
+          }
+        }}
       />
 
       <CommandPaletteModal

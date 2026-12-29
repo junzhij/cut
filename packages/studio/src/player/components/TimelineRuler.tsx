@@ -5,6 +5,7 @@ import { RULER_H, getTimelineBeatEntries } from "./timelineLayout";
 import { rulerTickText } from "./timelineRulerGeometry";
 import type { MusicBeatAnalysis } from "@cut/core/beats";
 import type { TimelineTimeRange } from "../lib/timelineClipIndex";
+import type { TimelineRulerMarker } from "../../hooks/useTimelineMarkers";
 
 interface TimelineRulerProps {
   major: number[];
@@ -17,9 +18,18 @@ interface TimelineRulerProps {
   tickFrameRate?: number;
   theme: TimelineTheme;
   beatAnalysis?: MusicBeatAnalysis | null;
+  markers?: readonly TimelineRulerMarker[];
+  onSeekToMarker?: (time: number) => void;
   contentOrigin: number;
   renderTimeRange?: TimelineTimeRange;
   scrollRef?: RefObject<HTMLDivElement | null>;
+}
+
+function markerAccentColor(marker: TimelineRulerMarker): string {
+  if (marker.color) return marker.color;
+  if (marker.kind === "todo") return "var(--cut-accent-amber, var(--hf-warning, currentColor))";
+  if (marker.kind === "cue") return "var(--cut-accent-blue, var(--hf-accent, currentColor))";
+  return "var(--cut-accent-green, var(--timeline-beat, currentColor))";
 }
 
 const TICK_LABEL_INSET_PX = 5;
@@ -86,6 +96,8 @@ export const TimelineRuler = memo(function TimelineRuler({
   tickFrameRate,
   theme,
   beatAnalysis,
+  markers,
+  onSeekToMarker,
   contentOrigin,
   renderTimeRange,
   scrollRef,
@@ -206,6 +218,39 @@ export const TimelineRuler = memo(function TimelineRuler({
               background={theme.shellBackground}
             />
           )}
+          {markers &&
+            markers.length > 0 &&
+            markers.map((marker) => {
+              const color = markerAccentColor(marker);
+              const leftPx = marker.time * pps;
+              return (
+                <button
+                  key={marker.id}
+                  type="button"
+                  data-timeline-marker-id={marker.id}
+                  data-timeline-marker-kind={marker.kind}
+                  title={`${marker.label} (${marker.time.toFixed(2)}s)${marker.note ? ` — ${marker.note}` : ""}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSeekToMarker?.(marker.time);
+                  }}
+                  className="absolute bottom-0 flex items-center gap-1 px-1 rounded-t text-[9px] font-medium leading-none whitespace-nowrap cursor-pointer"
+                  style={{
+                    left: leftPx,
+                    height: 14,
+                    background: color,
+                    color: "var(--cut-bg, Canvas)",
+                    zIndex: 4,
+                    maxWidth: 112,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  <span className="truncate">{marker.label}</span>
+                </button>
+              );
+            })}
         </div>
       </div>
     </>

@@ -332,7 +332,7 @@ describe("Milestone 2B: McpRouter, Headless Fallback & Agent Session Routes", ()
       toolCount: number;
     };
     expect(reg1.mode).toBe("browser");
-    expect(reg1.toolCount).toBe(12);
+    expect(reg1.toolCount).toBe(STUDIO_TOOL_NAMES.length);
 
     // Connect newer tab 2 — it should take priority
     const tab2 = await openWs(`${wsOrigin}/ws/studio-mcp/${projectId}?ticket=${t2}`);

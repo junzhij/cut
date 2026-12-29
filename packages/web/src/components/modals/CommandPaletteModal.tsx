@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StudioHostHeaderState } from "@cut/studio";
 import { useDockLayoutStore } from "@cut/studio";
 import {
   ArrowCounterClockwise,
   ArrowRight,
+  Books,
   Camera,
   Check,
   Export,
   FilmSlate,
   FilmStrip,
   Gear,
+  GlobeHemisphereWest,
   Layout,
   Lightning,
   MagnifyingGlass,
@@ -20,18 +22,25 @@ import {
   SlidersHorizontal,
   Sparkle,
   Sun,
+  Swatches,
   TerminalWindow,
   TextAa,
   Translate,
   X,
 } from "@phosphor-icons/react";
-import { api } from "../../lib/api";
+import { useModalFocusTrap } from "../../hooks/useModalFocusTrap";
 import { isImeComposing, useI18n } from "../../lib/i18n";
+import { persistSettingsPreferences } from "../../lib/settingsSync";
 import { useAuthStore } from "../../stores/authStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
+import {
+  filterAndRankCommands,
+  splitHighlightSegments,
+  type SearchableCommandItem,
+} from "./commandPaletteUtils";
 
 interface CommandPaletteModalProps {
   open: boolean;
@@ -42,15 +51,30 @@ interface CommandPaletteModalProps {
   onBackHome: () => void;
 }
 
-interface CommandAction {
-  id: string;
-  group: string;
-  label: string;
-  detail?: string;
-  keywords: string;
+interface CommandAction extends SearchableCommandItem {
   shortcut?: string;
+  activeState?: boolean;
+  shiftsFocus?: boolean;
   icon: React.ReactNode;
   run: () => void;
+}
+
+function HighlightedText({ text, query }: { text: string; query: string }) {
+  if (!query.trim()) return <>{text}</>;
+  const segments = splitHighlightSegments(text, query);
+  return (
+    <>
+      {segments.map((seg, i) =>
+        seg.match ? (
+          <mark key={i} className="cut-cmd-mark">
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={i}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
 }
 
 export function CommandPaletteModal({
@@ -72,21 +96,41 @@ export function CommandPaletteModal({
     setLocale,
     leftSidebarCollapsed,
     setLeftSidebarCollapsed,
+    rightCreativePanel,
     toggleRightCreativePanel,
+    terminalOpen,
     toggleTerminal,
     timelineVisible,
     setTimelineVisible,
+    workspacePreset,
     applyWorkspacePreset,
     resetWorkspaceLayout,
     setSettingsOpen,
     setSkillStudioOpen,
+    openBrandKitStudio,
+    openLibraryStudio,
+    studioChatScope,
+    setStudioChatScope,
+    homeCreationTab,
+    setHomeCreationTab,
+    homeProducerSidebarOpen,
+    setHomeProducerSidebarOpen,
     setImportModalOpen,
   } = useUiStore();
 
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const shouldRestoreFocusRef = useRef(true);
+
+  useModalFocusTrap({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: inputRef,
+    shouldRestoreFocusRef,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -109,6 +153,7 @@ export function CommandPaletteModal({
             : l("渲染并导出视频", "Render & Export Video"),
           detail: l("打开渲染队列并开始导出当前合成", "Open renders panel and export composition"),
           keywords: "export render mp4 webm gif 导出 渲染 视频 daochu xuanran",
+          shiftsFocus: true,
           icon: <Export size={14} style={{ color: "var(--cut-accent-green)" }} />,
           run: () => {
             const ui = useUiStore.getState();
@@ -146,6 +191,7 @@ export function CommandPaletteModal({
             ? l("收起属性检查器", "Hide Studio Inspector")
             : l("打开属性检查器", "Show Studio Inspector"),
           keywords: "inspector design properties 属性 检查器 设计 shuxing jianchaqi",
+          activeState: studioHeaderState.inspectorActive,
           icon: <SlidersHorizontal size={14} />,
           run: () => {
             const ui = useUiStore.getState();
@@ -166,10 +212,37 @@ export function CommandPaletteModal({
       const panelGroup = l("面板与工具", "Panels & Tools");
       list.push(
         {
+          id: "summon-app-producer",
+          group: panelGroup,
+          label:
+            !leftSidebarCollapsed && studioChatScope === "app"
+              ? l("切换回当前项目导演对话", "Switch to Current Project Director")
+              : l("召唤总制片智能体（全局跨项目统筹）", "Summon App Producer Agent (Global Orchestration)"),
+          detail: l(
+            "1→N 多画幅套片编排、跨项目素材治理、全局品牌创建与回合回退",
+            "1→N multi-aspect suites, global asset curation, brand creation & turn undo",
+          ),
+          keywords:
+            "app producer global agent matrix suite 总制片 全局统筹 跨项目 套片 矩阵 zongzhipian quanju",
+          shortcut: "⌘J",
+          activeState: !leftSidebarCollapsed && studioChatScope === "app",
+          shiftsFocus: true,
+          icon: <GlobeHemisphereWest size={14} style={{ color: "var(--cut-accent-blue)" }} />,
+          run: () => {
+            if (leftSidebarCollapsed) {
+              setLeftSidebarCollapsed(false);
+              setStudioChatScope("app");
+            } else {
+              setStudioChatScope(studioChatScope === "app" ? "project" : "app");
+            }
+          },
+        },
+        {
           id: "panel-script",
           group: panelGroup,
           label: l("切换脚本与字幕面板", "Toggle Script & Transcript Panel"),
           keywords: "script transcript srt vtt asr 脚本 字幕 转写 文稿 jiaoben zimu",
+          activeState: rightCreativePanel === "script",
           icon: <TextAa size={14} style={{ color: "var(--cut-accent-green)" }} />,
           run: () => toggleRightCreativePanel("script"),
         },
@@ -178,6 +251,7 @@ export function CommandPaletteModal({
           group: panelGroup,
           label: l("切换品牌规范面板 (frame.md)", "Toggle Brand Kit Panel (frame.md)"),
           keywords: "brand kit palette logo theme frame.md 品牌 配色 规范 字体 pinpai peise",
+          activeState: rightCreativePanel === "brand_kit",
           icon: <Palette size={14} style={{ color: "var(--cut-accent-purple)" }} />,
           run: () => toggleRightCreativePanel("brand_kit"),
         },
@@ -186,6 +260,7 @@ export function CommandPaletteModal({
           group: panelGroup,
           label: l("切换参考视频对比面板", "Toggle Reference Video Panel"),
           keywords: "reference video keyframe copy style 参考 视频 复刻 关键帧 cankao fuke",
+          activeState: rightCreativePanel === "reference",
           icon: <FilmStrip size={14} style={{ color: "var(--cut-accent-blue)" }} />,
           run: () => toggleRightCreativePanel("reference"),
         },
@@ -195,6 +270,8 @@ export function CommandPaletteModal({
           label: l("切换内置终端 (Web PTY)", "Toggle Integrated Terminal (Web PTY)"),
           keywords: "terminal shell pty cli bash 终端 命令行 zhongduan",
           shortcut: "Ctrl+`",
+          activeState: terminalOpen,
+          shiftsFocus: !terminalOpen,
           icon: <TerminalWindow size={14} />,
           run: () => toggleTerminal(),
         },
@@ -211,7 +288,9 @@ export function CommandPaletteModal({
         {
           id: "toggle-timeline",
           group: panelGroup,
-          label: timelineVisible ? l("隐藏底部时间轴", "Hide Bottom Timeline") : l("显示底部时间轴", "Show Bottom Timeline"),
+          label: timelineVisible
+            ? l("隐藏底部时间轴", "Hide Bottom Timeline")
+            : l("显示底部时间轴", "Show Bottom Timeline"),
           keywords: "timeline track 时间轴 轨道 shijianzhou",
           icon: <Layout size={14} />,
           run: () => setTimelineVisible(!timelineVisible),
@@ -231,8 +310,35 @@ export function CommandPaletteModal({
           group: panelGroup,
           label: l("打开 Cut 技能工作坊", "Open Cut Skills Studio"),
           keywords: "skills creator custom slash 技能 工作坊 工作室 自定义 jineng",
+          shiftsFocus: true,
           icon: <Sparkle size={14} style={{ color: "var(--cut-accent-purple)" }} />,
           run: () => setSkillStudioOpen(true),
+        },
+        {
+          id: "open-global-library",
+          group: panelGroup,
+          label: l("打开全局资源库管理台", "Open Global Asset Library"),
+          detail: l(
+            "跨项目管理文件夹、描述、标签、外部只读挂载目录与 cut_app 应用级 MCP",
+            "Manage global folders, descriptions, tags, mounted local dirs & cut_app MCP",
+          ),
+          keywords: "global library asset folder media reference mcp 资源库 全局 素材库 文件夹 描述 ziyuanku",
+          shiftsFocus: true,
+          icon: <Books size={14} style={{ color: "var(--cut-accent-amber)" }} />,
+          run: () => openLibraryStudio(),
+        },
+        {
+          id: "open-brand-studio",
+          group: panelGroup,
+          label: l("打开全局品牌库工作坊", "Open Global Brand Kit Studio"),
+          detail: l(
+            "跨项目管理色板、自定义字体、Logo、动效规范与官方模板",
+            "Manage global brand palettes, custom fonts, logos, motion & templates",
+          ),
+          keywords: "brand kit library studio palette font logo template 品牌 品牌库 工作坊 配色 字体 pinpai pinpaiku",
+          shiftsFocus: true,
+          icon: <Swatches size={14} style={{ color: "var(--cut-accent-purple)" }} />,
+          run: () => openBrandKitStudio(),
         },
       );
 
@@ -244,6 +350,7 @@ export function CommandPaletteModal({
           label: l("布局：均衡工作台", "Layout: Studio Balanced"),
           detail: l("智能体 + 完整工作台停靠栏与时间轴", "Agent + full Studio docks & timeline"),
           keywords: "layout balanced studio preset 均衡 布局 工作台",
+          activeState: workspacePreset === "studio",
           icon: <Layout size={14} />,
           run: () => applyWorkspacePreset("studio"),
         },
@@ -253,6 +360,7 @@ export function CommandPaletteModal({
           label: l("布局：智能体 + 大画布预览", "Layout: Agent + Preview"),
           detail: l("隐藏 Studio 两侧栏以获得更宽画布", "Hide Studio side docks for wider canvas"),
           keywords: "layout agent preview wide 智能体 预览 大画布",
+          activeState: workspacePreset === "agent_preview",
           icon: <Layout size={14} />,
           run: () => applyWorkspacePreset("agent_preview"),
         },
@@ -262,6 +370,7 @@ export function CommandPaletteModal({
           label: l("布局：专注画布", "Layout: Focus Canvas"),
           detail: l("仅保留预览画布与时间轴", "Preview + timeline only"),
           keywords: "layout focus canvas 专注 画布",
+          activeState: workspacePreset === "canvas_focus",
           icon: <Layout size={14} />,
           run: () => applyWorkspacePreset("canvas_focus"),
         },
@@ -271,6 +380,7 @@ export function CommandPaletteModal({
           label: l("布局：纯净预览", "Layout: Clean Preview"),
           detail: l("隐藏底部时间轴与所有侧栏", "Hide bottom timeline & side panels"),
           keywords: "layout clean preview 纯净 预览 全屏",
+          activeState: workspacePreset === "clean_preview",
           icon: <Layout size={14} />,
           run: () => applyWorkspacePreset("clean_preview"),
         },
@@ -293,8 +403,12 @@ export function CommandPaletteModal({
           id: "rehearsal-turbo",
           group: rehearsalGroup,
           label: l("切换至极速预演模式 (Turbo)", "Switch to Turbo Rehearsal Mode"),
-          detail: l("画布先显示半透明预览，倒计时自动执行，按 D 随时拒绝", "Translucent ghost preview with auto countdown; press D to decline"),
+          detail: l(
+            "画布先显示半透明预览，倒计时自动执行，按 D 随时拒绝",
+            "Translucent ghost preview with auto countdown; press D to decline",
+          ),
           keywords: "rehearsal turbo fast auto 预演 极速 自动",
+          activeState: rehearsalMode === "turbo",
           icon: (
             <Lightning
               size={14}
@@ -308,28 +422,83 @@ export function CommandPaletteModal({
           id: "rehearsal-approve",
           group: rehearsalGroup,
           label: l("切换至逐步审批模式 (Approve)", "Switch to Step-by-Step Approval Mode"),
-          detail: l("每次 AI 操作暂停等待确认，按 A 接受 / D 拒绝", "Pause on each AI operation; press A to accept or D to decline"),
-          keywords: "rehearsal approve manual confirm 预演 审批 确认 逐步",
-          icon: (
-            <Check
-              size={14}
-              weight="bold"
-              style={{ color: "var(--cut-accent-amber)" }}
-            />
+          detail: l(
+            "每次 AI 操作暂停等待确认，按 A 接受 / D 拒绝",
+            "Pause on each AI operation; press A to accept or D to decline",
           ),
+          keywords: "rehearsal approve manual confirm 预演 审批 确认 逐步",
+          activeState: rehearsalMode === "approve",
+          icon: <Check size={14} weight="bold" style={{ color: "var(--cut-accent-amber)" }} />,
           run: () => setRehearsalMode("approve"),
         },
       );
     } else {
-      list.push({
-        id: "import-dir",
-        group: l("项目操作", "Project Actions"),
-        label: l("导入本地项目目录", "Import Host Directory"),
-        detail: l("就地挂载宿主机已有 HyperFrames / HTML 目录", "Mount an existing host folder in-place"),
-        keywords: "import directory folder host 导入 本地 目录 文件夹",
-        icon: <FilmSlate size={14} />,
-        run: () => setImportModalOpen(true),
-      });
+      const homeActionGroup = l("项目操作", "Project Actions");
+      list.push(
+        {
+          id: "summon-app-producer",
+          group: homeActionGroup,
+          label: l("召唤总制片智能体（全局跨项目统筹）", "Summon App Producer Agent (Global Orchestration)"),
+          detail: l(
+            "1→N 多画幅套片编排、全局资源库巡检归档、品牌建库与回合回退",
+            "1→N multi-aspect suites, global library curation, brand creation & turn undo",
+          ),
+          keywords:
+            "app producer global agent matrix suite 总制片 全局统筹 跨项目 套片 矩阵 zongzhipian quanju",
+          shortcut: "⌘J",
+          activeState: homeCreationTab === "producer" || homeProducerSidebarOpen,
+          shiftsFocus: true,
+          icon: <GlobeHemisphereWest size={14} style={{ color: "var(--cut-accent-blue)" }} />,
+          run: () => {
+            if (typeof window !== "undefined" && window.innerWidth < 1024) {
+              setHomeCreationTab(homeCreationTab === "producer" ? "make" : "producer");
+            } else if (homeCreationTab !== "producer") {
+              setHomeProducerSidebarOpen(!homeProducerSidebarOpen);
+            } else {
+              setHomeCreationTab("make");
+            }
+          },
+        },
+        {
+          id: "open-global-library",
+          group: homeActionGroup,
+          label: l("打开全局资源库管理台", "Open Global Asset Library"),
+          detail: l(
+            "跨项目管理文件夹、描述、标签、外部只读挂载目录与 cut_app 应用级 MCP",
+            "Manage global folders, descriptions, tags, mounted local dirs & cut_app MCP",
+          ),
+          keywords: "global library asset folder media reference mcp 资源库 全局 素材库 文件夹 描述 ziyuanku",
+          shiftsFocus: true,
+          icon: <Books size={14} style={{ color: "var(--cut-accent-amber)" }} />,
+          run: () => openLibraryStudio(),
+        },
+        {
+          id: "open-brand-studio",
+          group: homeActionGroup,
+          label: l("打开全局品牌库工作坊", "Open Global Brand Kit Studio"),
+          detail: l(
+            "跨项目管理色板、自定义字体、Logo、动效规范与官方模板",
+            "Manage global brand palettes, custom fonts, logos, motion & templates",
+          ),
+          keywords: "brand kit library studio palette font logo template 品牌 品牌库 工作坊 配色 字体 pinpai pinpaiku",
+          shiftsFocus: true,
+          icon: <Swatches size={14} style={{ color: "var(--cut-accent-purple)" }} />,
+          run: () => openBrandKitStudio(),
+        },
+        {
+          id: "import-dir",
+          group: homeActionGroup,
+          label: l("导入本地项目目录", "Import Host Directory"),
+          detail: l(
+            "就地挂载宿主机已有 HyperFrames / HTML 目录",
+            "Mount an existing host folder in-place",
+          ),
+          keywords: "import directory folder host 导入 本地 目录 文件夹",
+          shiftsFocus: true,
+          icon: <FilmSlate size={14} />,
+          run: () => setImportModalOpen(true),
+        },
+      );
     }
 
     const prefGroup = l("系统与外观", "Preferences & System");
@@ -338,8 +507,12 @@ export function CommandPaletteModal({
         id: "open-settings",
         group: prefGroup,
         label: l("打开工作台设置", "Open Studio Settings"),
-        detail: l("API 密钥、编码智能体与本地媒体引擎体检中心", "API keys, coding agents & media pipeline health"),
+        detail: l(
+          "API 密钥、编码智能体与本地媒体引擎体检中心",
+          "API keys, coding agents & media pipeline health",
+        ),
         keywords: "settings api key model health 设置 密钥 配置 体检 shezhi",
+        shiftsFocus: true,
         icon: <Gear size={14} />,
         run: () => setSettingsOpen(true),
       },
@@ -360,7 +533,7 @@ export function CommandPaletteModal({
           const next = locale === "zh-CN" ? "en" : "zh-CN";
           setLocale(next);
           if (authenticated) {
-            void api.updateSettings({ locale: next }).catch(() => {});
+            void persistSettingsPreferences({ locale: next });
           }
         },
       },
@@ -373,7 +546,13 @@ export function CommandPaletteModal({
             : l("切换为黑曜石深色主题", "Switch to Dark Studio Theme"),
         keywords: "theme dark light paper appearance 主题 深色 浅色 暖纸 外观 zhuti",
         icon: theme === "dark" ? <Sun size={14} /> : <Moon size={14} />,
-        run: () => toggleTheme(),
+        run: () => {
+          const next = theme === "dark" ? "paper" : "dark";
+          toggleTheme();
+          if (authenticated) {
+            void persistSettingsPreferences({ theme: next });
+          }
+        },
       },
     );
 
@@ -383,6 +562,7 @@ export function CommandPaletteModal({
         group: prefGroup,
         label: l("返回项目首页", "Back to Projects Home"),
         keywords: "home projects list back 首页 项目 列表 返回",
+        shiftsFocus: true,
         icon: <ArrowRight size={14} />,
         run: () => onBackHome(),
       });
@@ -397,6 +577,7 @@ export function CommandPaletteModal({
         label: p.name,
         detail: `${p.aspectRatio} · ${p.width}×${p.height} · ${p.fps}fps`,
         keywords: `project open switch ${p.name} ${p.id} 项目 切换 打开`,
+        shiftsFocus: true,
         icon: <FilmSlate size={14} style={{ color: "var(--cut-text-secondary)" }} />,
         run: () => onOpenProject(p.id),
       });
@@ -410,7 +591,10 @@ export function CommandPaletteModal({
     l,
     theme,
     leftSidebarCollapsed,
+    rightCreativePanel,
+    terminalOpen,
     timelineVisible,
+    workspacePreset,
     rehearsalMode,
     projects,
     authenticated,
@@ -420,6 +604,14 @@ export function CommandPaletteModal({
     setTimelineVisible,
     createNewSession,
     setSkillStudioOpen,
+    openBrandKitStudio,
+    openLibraryStudio,
+    studioChatScope,
+    setStudioChatScope,
+    homeCreationTab,
+    setHomeCreationTab,
+    homeProducerSidebarOpen,
+    setHomeProducerSidebarOpen,
     applyWorkspacePreset,
     resetWorkspaceLayout,
     setRehearsalMode,
@@ -431,15 +623,20 @@ export function CommandPaletteModal({
     onOpenProject,
   ]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return actions;
-    const tokens = q.split(/\s+/).filter(Boolean);
-    return actions.filter((item) => {
-      const hay = `${item.label} ${item.detail ?? ""} ${item.group} ${item.keywords}`.toLowerCase();
-      return tokens.every((tok) => hay.includes(tok));
-    });
-  }, [actions, query]);
+  const filtered = useMemo(() => filterAndRankCommands(actions, query), [actions, query]);
+  const safeSelectedIndex =
+    filtered.length > 0 ? Math.min(selectedIndex, filtered.length - 1) : 0;
+
+  const executeItem = useCallback(
+    (item: CommandAction) => {
+      if (item.shiftsFocus) {
+        shouldRestoreFocusRef.current = false;
+      }
+      onClose();
+      item.run();
+    },
+    [onClose],
+  );
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -448,10 +645,10 @@ export function CommandPaletteModal({
   useEffect(() => {
     if (!open) return;
     const activeEl = listRef.current?.querySelector<HTMLElement>(
-      `[data-cmd-index="${selectedIndex}"]`,
+      `[data-cmd-index="${safeSelectedIndex}"]`,
     );
     activeEl?.scrollIntoView({ block: "nearest" });
-  }, [open, selectedIndex, filtered.length]);
+  }, [open, safeSelectedIndex, filtered.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -462,90 +659,154 @@ export function CommandPaletteModal({
         onClose();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIndex((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+        setSelectedIndex((i) => {
+          if (filtered.length <= 0) return 0;
+          const cur = Math.min(i, filtered.length - 1);
+          return (cur + 1) % filtered.length;
+        });
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedIndex((i) =>
-          filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0,
-        );
+        setSelectedIndex((i) => {
+          if (filtered.length <= 0) return 0;
+          const cur = Math.min(i, filtered.length - 1);
+          return (cur - 1 + filtered.length) % filtered.length;
+        });
       } else if (e.key === "Enter") {
+        const activeEl = document.activeElement;
+        if (
+          activeEl instanceof HTMLButtonElement &&
+          dialogRef.current?.contains(activeEl) &&
+          activeEl.getAttribute("role") !== "option"
+        ) {
+          return;
+        }
         e.preventDefault();
-        const target = filtered[selectedIndex];
+        const target = filtered[safeSelectedIndex];
         if (target) {
-          onClose();
-          target.run();
+          executeItem(target);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, filtered, selectedIndex, onClose]);
+  }, [open, filtered, safeSelectedIndex, onClose, executeItem]);
 
   if (!open) return null;
+
+  const activeOptionId = filtered[safeSelectedIndex]
+    ? `cut-cmd-opt-${filtered[safeSelectedIndex]!.id}`
+    : undefined;
+  const isSearching = query.trim().length > 0;
 
   return (
     <div
       data-cut-web-ui="true"
-      data-testid="command-palette-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label={l("快捷指令面板", "Command Palette")}
-      className="fixed inset-0 z-[95] flex items-start justify-center pt-[12vh] px-4"
-      style={{ background: "rgba(0, 0, 0, 0.58)", backdropFilter: "blur(5px)" }}
+      className="fixed inset-0 z-[95] flex items-start justify-center pt-[8vh] sm:pt-[12vh] px-3 sm:px-4"
+      style={{ background: "rgba(0, 0, 0, 0.58)", backdropFilter: "blur(6px)" }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="w-full max-w-[540px] rounded-xl overflow-hidden flex flex-col"
-        style={{
-          background: "var(--cut-surface)",
-          border: "1px solid var(--cut-border-light)",
-          boxShadow: "0 24px 64px rgba(0, 0, 0, 0.55)",
-        }}
+        ref={dialogRef}
+        tabIndex={-1}
+        data-testid="command-palette-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={l("快捷指令面板", "Command Palette")}
+        className="cut-modal-panel w-full max-w-[560px] rounded-xl overflow-hidden flex flex-col focus:outline-none"
       >
         <div
           className="px-3.5 py-2.5 flex items-center gap-2.5 shrink-0"
           style={{ borderBottom: "1px solid var(--cut-border)" }}
         >
-          <MagnifyingGlass size={15} style={{ color: "var(--cut-text-tertiary)" }} />
+          <MagnifyingGlass
+            size={15}
+            className="shrink-0"
+            style={{ color: "var(--cut-text-tertiary)" }}
+          />
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="cut-cmd-listbox"
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
             data-testid="command-palette-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={l(
-              "搜索功能、面板、布局、项目（支持中英文）…",
+              "搜索指令、面板、布局或项目…",
               "Search commands, panels, layouts, projects…",
             )}
             aria-label={l("搜索快捷指令", "Search commands")}
-            className="flex-1 bg-transparent text-[13px] focus:outline-none"
+            className="flex-1 min-w-0 bg-transparent text-[13px] focus:outline-none"
             style={{ color: "var(--cut-heading)" }}
           />
+          {isSearching && (
+            <button
+              type="button"
+              data-testid="command-palette-clear"
+              onClick={() => {
+                setQuery("");
+                inputRef.current?.focus();
+              }}
+              aria-label={l("清空搜索", "Clear search")}
+              className="cut-btn-ghost h-6 px-1.5 text-[11px] inline-flex items-center justify-center shrink-0 whitespace-nowrap"
+            >
+              {l("清空", "Clear")}
+            </button>
+          )}
+          <span
+            data-testid="command-palette-count"
+            className="text-[10px] cut-mono px-1.5 py-0.5 rounded shrink-0"
+            style={{
+              background: "var(--cut-bg)",
+              border: "1px solid var(--cut-border)",
+              color: "var(--cut-text-tertiary)",
+            }}
+          >
+            {isSearching ? `${filtered.length}/${actions.length}` : `${actions.length}`}
+          </span>
           <button
             type="button"
             onClick={onClose}
             aria-label={l("关闭快捷指令面板", "Close command palette")}
-            className="cut-btn-ghost p-1"
+            className="cut-btn-ghost h-6 w-6 inline-flex items-center justify-center shrink-0"
           >
             <X size={14} />
           </button>
         </div>
 
-        <div ref={listRef} className="max-h-[min(56vh,420px)] overflow-y-auto cut-scroll p-1.5 space-y-0.5">
+        <div
+          ref={listRef}
+          id="cut-cmd-listbox"
+          role="listbox"
+          aria-label={l("指令列表", "Commands")}
+          className="max-h-[min(56dvh,430px)] overflow-y-auto cut-scroll p-1.5 space-y-0.5"
+        >
           {filtered.length === 0 ? (
-            <div
-              className="py-10 text-center text-[12px]"
-              style={{ color: "var(--cut-text-tertiary)" }}
-            >
-              {l("未找到匹配的指令或项目", "No matching commands or projects")}
+            <div className="py-10 px-4 text-center space-y-2">
+              <p className="text-[12px]" style={{ color: "var(--cut-text-tertiary)" }}>
+                {l("未找到匹配的指令或项目", "No matching commands or projects")}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  inputRef.current?.focus();
+                }}
+                className="cut-btn-secondary h-7 px-3 text-[11px]"
+              >
+                {l("清空搜索词", "Clear query")}
+              </button>
             </div>
           ) : (
             filtered.map((item, idx) => {
-              const active = idx === selectedIndex;
+              const active = idx === safeSelectedIndex;
               const prevGroup = idx > 0 ? filtered[idx - 1]?.group : null;
-              const showGroup = item.group !== prevGroup;
+              const showGroup = !isSearching && item.group !== prevGroup;
               return (
                 <div key={item.id}>
                   {showGroup && (
@@ -557,37 +818,67 @@ export function CommandPaletteModal({
                     </div>
                   )}
                   <button
+                    id={`cut-cmd-opt-${item.id}`}
                     type="button"
+                    role="option"
+                    aria-selected={active}
                     data-cmd-index={idx}
+                    data-cmd-id={item.id}
+                    data-active={active ? "true" : "false"}
                     onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={() => {
-                      onClose();
-                      item.run();
-                    }}
-                    className="w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors"
-                    style={{
-                      background: active ? "var(--cut-surface2)" : "transparent",
-                    }}
+                    onClick={() => executeItem(item)}
+                    className="cut-cmd-item w-full text-left pl-3 pr-2.5 py-2 rounded-lg flex items-center justify-between gap-2.5"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="shrink-0" style={{ color: "var(--cut-text-secondary)" }}>
+                      <span
+                        className="w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0"
+                        style={{
+                          background: active ? "var(--cut-surface)" : "var(--cut-bg)",
+                          border: `1px solid ${
+                            active ? "var(--cut-border-light)" : "var(--cut-border)"
+                          }`,
+                          color: "var(--cut-text-secondary)",
+                        }}
+                      >
                         {item.icon}
                       </span>
                       <div className="min-w-0">
-                        <div
-                          className="text-[12.5px] font-medium truncate"
-                          style={{ color: active ? "var(--cut-heading)" : "var(--cut-text)" }}
-                        >
-                          {item.label}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="text-[12.5px] font-medium truncate"
+                            style={{ color: active ? "var(--cut-heading)" : "var(--cut-text)" }}
+                          >
+                            <HighlightedText text={item.label} query={query} />
+                          </span>
+                          {item.activeState && (
+                            <span
+                              data-cmd-active-badge="true"
+                              className="text-[9.5px] cut-mono px-1.5 py-px rounded shrink-0 whitespace-nowrap"
+                              style={{
+                                background: "var(--cut-accent-green-light)",
+                                border: "1px solid var(--cut-accent-green-border)",
+                                color: "var(--cut-accent-green)",
+                              }}
+                            >
+                              {l("当前", "Active")}
+                            </span>
+                          )}
                         </div>
-                        {item.detail && (
+                        {item.detail ? (
                           <div
-                            className="text-[10.5px] truncate"
+                            className="text-[10.5px] truncate mt-0.5"
                             style={{ color: "var(--cut-text-tertiary)" }}
                           >
-                            {item.detail}
+                            <HighlightedText text={item.detail} query={query} />
                           </div>
-                        )}
+                        ) : isSearching ? (
+                          <div
+                            className="text-[10px] cut-mono truncate mt-0.5"
+                            style={{ color: "var(--cut-text-tertiary)" }}
+                          >
+                            {item.group}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                     {item.shortcut && <kbd className="cut-kbd shrink-0">{item.shortcut}</kbd>}
@@ -599,15 +890,26 @@ export function CommandPaletteModal({
         </div>
 
         <div
-          className="px-3.5 py-2 flex items-center justify-between text-[10.5px] cut-mono shrink-0"
+          className="px-3.5 py-2 flex items-center justify-between gap-2 text-[10.5px] cut-mono shrink-0"
           style={{
             background: "var(--cut-bg)",
             borderTop: "1px solid var(--cut-border)",
             color: "var(--cut-text-tertiary)",
           }}
         >
-          <span>{l("↑↓ 选择 · Enter 执行 · Esc 关闭", "↑↓ Navigate · Enter Run · Esc Close")}</span>
-          <span>⌘K / Ctrl+K</span>
+          <span className="truncate">
+            <kbd className="cut-kbd mr-0.5">↑↓</kbd>{" "}
+            {l("选择 · ", "Navigate · ")}
+            <kbd className="cut-kbd mr-0.5">Enter</kbd>{" "}
+            {l("执行 · ", "Run · ")}
+            <kbd className="cut-kbd mr-0.5">Esc</kbd>{" "}
+            {l("关闭", "Close")}
+          </span>
+          <span className="hidden sm:inline-flex items-center gap-1 shrink-0">
+            <kbd className="cut-kbd">⌘K</kbd>
+            <span>/</span>
+            <kbd className="cut-kbd">Ctrl+K</kbd>
+          </span>
         </div>
       </div>
     </div>

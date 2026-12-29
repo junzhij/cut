@@ -1,10 +1,17 @@
 export {
+  MCP_APP_SERVER_INFO,
+  MCP_LIBRARY_SERVER_INFO,
   MCP_PROTOCOL_VERSION,
   MCP_SERVER_INFO,
   createHttpToolInvoker,
+  createHttpToolLister,
   createMcpStudioServer,
+  parseMcpScope,
+  resolveMcpAuthHeaders,
   type JsonRpcRequest,
   type JsonRpcResponse,
+  type McpServerScope,
   type McpStudioServerOptions,
   type ToolInvoker,
+  type ToolLister,
 } from "./server.js";

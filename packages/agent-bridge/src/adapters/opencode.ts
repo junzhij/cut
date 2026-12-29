@@ -1,4 +1,5 @@
-import type { AgentStatusInfo, TurnUsage } from "@cut/shared";
+import { getSessionScope, type AgentStatusInfo, type TurnUsage } from "@cut/shared";
+import { sanitizeSpawnEnv } from "../appSecurity.js";
 import { probeOpenCodeStatus, resolveBinaryPath } from "../probe.js";
 import type {
   AgentExecutionContext,
@@ -85,9 +86,12 @@ export class OpenCodeAdapter implements CodingAgentAdapter {
     }
 
     if (ctx.session.permissionMode === "ask") {
+      const isApp = getSessionScope(ctx.session) === "app";
       const decision = await ctx.requestPermission({
         toolName: "opencode_run",
-        description: "Allow OpenCode to execute this turn and edit files in the project workspace",
+        description: isApp
+          ? "Allow OpenCode to execute this turn via cut_app in the isolated producer sandbox"
+          : "Allow OpenCode to execute this turn and edit files in the project workspace",
         riskLevel: "medium",
       });
       if (decision === "deny") {
@@ -109,7 +113,7 @@ export class OpenCodeAdapter implements CodingAgentAdapter {
       env: {
         ...process.env,
         ...(ctx.envOverrides ?? {}),
-        ...(ctx.mcpEnv ?? {}),
+        ...sanitizeSpawnEnv(ctx.mcpEnv),
         OPENCODE_CONFIG: opencodeConfigPath,
       },
     });

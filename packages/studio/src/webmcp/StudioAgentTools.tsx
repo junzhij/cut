@@ -19,12 +19,14 @@ import {
 import { studioApiFetch } from "../utils/studioApiFetch";
 import { sealedResizeStartBox } from "../components/editor/resizeStartBox";
 import { drawPreviewDraft, endPreviewDraft } from "../components/editor/previewDrafts";
+import { readCssRotationTarget } from "../components/editor/rotationDraft";
 
 type ResizeCommit = (
   selection: DomEditSelection,
   next: { width: number; height: number },
   offset?: { x: number; y: number },
   restore?: () => void,
+  route?: { plainTranslate: boolean; sizeSavedAsScale?: boolean },
 ) => Promise<void | import("../utils/previewFeatureUsage").GeometryCommitResult>;
 
 export async function resizeSelectionFromAgent(
@@ -36,10 +38,24 @@ export async function resizeSelectionFromAgent(
   const pending = sealedResizeStartBox(element);
   const startBox = pending && (await pending);
   const previous = captureStudioBoxSize(element);
-  drawPreviewDraft(element, { size: applyStudioBoxSizeDraft(element, next, startBox) });
-  const result = await commit(selection, next, undefined, () => {
+  const restore = () => {
     restoreStudioBoxSize(element, previous);
-  });
+  };
+  drawPreviewDraft(element, { size: applyStudioBoxSizeDraft(element, next, startBox) });
+  let result: void | import("../utils/previewFeatureUsage").GeometryCommitResult;
+  try {
+    result = await commit(selection, next, undefined, restore);
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (/no GSAP writer/i.test(err.message) || err.name === "GsapEditBlockedError")
+    ) {
+      drawPreviewDraft(element, { size: applyStudioBoxSizeDraft(element, next, startBox) });
+      result = await commit(selection, next, undefined, restore, { plainTranslate: true });
+    } else {
+      throw err;
+    }
+  }
   endPreviewDraft(element, "keep");
   return result;
 }
@@ -159,13 +175,80 @@ export function StudioAgentTools({ extraAgentTools }: StudioAgentToolsProps = {}
         handleDomTextCommitForSelection(selection, value, fieldKey),
       setStyle: (selection, property, value) =>
         handleDomStyleCommitForSelection(selection, property, value),
+      setStyles: (selection, styles) => handleDomStyleCommitForSelection(selection, styles),
+      setStyleRule: async (selection, styles, options) => {
+        if (!projectId) {
+          return { ok: false, kind: "blocked", reason: "no project is open" };
+        }
+        const res = await studioApiFetch(
+          `/api/projects/${encodeURIComponent(projectId)}/css-rule-style`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              compositionFile: selection.sourceFile || activeCompPath || "index.html",
+              element: {
+                hfId: selection.hfId ?? null,
+                id: selection.id ?? null,
+                selector: selection.selector ?? null,
+                selectorIndex: selection.selectorIndex,
+              },
+              styles,
+              target: options.target,
+              ruleSelector: options.ruleSelector,
+              allowSharedRule: options.allowSharedRule,
+            }),
+          },
+        );
+        const json = (await res.json().catch(() => null)) as
+          | import("./tools/contentTools").StyleRuleWriteResult
+          | null;
+        if (!json) {
+          return {
+            ok: false,
+            kind: "failed",
+            reason: `CSS rule write failed (HTTP ${res.status})`,
+          };
+        }
+        return json;
+      },
       // Measured, not authored: the tool compares this before and after to
       // tell a real change from a handler that did nothing and resolved.
       readNow: preview.readNow,
-      moveTo: (selection, next) => handleDomPathOffsetCommit(selection, next),
+      moveTo: async (selection, next) => {
+        if (gsapMultipleTimelines || gsapUnsupportedTimelinePattern) {
+          return handleDomPathOffsetCommit(selection, next, { fallbackToElementOffset: true });
+        }
+        try {
+          return await handleDomPathOffsetCommit(selection, next);
+        } catch (err) {
+          if (err instanceof Error && err.name === "GsapEditBlockedError") {
+            return handleDomPathOffsetCommit(selection, next, { fallbackToElementOffset: true });
+          }
+          throw err;
+        }
+      },
       resizeTo: (selection, next) =>
         resizeSelectionFromAgent(selection, next, handleDomBoxSizeCommit),
-      rotateTo: (selection, next) => handleDomRotationCommit(selection, next),
+      rotateTo: async (selection, next) => {
+        if (gsapMultipleTimelines || gsapUnsupportedTimelinePattern) {
+          return handleDomRotationCommit(selection, {
+            ...next,
+            plain: readCssRotationTarget(selection.element),
+          });
+        }
+        try {
+          return await handleDomRotationCommit(selection, next);
+        } catch (err) {
+          if (err instanceof Error && err.name === "GsapEditBlockedError") {
+            return handleDomRotationCommit(selection, {
+              ...next,
+              plain: readCssRotationTarget(selection.element),
+            });
+          }
+          throw err;
+        }
+      },
       addAnimation: (selection, method) => handleGsapAddAnimation(method, selection),
       updateAnimation: (selection, animationId, updates) =>
         handleGsapUpdateMeta(animationId, updates, selection),
@@ -175,6 +258,7 @@ export function StudioAgentTools({ extraAgentTools }: StudioAgentToolsProps = {}
         handleGsapDeleteAnimation(animationId, selection),
       getAnimationsForSelection: async (selection) =>
         await getGsapAnimationsForSelection(selection),
+      getGsapAnimationsForSelection: (selection) => getGsapAnimationsForSelection(selection),
       getGsapDiagnostics: () => ({
         animations: selectedGsapAnimations,
         multipleTimelines: gsapMultipleTimelines,

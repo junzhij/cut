@@ -1,15 +1,96 @@
 import {
+  APP_TOOL_DEFINITIONS,
+  APP_TOOL_NAMES,
+  LIBRARY_TOOL_DEFINITIONS,
+  LIBRARY_TOOL_NAMES,
+  STUDIO_ALL_CALLABLE_TOOL_NAMES,
   STUDIO_TOOL_DEFINITIONS,
-  STUDIO_TOOL_NAMES,
   type McpInvokeResult,
   type StudioMcpToolDefinition,
 } from "@cut/shared";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export type McpServerScope = "studio" | "app" | "library";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 export const MCP_SERVER_INFO = {
   name: "cut-studio-mcp",
   version: "0.1.0",
 } as const;
+export const MCP_APP_SERVER_INFO = {
+  name: "cut-app-mcp",
+  version: "0.1.0",
+} as const;
+export const MCP_LIBRARY_SERVER_INFO = {
+  name: "cut-library-mcp",
+  version: "0.1.0",
+} as const;
+
+export function parseMcpScope(
+  argv: readonly string[] = process.argv.slice(2),
+  env: Record<string, string | undefined> = process.env,
+): McpServerScope {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "--scope=app" || (arg === "--scope" && argv[i + 1] === "app")) {
+      return "app";
+    }
+    if (arg === "--scope=library" || (arg === "--scope" && argv[i + 1] === "library")) {
+      return "library";
+    }
+    if (arg === "--scope=studio" || (arg === "--scope" && argv[i + 1] === "studio")) {
+      return "studio";
+    }
+  }
+  const envScope = (env.CUT_MCP_SCOPE ?? "").trim().toLowerCase();
+  if (envScope === "app") return "app";
+  if (envScope === "library") return "library";
+  return "studio";
+}
+
+function isLoopbackUrl(urlStr: string): boolean {
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(urlStr);
+}
+
+/**
+ * Resolves authentication headers for internal/external MCP HTTP calls:
+ * 1. In-session ephemeral secret (`CUT_MCP_SECRET` -> `X-Cut-Mcp-Secret`)
+ * 2. Explicit persistent master token (`CUT_AUTH_TOKEN` -> `Authorization: Bearer`)
+ * 3. Zero-config local token file discovery (`CUT_AUTH_TOKEN_FILE` / `~/.cut/auth.token`) on loopback
+ */
+export function resolveMcpAuthHeaders(
+  env: Record<string, string | undefined>,
+  baseUrl: string,
+): Record<string, string> {
+  const secret = (env.CUT_MCP_SECRET ?? "").trim();
+  if (secret) {
+    return { "X-Cut-Mcp-Secret": secret };
+  }
+  const explicitToken = (env.CUT_AUTH_TOKEN ?? "").trim();
+  if (explicitToken) {
+    return { Authorization: `Bearer ${explicitToken}` };
+  }
+  if (isLoopbackUrl(baseUrl)) {
+    const cutHome = (env.CUT_HOME ?? "").trim() || join(homedir(), ".cut");
+    const tokenFile =
+      (env.CUT_AUTH_TOKEN_FILE ?? "").trim() ||
+      (env.CUT_TOKEN_FILE ?? "").trim() ||
+      join(cutHome, "auth.token");
+    try {
+      if (existsSync(tokenFile)) {
+        const diskToken = readFileSync(tokenFile, "utf8").trim();
+        if (diskToken) {
+          return { Authorization: `Bearer ${diskToken}` };
+        }
+      }
+    } catch {
+      // ignore unreadable token file
+    }
+  }
+  return {};
+}
 
 export type ToolInvoker = (
   toolName: string,
@@ -20,6 +101,7 @@ export type ToolInvoker = (
 export type ToolLister = () => Promise<readonly StudioMcpToolDefinition[]>;
 
 export interface McpStudioServerOptions {
+  scope?: McpServerScope;
   invokeTool: ToolInvoker;
   listTools?: ToolLister;
   writeLine: (line: string) => void;
@@ -44,7 +126,56 @@ export interface JsonRpcResponse {
   };
 }
 
-const VALID_TOOL_NAME_SET = new Set<string>(STUDIO_TOOL_NAMES);
+const VALID_STUDIO_TOOL_NAME_SET = new Set<string>(STUDIO_ALL_CALLABLE_TOOL_NAMES);
+const VALID_APP_TOOL_NAME_SET = new Set<string>(APP_TOOL_NAMES);
+const VALID_LIBRARY_TOOL_NAME_SET = new Set<string>(LIBRARY_TOOL_NAMES);
+
+interface McpImageBlock {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
+function splitMcpToolResultContent(unwrapped: unknown): {
+  content: Array<{ type: "text"; text: string } | McpImageBlock>;
+} {
+  if (isRecord(unwrapped) && Array.isArray(unwrapped._mcpImages)) {
+    const images: McpImageBlock[] = [];
+    for (const rawImg of unwrapped._mcpImages) {
+      if (
+        isRecord(rawImg) &&
+        typeof rawImg.data === "string" &&
+        rawImg.data.length > 0 &&
+        typeof rawImg.mimeType === "string" &&
+        rawImg.mimeType.startsWith("image/")
+      ) {
+        images.push({
+          type: "image",
+          data: rawImg.data,
+          mimeType: rawImg.mimeType,
+        });
+      }
+    }
+    const rest: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(unwrapped)) {
+      if (k !== "_mcpImages") rest[k] = v;
+    }
+    return {
+      content: [
+        { type: "text", text: JSON.stringify(rest) },
+        ...images,
+      ],
+    };
+  }
+  return {
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify(unwrapped ?? null),
+      },
+    ],
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -66,36 +197,52 @@ function extractIsError(result: unknown): boolean {
 
 export function createHttpToolLister(
   env: Record<string, string | undefined> = process.env,
+  scope: McpServerScope = "studio",
 ): ToolLister {
-  const baseUrl = (env.CUT_MCP_SERVER_URL ?? "").replace(/\/+$/, "");
+  const rawUrl = (env.CUT_MCP_SERVER_URL ?? "").replace(/\/+$/, "");
+  const baseUrl = rawUrl || (scope !== "studio" ? "http://127.0.0.1:4310" : "");
   const projectId = env.CUT_MCP_PROJECT_ID ?? "";
-  const secret = env.CUT_MCP_SECRET ?? "";
+  const fallbackDefs =
+    scope === "app"
+      ? APP_TOOL_DEFINITIONS
+      : scope === "library"
+        ? LIBRARY_TOOL_DEFINITIONS
+        : STUDIO_TOOL_DEFINITIONS;
 
   return async () => {
-    if (!baseUrl || !projectId) return STUDIO_TOOL_DEFINITIONS;
-    const endpoint = `${baseUrl}/internal/mcp/${encodeURIComponent(projectId)}/tools`;
-    const headers: Record<string, string> = {};
-    if (secret) {
-      headers["X-Cut-Mcp-Secret"] = secret;
-    }
+    if (!baseUrl) return fallbackDefs;
+    if (scope === "studio" && !projectId) return fallbackDefs;
+    const endpoint =
+      scope === "app"
+        ? `${baseUrl}/internal/mcp/app/tools`
+        : scope === "library"
+          ? `${baseUrl}/internal/mcp/library/tools`
+          : `${baseUrl}/internal/mcp/${encodeURIComponent(projectId)}/tools`;
+    const headers = resolveMcpAuthHeaders(env, baseUrl);
     try {
       const response = await fetch(endpoint, { method: "GET", headers });
-      if (!response.ok) return STUDIO_TOOL_DEFINITIONS;
+      if (!response.ok) return fallbackDefs;
       const parsed = (await response.json()) as { tools?: unknown };
       if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
         return parsed.tools as StudioMcpToolDefinition[];
       }
-      return STUDIO_TOOL_DEFINITIONS;
+      return fallbackDefs;
     } catch {
-      return STUDIO_TOOL_DEFINITIONS;
+      return fallbackDefs;
     }
   };
 }
 
-export function createHttpToolInvoker(env: Record<string, string | undefined> = process.env): ToolInvoker {
-  const baseUrl = (env.CUT_MCP_SERVER_URL ?? "").replace(/\/+$/, "");
-  const projectId = env.CUT_MCP_PROJECT_ID ?? "";
-  const secret = env.CUT_MCP_SECRET ?? "";
+export function createHttpToolInvoker(
+  env: Record<string, string | undefined> = process.env,
+  scope: McpServerScope = "studio",
+): ToolInvoker {
+  const rawUrl = (env.CUT_MCP_SERVER_URL ?? "").replace(/\/+$/, "");
+  const baseUrl = rawUrl || (scope !== "studio" ? "http://127.0.0.1:4310" : "");
+  const projectId = (env.CUT_MCP_PROJECT_ID ?? "").trim();
+  const callerSessionId = (env.CUT_MCP_SESSION_ID ?? "").trim();
+  const rawDepth = Number.parseInt(env.CUT_MCP_DISPATCH_DEPTH ?? "0", 10);
+  const dispatchDepth = Number.isFinite(rawDepth) && rawDepth > 0 ? rawDepth : 0;
 
   return async (
     toolName: string,
@@ -105,22 +252,38 @@ export function createHttpToolInvoker(env: Record<string, string | undefined> = 
     if (!baseUrl) {
       throw new Error("CUT_MCP_SERVER_URL is not configured");
     }
-    if (!projectId) {
+    if (scope === "studio" && !projectId) {
       throw new Error("CUT_MCP_PROJECT_ID is not configured");
     }
 
-    const endpoint = `${baseUrl}/internal/mcp/${encodeURIComponent(projectId)}/invoke`;
+    const endpoint =
+      scope === "app"
+        ? `${baseUrl}/internal/mcp/app/invoke`
+        : scope === "library"
+          ? `${baseUrl}/internal/mcp/library/invoke`
+          : `${baseUrl}/internal/mcp/${encodeURIComponent(projectId)}/invoke`;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
+      ...resolveMcpAuthHeaders(env, baseUrl),
     };
-    if (secret) {
-      headers["X-Cut-Mcp-Secret"] = secret;
-    }
+
+    const bodyPayload =
+      scope === "app"
+        ? {
+            toolName,
+            args,
+            ...(projectId ? { projectId } : {}),
+            ...(callerSessionId ? { callerSessionId } : {}),
+            ...(dispatchDepth > 0 ? { dispatchDepth } : {}),
+          }
+        : scope === "library"
+          ? { toolName, args, ...(projectId ? { projectId } : {}) }
+          : { toolName, args };
 
     const response = await fetch(endpoint, {
       method: "POST",
       headers,
-      body: JSON.stringify({ toolName, args }),
+      body: JSON.stringify(bodyPayload),
       signal,
     });
 
@@ -145,6 +308,25 @@ export function createHttpToolInvoker(env: Record<string, string | undefined> = 
 }
 
 export function createMcpStudioServer(options: McpStudioServerOptions) {
+  const scope: McpServerScope = options.scope ?? "studio";
+  const serverInfo =
+    scope === "app"
+      ? MCP_APP_SERVER_INFO
+      : scope === "library"
+        ? MCP_LIBRARY_SERVER_INFO
+        : MCP_SERVER_INFO;
+  const fallbackToolDefinitions =
+    scope === "app"
+      ? APP_TOOL_DEFINITIONS
+      : scope === "library"
+        ? LIBRARY_TOOL_DEFINITIONS
+        : STUDIO_TOOL_DEFINITIONS;
+  const staticValidToolSet =
+    scope === "app"
+      ? VALID_APP_TOOL_NAME_SET
+      : scope === "library"
+        ? VALID_LIBRARY_TOOL_NAME_SET
+        : VALID_STUDIO_TOOL_NAME_SET;
   const {
     invokeTool,
     listTools,
@@ -155,7 +337,7 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
   const dynamicToolNames = new Set<string>();
 
   async function resolveToolDefinitions(): Promise<readonly StudioMcpToolDefinition[]> {
-    if (!listTools) return STUDIO_TOOL_DEFINITIONS;
+    if (!listTools) return fallbackToolDefinitions;
     try {
       const defs = await listTools();
       dynamicToolNames.clear();
@@ -164,9 +346,9 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
           dynamicToolNames.add(def.name);
         }
       }
-      return defs.length > 0 ? defs : STUDIO_TOOL_DEFINITIONS;
+      return defs.length > 0 ? defs : fallbackToolDefinitions;
     } catch {
-      return STUDIO_TOOL_DEFINITIONS;
+      return fallbackToolDefinitions;
     }
   }
 
@@ -249,7 +431,7 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
             capabilities: {
               tools: {},
             },
-            serverInfo: MCP_SERVER_INFO,
+            serverInfo,
           });
           return;
         }
@@ -281,12 +463,12 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
           }
 
           const toolName = params.name;
-          if (!VALID_TOOL_NAME_SET.has(toolName) && !dynamicToolNames.has(toolName)) {
+          if (!staticValidToolSet.has(toolName) && !dynamicToolNames.has(toolName)) {
             if (listTools) {
               await resolveToolDefinitions();
             }
           }
-          if (!VALID_TOOL_NAME_SET.has(toolName) && !dynamicToolNames.has(toolName)) {
+          if (!staticValidToolSet.has(toolName) && !dynamicToolNames.has(toolName)) {
             sendError(id, -32602, `Invalid params: Unknown tool '${toolName}'`);
             return;
           }
@@ -304,13 +486,9 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
             const rawResult = await invokeTool(toolName, args, ac.signal);
             const unwrapped = unwrapMcpInvokeResult(rawResult);
             const isError = extractIsError(unwrapped);
+            const { content } = splitMcpToolResultContent(unwrapped);
             sendResult(id, {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify(unwrapped ?? null),
-                },
-              ],
+              content,
               isError,
             });
           } catch (err) {

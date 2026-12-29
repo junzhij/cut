@@ -57,10 +57,43 @@ export function hideRightSide(api: DockviewApi) {
   }
 }
 
+interface RememberedWidth {
+  width: number;
+  dockWidth: number;
+}
+
+interface SideMemory {
+  wideWidths: Partial<Record<"left" | "right", RememberedWidth>>;
+  squeezed: Partial<Record<"left" | "right", boolean>>;
+}
+
+const sideMemory = new WeakMap<DockviewApi, SideMemory>();
+
+function getSideMemory(api: DockviewApi): SideMemory {
+  let mem = sideMemory.get(api);
+  if (!mem) {
+    mem = { wideWidths: {}, squeezed: {} };
+    sideMemory.set(api, mem);
+  }
+  return mem;
+}
+
+function scaledWideTarget(
+  remembered: RememberedWidth | undefined,
+  dockWidth: number,
+  limit: number,
+): number {
+  if (!remembered || remembered.dockWidth <= 0) return limit;
+  const scaled = Math.round(remembered.width * (dockWidth / remembered.dockWidth));
+  return Math.max(MIN_SIDE_W, Math.min(scaled, limit));
+}
+
 /** Idempotent; rewrites every group's minimum, since dockview keeps a constraint once set. */
 export function applySideMinimums(api: DockviewApi, dockWidth = window.innerWidth) {
   const minimumWidth = sideMinimumWidth(dockWidth);
   const cap = defaultSideWidths(dockWidth);
+  const mem = getSideMemory(api);
+  const restored: Array<{ group: DockviewApi["groups"][number]; target: number }> = [];
   for (const group of api.groups) {
     if (holdsPreview(group)) {
       group.api.setConstraints({ minimumWidth: MIN_PREVIEW_W });
@@ -68,9 +101,40 @@ export function applySideMinimums(api: DockviewApi, dockWidth = window.innerWidt
     }
     group.api.setConstraints({ minimumWidth });
     const zone = sideZone(group);
+    if (!zone) continue;
     const limit = zone === "right" ? cap.right : cap.left;
-    if (zone && minimumWidth < MIN_SIDE_W && group.width > limit) {
-      group.api.setSize({ width: limit });
+    if (minimumWidth < MIN_SIDE_W) {
+      mem.squeezed[zone] = true;
+      if (group.width > limit) {
+        group.api.setSize({ width: limit });
+      }
+    } else if (group.api.isVisible && (api.width === 0 || api.width >= dockWidth - 24)) {
+      if (mem.squeezed[zone]) {
+        const target = scaledWideTarget(mem.wideWidths[zone], dockWidth, limit);
+        if (group.width < target) {
+          group.api.setSize({ width: target });
+          restored.push({ group, target });
+        }
+        mem.squeezed[zone] = false;
+      } else if (group.width >= MIN_SIDE_W) {
+        mem.wideWidths[zone] = { width: group.width, dockWidth };
+      }
+    }
+  }
+  // When a side group restores (even if left & right unhide in separate calls), expanding one side
+  // can steal pixels from the other visible side in Dockview's grid distributor. Re-apply every
+  // visible side's remembered wide width so both lock cleanly to their targets.
+  if (restored.length > 0) {
+    for (const group of api.groups) {
+      const zone = sideZone(group);
+      if (!zone || !group.api.isVisible) continue;
+      const remembered = mem.wideWidths[zone];
+      if (!remembered) continue;
+      const limit = zone === "right" ? cap.right : cap.left;
+      const target = scaledWideTarget(remembered, dockWidth, limit);
+      if (group.width < target - 2) {
+        group.api.setSize({ width: target });
+      }
     }
   }
 }
@@ -117,6 +181,7 @@ export function buildEditLayout(
   viewportWidth: number,
   panels: readonly PanelId[] = PANEL_IDS,
 ) {
+  sideMemory.delete(api);
   api.clear();
   const widths = defaultSideWidths(viewportWidth);
   addRegisteredPanel(api, "preview");
@@ -126,5 +191,11 @@ export function buildEditLayout(
   applySideMinimums(api, viewportWidth);
   if (left) api.getPanel(left)?.group.api.setSize({ width: widths.left });
   if (right) api.getPanel(right)?.group.api.setSize({ width: widths.right });
+  // Seed wide memory with the freshly built proportional side widths.
+  if (sideMinimumWidth(viewportWidth) >= MIN_SIDE_W) {
+    const mem = getSideMemory(api);
+    if (left) mem.wideWidths.left = { width: widths.left, dockWidth: viewportWidth };
+    if (right) mem.wideWidths.right = { width: widths.right, dockWidth: viewportWidth };
+  }
   api.getPanel("timeline")?.group.api.setSize({ height: DEFAULT_TIMELINE_H });
 }

@@ -31,6 +31,11 @@ export type StudioMcpClientWsMessage =
       delayMs?: number;
     }
   | { type: "tool_result"; callId: string; ok: boolean; result?: unknown; error?: string }
+  | {
+      type: "server_mutation_decision";
+      callId: string;
+      decision: "accept" | "decline" | "cancel";
+    }
   | { type: "selection_snapshot"; selection: Record<string, unknown> | null }
   | { type: "ping"; ts: number };
 
@@ -38,6 +43,26 @@ export type StudioMcpServerWsMessage =
   | { type: "registered"; projectId: string; mode: "browser"; toolCount: number }
   | { type: "tool_invoke"; callId: string; toolName: string; args: Record<string, unknown> }
   | { type: "tool_cancel"; callId?: string; reason?: string }
+  | {
+      type: "server_telemetry_pulse";
+      toolName: string;
+      kind: "scan" | "inspect" | "capture";
+      label: string;
+      time?: number;
+      box?: { x: number; y: number; width: number; height: number };
+    }
+  | {
+      type: "server_mutation_gate";
+      callId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      summary?: string;
+    }
+  | {
+      type: "server_mutation_finished";
+      callId: string;
+      outcome: "applied" | "declined" | "error";
+    }
   | { type: "pong"; ts: number };
 
 // Terminal PTY WebSocket (/ws/terminal/:projectId)

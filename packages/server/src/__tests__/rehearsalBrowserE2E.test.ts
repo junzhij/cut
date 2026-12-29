@@ -331,8 +331,11 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
 
     // Also verify Escape while delay popover is open AND rehearsal IS previewing declines the rehearsal
     // without closing the popover, and a second Escape closes the popover cleanly!
-    const escPopoverPromise = invokeMcp(projectId, "studio_seek", { time: 2.2 });
-    await page.waitForSelector('[data-rehearsal-ghost="studio_seek"]', { timeout: 8_000 });
+    const escPopoverPromise = invokeMcp(projectId, "studio_set_text", {
+      handle: targetHandle,
+      text: "Esc Popover Draft",
+    });
+    await page.waitForSelector('[data-rehearsal-ghost="studio_set_text"]', { timeout: 8_000 });
     await page.focus('input[aria-label="Turbo preview delay slider"]');
     await page.keyboard.press("Escape");
     const escPopoverOut = await escPopoverPromise;
@@ -438,16 +441,14 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     expect((landedBox!.x + landedBox!.width / 2)).toBeGreaterThan(1050);
     expect((landedBox!.y + landedBox!.height / 2)).toBeLessThan(480);
 
-    // 5. APPROVAL MODE -> studio_seek Ghost Playhead Scrub Preview
-    const seekPromise = invokeMcp(projectId, "studio_seek", { time: 3.5 });
-    await page.waitForSelector('[data-rehearsal-ghost="studio_seek"]', { timeout: 8_000 });
-    await new Promise((r) => setTimeout(r, 250));
-    await page.screenshot({ path: join(SCREENSHOT_DIR, "04-approve-ghost-seek.png") });
-    await page.keyboard.press("a");
-    const seekOut = await seekPromise;
+    // 5. APPROVAL MODE -> studio_seek & studio_select are zero-friction 0ms navigation tools (no blocking Rehearsal!)
+    const seekT0 = performance.now();
+    const seekOut = await invokeMcp(projectId, "studio_seek", { time: 3.5 });
     expect(seekOut.result.ok).toBe(true);
+    expect(performance.now() - seekT0).toBeLessThan(1500);
+    expect(await page.$('[data-rehearsal-hud="true"]')).toBeNull();
 
-    // 6. FULL SANDBOX AGENT TURN in Approval Mode: Accept seek & text ('a'), Decline style ('d')
+    // 6. FULL SANDBOX AGENT TURN in Approval Mode: studio_seek runs instantly, Accept text ('a'), Decline style ('d')
     await page.focus(composerSel);
     await page.type(composerSel, 'Set text to "Approved Cinema" and make color #a78bfa');
     await page.evaluate((sel: string) => {
@@ -455,18 +456,14 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     }, composerSel);
     await clickButtonByText(page, "Send", true);
 
-    // Operation 1: studio_seek -> wait for both Canvas HUD & Inline Chat Rehearsal Card -> press 'a'
-    await page.waitForSelector('[data-rehearsal-ghost="studio_seek"]', { timeout: 12_000 });
-    await page.waitForSelector('[data-thread-rehearsal-card="true"]', { timeout: 8_000 });
-    await page.keyboard.press("a");
-
-    // Operation 2: studio_set_text -> capture full split canvas+thread screenshot -> press 'a'
+    // Operation 1 (first mutating op): studio_set_text -> verify both Canvas HUD & Inline Chat Card -> press 'a'
     await page.waitForSelector('[data-rehearsal-ghost="studio_set_text"]', { timeout: 12_000 });
+    await page.waitForSelector('[data-thread-rehearsal-card="true"]', { timeout: 8_000 });
     await new Promise((r) => setTimeout(r, 250));
     await page.screenshot({ path: join(SCREENSHOT_DIR, "05-approve-thread-and-canvas.png") });
     await page.keyboard.press("a");
 
-    // Operation 3: studio_set_style (#a78bfa) -> press 'd' to DECLINE!
+    // Operation 2: studio_set_style (#a78bfa) -> press 'd' to DECLINE!
     await page.waitForSelector('[data-rehearsal-ghost="studio_set_style"]', { timeout: 12_000 });
     await page.keyboard.press("d");
 
@@ -506,12 +503,10 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     expect(burstStyleOut.result.ok).toBe(true);
     expect(readFileSync(indexPath, "utf8")).toContain("#38bdf8");
 
-    // 8. GSAP ANIMATION GHOSTS (studio_select, studio_add_animation, studio_add_keyframe, studio_delete_animation)
-    const selAnimP = invokeMcp(projectId, "studio_select", { handle: targetHandle });
-    await page.waitForSelector('[data-rehearsal-ghost="studio_select"]', { timeout: 8_000 });
-    await page.keyboard.press("a");
-    await selAnimP;
-    await new Promise((r) => setTimeout(r, 300));
+    // 8. GSAP ANIMATION GHOSTS (studio_select runs instantly without blocking; legacy animation writes still rehearse)
+    const selOut = await invokeMcp(projectId, "studio_select", { handle: targetHandle });
+    expect(selOut.result.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 200));
 
     const inspectForAnim = await invokeMcp(projectId, "studio_inspect", { handle: targetHandle });
     const existingAnims = (inspectForAnim.result.animations ?? []) as Array<{ animationId: string }>;
@@ -542,49 +537,49 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
 
     // 9. LIVE STOP & STEER DURING ACTIVE APPROVAL + studio_transform DURING ACTIVE RUNNING TURN
     await page.focus(composerSel);
-    await page.type(composerSel, 'Set text to "Should Be Stopped"');
+    await page.type(composerSel, 'Set text to "Running Turn Title" and make color #ef4444');
     await page.evaluate((sel: string) => {
       document.querySelector<HTMLTextAreaElement>(sel)?.blur();
     }, composerSel);
     await clickButtonByText(page, "Send", true);
 
-    // Pause on studio_seek during active turn -> ALSO test studio_transform works WHILE isRunning === true!
-    await page.waitForSelector('[data-rehearsal-ghost="studio_seek"]', { timeout: 12_000 });
+    // Pause on studio_set_text during active turn -> ALSO test studio_transform works WHILE isRunning === true!
+    await page.waitForSelector('[data-rehearsal-ghost="studio_set_text"]', { timeout: 12_000 });
     const runningTransformP = invokeMcp(projectId, "studio_transform", {
       handle: targetHandle,
       x: 40,
       y: -30,
     });
-    await page.keyboard.press("a"); // accept seek -> promotes runningTransformP while turn is STILL running
+    await page.keyboard.press("a"); // accept set_text -> promotes runningTransformP while turn is STILL running
     await page.waitForSelector('[data-rehearsal-ghost="studio_transform"]', { timeout: 10_000 });
     await page.keyboard.press("a"); // accept transform during running turn!
     const runningTransformOut = await runningTransformP;
     expect(runningTransformOut.result.ok).toBe(true);
     expect((runningTransformOut.result.applied as string[]) ?? []).toContain("move");
 
-    // Now pause on studio_set_text -> click Stop -> ghost MUST clear immediately!
-    await page.waitForSelector('[data-rehearsal-ghost="studio_set_text"]', { timeout: 12_000 });
+    // Now pause on studio_set_style (#ef4444) -> click Stop -> ghost MUST clear immediately!
+    await page.waitForSelector('[data-rehearsal-ghost="studio_set_style"]', { timeout: 12_000 });
     await clickButtonByText(page, "Stop", true);
     await page.waitForFunction(
       () => !document.querySelector('[data-rehearsal-hud="true"]'),
       { timeout: 6_000 },
     );
     await waitForText(page, "cancelled", 8_000);
-    expect(readFileSync(indexPath, "utf8")).not.toContain("Should Be Stopped");
+    expect(readFileSync(indexPath, "utf8")).not.toContain("#ef4444");
 
-    // Live Steer during active approval: start turn -> pause on studio_seek -> submit Steer prompt!
+    // Live Steer during active approval: start turn -> pause on studio_set_text -> submit Steer prompt!
     await page.focus(composerSel);
     await page.type(composerSel, 'Set text to "Old Steered Away"');
     await page.evaluate((sel: string) => {
       document.querySelector<HTMLTextAreaElement>(sel)?.blur();
     }, composerSel);
     await clickButtonByText(page, "Send", true);
-    await page.waitForSelector('[data-rehearsal-ghost="studio_seek"]', { timeout: 12_000 });
-    const oldSeekCallId = await page.$eval(
+    await page.waitForSelector('[data-rehearsal-ghost="studio_set_text"]', { timeout: 12_000 });
+    const oldTextCallId = await page.$eval(
       '[data-rehearsal-hud="true"]',
       (el) => el.getAttribute("data-rehearsal-call-id") ?? "",
     );
-    expect(oldSeekCallId).toBeTruthy();
+    expect(oldTextCallId).toBeTruthy();
 
     const steerSel = 'textarea[placeholder*="Enter to steer"]';
     await page.focus(steerSel);
@@ -594,19 +589,17 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     }, steerSel);
     await clickButtonByText(page, "Steer", true);
 
-    // Wait for old call to be cancelled and NEW steered turn's studio_seek to appear with a distinct callId
+    // Wait for old call to be cancelled and NEW steered turn's studio_set_text to appear with a distinct callId
     await page.waitForFunction(
       (prevId: string) => {
         const hud = document.querySelector('[data-rehearsal-hud="true"]');
-        const ghost = document.querySelector('[data-rehearsal-ghost="studio_seek"]');
+        const ghost = document.querySelector('[data-rehearsal-ghost="studio_set_text"]');
         const nextId = hud?.getAttribute("data-rehearsal-call-id") ?? "";
         return Boolean(ghost && nextId && nextId !== prevId);
       },
       { timeout: 12_000 },
-      oldSeekCallId,
+      oldTextCallId,
     );
-    await page.keyboard.press("a");
-    await page.waitForSelector('[data-rehearsal-ghost="studio_set_text"]', { timeout: 12_000 });
     const steeredGhostText = await page.$eval(
       '[data-rehearsal-ghost="studio_set_text"]',
       (el) => el.textContent ?? "",
@@ -895,8 +888,6 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
       document.querySelector<HTMLTextAreaElement>(sel)?.blur();
     }, composerSel);
     await clickButtonByText(page, "Send", true);
-    await page.waitForSelector('[data-rehearsal-ghost="studio_seek"]', { timeout: 12_000 });
-    await page.keyboard.press("a");
     await page.waitForSelector('[data-rehearsal-ghost="studio_set_style"]', { timeout: 12_000 });
     await page.waitForSelector('[data-thread-rehearsal-card="true"]', { timeout: 8_000 });
     await new Promise((r) => setTimeout(r, 250));

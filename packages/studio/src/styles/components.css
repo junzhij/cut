@@ -1201,6 +1201,8 @@
 }
 
 .hf-scrubber-deck {
+  container-type: inline-size;
+  container-name: hf-scrubber;
   padding: 4px 12px;
   border-radius: 12px;
   background: var(--hf-scrubber-deck-bg);
@@ -1210,6 +1212,68 @@
   -webkit-backdrop-filter: blur(16px) saturate(1.25);
   user-select: none;
   -webkit-user-select: none;
+}
+
+.hf-scrubber-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
+}
+
+@container hf-scrubber (max-width: 410px) {
+  .hf-scrubber-bar {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+  }
+}
+
+@container hf-scrubber (max-width: 390px) {
+  /* Suppress inline horizontal volume slider expansion below 390px so hover/focus never crowds Play */
+  .hf-scrubber-volume-slider {
+    width: 0 !important;
+    opacity: 0 !important;
+    pointer-events: none;
+  }
+}
+
+@container hf-scrubber (max-width: 335px) {
+  .hf-scrubber-bar {
+    gap: 2px;
+  }
+  .hf-scrubber-transport {
+    gap: 2px;
+  }
+  .hf-scrubber-play {
+    width: 26px;
+    height: 24px;
+  }
+  .hf-scrubber-step {
+    width: 20px;
+    height: 22px;
+  }
+  .hf-scrubber-tools button:not([role="menuitemradio"]):not(.hf-scrubber-speed) {
+    width: 24px;
+    height: 24px;
+  }
+  .hf-scrubber-tools .hf-scrubber-speed {
+    width: auto;
+    min-width: 26px;
+    height: 24px;
+    padding-inline: 3px;
+  }
+}
+
+@container hf-scrubber (max-width: 290px) {
+  .hf-scrubber-duration {
+    display: none;
+  }
+}
+
+@container hf-scrubber (max-width: 245px) {
+  .hf-scrubber-step {
+    display: none;
+  }
 }
 
 .hf-scrubber-seek {

@@ -1,5 +1,5 @@
-import type { MouseEvent, ReactNode } from "react";
-import { ArrowSquareOut, CornersIn, X } from "@phosphor-icons/react";
+import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { ArrowSquareOut, CornersIn, DotsSixVertical, X } from "@phosphor-icons/react";
 import { useI18n } from "../../lib/i18n";
 import { useUiStore, type DetachablePanelId, type DragCursor } from "../../stores/uiStore";
 
@@ -36,10 +36,35 @@ export function FloatingPanelWindow({
   children,
 }: FloatingPanelWindowProps) {
   const { l } = useI18n();
-  const rect = useUiStore((s) => s.floatingRects[panelId]);
-  const bringFloatingToFront = useUiStore((s) => s.bringFloatingToFront);
-  const updateFloatingRect = useUiStore((s) => s.updateFloatingRect);
-  const setDraggingLayout = useUiStore((s) => s.setDraggingLayout);
+  const {
+    floatingRects,
+    leftSidebarCollapsed,
+    chatPlacement,
+    rightCreativePanel,
+    creativePlacement,
+    terminalOpen,
+    terminalPlacement,
+    bringFloatingToFront,
+    updateFloatingRect,
+    setDraggingLayout,
+  } = useUiStore();
+  const rect = floatingRects[panelId];
+  const openMaxZ = Math.max(
+    !leftSidebarCollapsed && chatPlacement === "floating" ? floatingRects.chat.zIndex : 0,
+    rightCreativePanel !== null && creativePlacement === "floating"
+      ? floatingRects.creative.zIndex
+      : 0,
+    terminalOpen && terminalPlacement === "floating" ? floatingRects.terminal.zIndex : 0,
+  );
+  const isTopMost = rect.zIndex >= openMaxZ;
+
+  const activeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      activeCleanupRef.current?.();
+      activeCleanupRef.current = null;
+    };
+  }, []);
 
   const startDragMove = (e: MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -68,12 +93,17 @@ export function FloatingPanelWindow({
       });
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       if (dragStarted) setDraggingLayout(false, null);
+      if (activeCleanupRef.current === cleanup) activeCleanupRef.current = null;
     };
 
+    const onUp = () => cleanup();
+
+    activeCleanupRef.current?.();
+    activeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
@@ -98,10 +128,11 @@ export function FloatingPanelWindow({
         patch.width = orig.width + dx;
       }
       if (edge.includes("w")) {
-        const nextW = Math.max(280, orig.width - dx);
-        const appliedDx = orig.width - nextW;
-        patch.width = nextW;
-        patch.x = orig.x + appliedDx;
+        const rightEdge = orig.x + orig.width;
+        const maxLeft = rightEdge - 280;
+        const nextX = Math.max(8, Math.min(maxLeft, orig.x + dx));
+        patch.x = nextX;
+        patch.width = rightEdge - nextX;
       }
       if (edge.includes("s")) {
         patch.height = orig.height + dy;
@@ -110,45 +141,61 @@ export function FloatingPanelWindow({
       updateFloatingRect(panelId, patch);
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       setDraggingLayout(false, null);
+      if (activeCleanupRef.current === cleanup) activeCleanupRef.current = null;
     };
 
+    const onUp = () => cleanup();
+
+    activeCleanupRef.current?.();
+    activeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
 
   return (
     <div
+      role="region"
+      aria-label={title}
       data-cut-web-ui="true"
       data-floating-panel={panelId}
+      data-active-top={isTopMost ? "true" : "false"}
       onMouseDown={() => bringFloatingToFront(panelId)}
-      className="fixed flex flex-col rounded-xl overflow-hidden"
+      className="cut-floating-window fixed flex flex-col rounded-xl overflow-hidden"
       style={{
         left: `${rect.x}px`,
         top: `${rect.y}px`,
         width: `${rect.width}px`,
         height: `${rect.height}px`,
         zIndex: rect.zIndex,
-        background: "var(--cut-surface)",
-        border: "1px solid var(--cut-border-light)",
-        boxShadow: "0 18px 44px rgba(0, 0, 0, 0.44)",
       }}
     >
       {/* Draggable Titlebar */}
       <div
         data-floating-drag-handle={panelId}
         onMouseDown={startDragMove}
-        onDoubleClick={onDock}
-        className="h-9 px-3 flex items-center justify-between gap-2 shrink-0 select-none cursor-grab active:cursor-grabbing"
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+          onDock();
+        }}
+        title={l("拖动移动窗口 · 双击停靠回工作区", "Drag to move window · Double-click to dock")}
+        className="h-9 px-2.5 flex items-center justify-between gap-2 shrink-0 select-none cursor-grab active:cursor-grabbing"
         style={{
           background: "var(--cut-surface2)",
           borderBottom: "1px solid var(--cut-border)",
         }}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <DotsSixVertical
+            size={13}
+            weight="bold"
+            className="shrink-0 opacity-45"
+            style={{ color: "var(--cut-text-tertiary)" }}
+            aria-hidden="true"
+          />
           {icon}
           <span
             className="text-[12px] font-semibold truncate"

@@ -6,6 +6,8 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { VideoFrameThumbnail } from "../ui/VideoFrameThumbnail";
 import { VIDEO_EXT, IMAGE_EXT } from "../../utils/mediaTypes";
 import { TIMELINE_ASSET_MIME } from "../../utils/timelineAssetDrop";
+import { setGlobalResourceDragging } from "../../utils/resourceRevealStore";
+import { CUT_RESOURCES_MIME, classifyPathFallback } from "./resourceExplorerHelpers";
 import { ContextMenu } from "./AssetContextMenu";
 import { usePlayerStore } from "../../player/store/playerStore";
 import { timelineClipFocusId } from "../../player/components/timelineNavigationIdentity";
@@ -20,6 +22,18 @@ function writeAssetDragData(e: React.DragEvent, asset: string): void {
   e.dataTransfer.effectAllowed = "copy";
   e.dataTransfer.setData(TIMELINE_ASSET_MIME, JSON.stringify({ path: asset }));
   e.dataTransfer.setData("text/plain", asset);
+  e.dataTransfer.setData(
+    CUT_RESOURCES_MIME,
+    JSON.stringify([
+      {
+        kind: "asset",
+        path: asset,
+        label: basename(asset),
+        mediaKind: classifyPathFallback(asset),
+      },
+    ]),
+  );
+  setGlobalResourceDragging(true);
 }
 
 /** Copy-path outcome chip. Copying is a context-menu action, so this is pure

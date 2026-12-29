@@ -1,5 +1,12 @@
 import { readFileSync } from "node:fs";
-import type { AgentStatusInfo, PermissionMode, TurnUsage } from "@cut/shared";
+import {
+  getSessionScope,
+  type AgentStatusInfo,
+  type PermissionMode,
+  type SessionScope,
+  type TurnUsage,
+} from "@cut/shared";
+import { evaluateAgentToolBoundary, sanitizeSpawnEnv } from "../appSecurity.js";
 import { probeCodexStatus, resolveBinaryPath } from "../probe.js";
 import type {
   AgentExecutionContext,
@@ -18,22 +25,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function readCutStudioMcpEntry(mcpConfigPath: string): McpServerConfigEntry | null {
+export function readCutMcpEntries(mcpConfigPath: string): Record<string, McpServerConfigEntry> {
+  const out: Record<string, McpServerConfigEntry> = {};
   try {
     const raw = JSON.parse(readFileSync(mcpConfigPath, "utf8")) as {
       mcpServers?: Record<string, McpServerConfigEntry>;
     };
-    const entry = raw?.mcpServers?.cut_studio;
-    if (entry && typeof entry.command === "string") {
-      return entry;
+    const servers = raw?.mcpServers;
+    if (servers && typeof servers === "object") {
+      for (const [name, entry] of Object.entries(servers)) {
+        if (entry && typeof entry.command === "string" && entry.command.trim()) {
+          out[name] = entry;
+        }
+      }
     }
   } catch {
     // ignore missing/invalid config file
   }
-  return null;
+  return out;
 }
 
-export function mapCodexPermissionArgs(permissionMode: PermissionMode): string[] {
+export function readCutStudioMcpEntry(mcpConfigPath: string): McpServerConfigEntry | null {
+  return readCutMcpEntries(mcpConfigPath).cut_studio ?? null;
+}
+
+export function mapCodexPermissionArgs(
+  permissionMode: PermissionMode,
+  scope: SessionScope = "project",
+): string[] {
+  if (scope === "app") {
+    return permissionMode === "ask"
+      ? ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"]
+      : ["--sandbox", "workspace-write"];
+  }
   switch (permissionMode) {
     case "full_access":
       return ["--sandbox", "danger-full-access"];
@@ -45,20 +69,19 @@ export function mapCodexPermissionArgs(permissionMode: PermissionMode): string[]
   }
 }
 
-function buildMcpOverrideFlags(entry: McpServerConfigEntry | null): string[] {
-  if (!entry) return [];
-  const flags: string[] = [
-    "-c",
-    `mcp_servers.cut_studio.command=${JSON.stringify(entry.command)}`,
-  ];
-  if (Array.isArray(entry.args) && entry.args.length > 0) {
-    flags.push("-c", `mcp_servers.cut_studio.args=${JSON.stringify(entry.args)}`);
-  }
-  if (entry.env && Object.keys(entry.env).length > 0) {
-    const entries = Object.entries(entry.env)
-      .map(([k, v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`)
-      .join(", ");
-    flags.push("-c", `mcp_servers.cut_studio.env={ ${entries} }`);
+function buildMcpOverrideFlagsForEntries(entries: Record<string, McpServerConfigEntry>): string[] {
+  const flags: string[] = [];
+  for (const [serverName, entry] of Object.entries(entries)) {
+    flags.push("-c", `mcp_servers.${serverName}.command=${JSON.stringify(entry.command)}`);
+    if (Array.isArray(entry.args) && entry.args.length > 0) {
+      flags.push("-c", `mcp_servers.${serverName}.args=${JSON.stringify(entry.args)}`);
+    }
+    if (entry.env && Object.keys(entry.env).length > 0) {
+      const envParts = Object.entries(entry.env)
+        .map(([k, v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`)
+        .join(", ");
+      flags.push("-c", `mcp_servers.${serverName}.env={ ${envParts} }`);
+    }
   }
   return flags;
 }
@@ -71,10 +94,21 @@ export function isValidCodexSessionId(id: string | null | undefined): id is stri
 
 export function buildCodexExecArgs(
   ctx: AgentExecutionContext,
-  mcpEntry: McpServerConfigEntry | null = readCutStudioMcpEntry(ctx.mcpConfigPath),
+  mcpEntry?: McpServerConfigEntry | Record<string, McpServerConfigEntry> | null,
 ): string[] {
-  const permissionArgs = mapCodexPermissionArgs(ctx.session.permissionMode);
-  const mcpFlags = buildMcpOverrideFlags(mcpEntry);
+  const scope = getSessionScope(ctx.session);
+  const permissionArgs = mapCodexPermissionArgs(ctx.session.permissionMode, scope);
+  let entries: Record<string, McpServerConfigEntry>;
+  if (mcpEntry === undefined) {
+    entries = readCutMcpEntries(ctx.mcpConfigPath);
+  } else if (mcpEntry === null) {
+    entries = {};
+  } else if ("command" in mcpEntry && typeof mcpEntry.command === "string") {
+    entries = { cut_studio: mcpEntry as McpServerConfigEntry };
+  } else {
+    entries = mcpEntry as Record<string, McpServerConfigEntry>;
+  }
+  const mcpFlags = buildMcpOverrideFlagsForEntries(entries);
   const modelFlags =
     ctx.session.model && ctx.session.model !== "default" ? ["--model", ctx.session.model] : [];
 
@@ -130,9 +164,9 @@ function terminateProcessGracefully(proc: ReturnType<typeof Bun.spawn>): void {
 async function runCodexAppServer(
   binary: string,
   ctx: AgentExecutionContext,
-  mcpEntry: McpServerConfigEntry | null,
+  mcpEntries: Record<string, McpServerConfigEntry>,
 ): Promise<AgentTurnResult | "fallback"> {
-  const mcpFlags = buildMcpOverrideFlags(mcpEntry);
+  const mcpFlags = buildMcpOverrideFlagsForEntries(mcpEntries);
   const proc = Bun.spawn([binary, "app-server", ...mcpFlags], {
     cwd: ctx.projectDir,
     stdin: "pipe",
@@ -141,7 +175,7 @@ async function runCodexAppServer(
     env: {
       ...process.env,
       ...(ctx.envOverrides ?? {}),
-      ...(ctx.mcpEnv ?? {}),
+      ...sanitizeSpawnEnv(ctx.mcpEnv),
     },
   });
 
@@ -221,6 +255,22 @@ async function runCodexAppServer(
         const reqId = msg.id;
         const command = typeof params.command === "string" ? params.command : undefined;
         const filePath = typeof params.path === "string" ? params.path : undefined;
+        const boundary = evaluateAgentToolBoundary({
+          session: ctx.session,
+          workspaceDir: ctx.projectDir,
+          toolName: method.includes("command") ? "Bash" : "Edit",
+          args: params,
+          filePath,
+          command,
+        });
+        if (!boundary.allowed) {
+          writeRpc({
+            jsonrpc: "2.0",
+            id: reqId,
+            result: { decision: "decline" },
+          });
+          return;
+        }
         void ctx
           .requestPermission({
             toolName: method.includes("command") ? "Bash" : "Edit",
@@ -333,7 +383,7 @@ async function runCodexAppServer(
         model: ctx.session.model !== "default" ? ctx.session.model : undefined,
         approvalPolicy: ctx.session.permissionMode === "ask" ? "on-request" : "never",
         sandbox:
-          ctx.session.permissionMode === "full_access"
+          ctx.session.permissionMode === "full_access" && getSessionScope(ctx.session) !== "app"
             ? "danger-full-access"
             : "workspace-write",
       });
@@ -401,16 +451,16 @@ export class CodexAdapter implements CodingAgentAdapter {
       throw new DOMException("Turn aborted", "AbortError");
     }
 
-    const mcpEntry = readCutStudioMcpEntry(ctx.mcpConfigPath);
+    const mcpEntries = readCutMcpEntries(ctx.mcpConfigPath);
 
     if (ctx.session.permissionMode === "ask") {
-      const appServerResult = await runCodexAppServer(binary, ctx, mcpEntry);
+      const appServerResult = await runCodexAppServer(binary, ctx, mcpEntries);
       if (appServerResult !== "fallback") {
         return appServerResult;
       }
     }
 
-    const args = buildCodexExecArgs(ctx, mcpEntry);
+    const args = buildCodexExecArgs(ctx, mcpEntries);
     const proc = Bun.spawn([binary, ...args], {
       cwd: ctx.projectDir,
       stdin: "pipe",
@@ -419,7 +469,7 @@ export class CodexAdapter implements CodingAgentAdapter {
       env: {
         ...process.env,
         ...(ctx.envOverrides ?? {}),
-        ...(ctx.mcpEnv ?? {}),
+        ...sanitizeSpawnEnv(ctx.mcpEnv),
       },
     });
 

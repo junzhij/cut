@@ -21,6 +21,7 @@ import {
   Sparkle,
   TerminalWindow,
 } from "@phosphor-icons/react";
+import { isBlockingModalOpen } from "../../hooks/useModalFocusTrap";
 import {
   isImeComposing,
   localizeAgentAuthDetail,
@@ -38,6 +39,7 @@ import {
   REHEARSAL_MIN_DELAY_SEC,
   useRehearsalStore,
 } from "../../stores/rehearsalStore";
+import { useAppAgentActivity, useAppSessionStore } from "../../stores/appSessionStore";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
 
@@ -71,6 +73,7 @@ function formatModelSourceBadge(source: AgentModelSource | undefined, isZh: bool
 }
 
 export interface AgentControlsBarProps {
+  scope?: "project" | "app";
   floating?: boolean;
   standalone?: boolean;
   onFloat?: () => void;
@@ -78,46 +81,71 @@ export interface AgentControlsBarProps {
 }
 
 export function AgentControlsBar({
+  scope = "project",
   floating = false,
   standalone = false,
   onFloat,
   onPopOut,
 }: AgentControlsBarProps = {}) {
+  const isAppScope = scope === "app";
   const { locale, isZh, l } = useI18n();
   const effortOptions: Array<{ id: ThinkingEffort; label: string }> = [
     { id: "low", label: l("低", "Low") },
     { id: "medium", label: l("中", "Med") },
     { id: "high", label: l("高", "High") },
   ];
-  const permissionOptions: Array<{ id: PermissionMode; label: string; desc: string }> = [
+  const permissionOptions: Array<{ id: PermissionMode; label: string; fullLabel: string; desc: string }> = [
     {
       id: "auto",
       label: l("自动", "Auto"),
-      desc: l("项目编辑与 Studio MCP 自动放行", "Project edits & studio MCP auto-approved"),
+      fullLabel: l("自动放行", "Auto"),
+      desc: isAppScope
+        ? l("cut_app 资产治理与建项自动放行（物理零删除）", "cut_app curation & project setup auto-approved")
+        : l("项目编辑与 Studio MCP 自动放行", "Project edits & studio MCP auto-approved"),
     },
     {
       id: "ask",
       label: l("询问", "Ask"),
+      fullLabel: l("每次询问", "Ask"),
       desc: l("敏感操作前在对话内弹窗确认", "Prompt inline before sensitive actions"),
     },
     {
       id: "full_access",
-      label: l("完全权限", "Full Access"),
-      desc: l("允许无限制宿主机执行", "Unrestricted host execution"),
+      label: l("全权", "Full"),
+      fullLabel: l("完全权限", "Full Access"),
+      desc: isAppScope
+        ? l("总制片隔离沙盒内全权执行（严禁触碰宿主密钥）", "Full execution inside isolated app-agent sandbox")
+        : l("允许无限制宿主机执行", "Unrestricted host execution"),
     },
   ];
-  const {
-    agents,
-    loadingAgents,
-    sessions,
-    activeSessionId,
-    loadAgentsStatus,
-    selectSession,
-    createNewSession,
-    updateActiveSessionConfig,
-  } = useSessionStore();
-  const { skills } = useProjectStore();
-  const { setTerminalOpen, setSkillStudioOpen } = useUiStore();
+  const projStore = useSessionStore();
+  const appStore = useAppSessionStore();
+  const appActivity = useAppAgentActivity();
+
+  const agents = projStore.agents;
+  const loadingAgents = projStore.loadingAgents;
+  const loadAgentsStatus = projStore.loadAgentsStatus;
+  const sessions = isAppScope ? appStore.sessions : projStore.sessions;
+  const activeSessionId = isAppScope ? appStore.activeSessionId : projStore.activeSessionId;
+  const selectSession = isAppScope ? appStore.selectSession : projStore.selectSession;
+  const createNewSession = isAppScope ? appStore.createNewSession : projStore.createNewSession;
+  const updateActiveSessionConfig = isAppScope
+    ? appStore.updateActiveSessionConfig
+    : projStore.updateActiveSessionConfig;
+
+  const { skills, loadSkills } = useProjectStore();
+  const { setTerminalOpen, setSkillStudioOpen, setSettingsOpen } = useUiStore();
+
+  useEffect(() => {
+    if (!isAppScope) return;
+    void useAppSessionStore.getState().ensureInitialized();
+    if (useSessionStore.getState().agents.length === 0 && !useSessionStore.getState().loadingAgents) {
+      void useSessionStore.getState().loadAgentsStatus();
+    }
+    if (useProjectStore.getState().skills.length === 0) {
+      void loadSkills();
+    }
+  }, [isAppScope, loadSkills]);
   const {
     mode: rehearsalMode,
     turboDelaySec,
@@ -169,7 +197,7 @@ export function AgentControlsBar({
   useEffect(() => {
     if (!modelMenuOpen && !providerMenuOpen && !skillsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.key !== "Escape") return;
+      if (e.defaultPrevented || e.key !== "Escape" || isBlockingModalOpen()) return;
       if (customModelComposingRef.current || isImeComposing(e)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -190,7 +218,7 @@ export function AgentControlsBar({
   useEffect(() => {
     if (!delayPopoverOpen || rehearsalMode !== "turbo") return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.key !== "Escape") return;
+      if (e.defaultPrevented || e.key !== "Escape" || isBlockingModalOpen()) return;
       const head = useRehearsalStore.getState().queue[0];
       if (head && head.status === "previewing") return;
       e.preventDefault();
@@ -212,32 +240,40 @@ export function AgentControlsBar({
 
   return (
     <div
-      className="px-3 py-2 space-y-2 shrink-0"
+      className="cut-agent-bar px-3 py-2 space-y-1.5 shrink-0"
       style={{
         background: "var(--cut-surface)",
         borderBottom: "1px solid var(--cut-border)",
       }}
     >
       {/* Row 1: Session selector + New session + Provider dropdown */}
-      <div className="flex items-center gap-1.5">
-        <select
-          aria-label={l("对话会话", "Chat session")}
-          value={activeSessionId ?? ""}
-          onChange={(e) => {
-            if (e.target.value) void selectSession(e.target.value);
-          }}
-          className="cut-input h-7 px-2 text-[11.5px] flex-1 min-w-0 truncate"
-        >
-          {sessions.map((s) => (
-            <option key={s.id} value={s.id}>
-              {isZh && s.title === "Studio Session"
-                ? "工作台会话"
-                : isZh && /^Session \d+$/.test(s.title)
-                  ? `会话 ${s.title.slice(8)}`
-                  : s.title}
-            </option>
-          ))}
-        </select>
+      <div className="relative flex items-center gap-1.5">
+        <div className="cut-select-wrap flex-1 min-w-[76px]">
+          <select
+            aria-label={l("对话会话", "Chat session")}
+            value={activeSessionId ?? ""}
+            onChange={(e) => {
+              if (e.target.value) void selectSession(e.target.value);
+            }}
+            className="cut-input cut-select h-7 pl-2.5 text-[11.5px] font-medium w-full truncate"
+            style={{ color: "var(--cut-heading)" }}
+          >
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {!isZh && s.title === "总制片会话"
+                  ? "App Producer"
+                  : !isZh && /^总制片会话 \d+$/.test(s.title)
+                    ? `App Session ${s.title.slice(6)}`
+                    : isZh && s.title === "Studio Session"
+                      ? "工作台会话"
+                      : isZh && /^Session \d+$/.test(s.title)
+                        ? `会话 ${s.title.slice(8)}`
+                        : s.title}
+              </option>
+            ))}
+          </select>
+          <CaretDown size={10} className="cut-select-caret" />
+        </div>
 
         <button
           type="button"
@@ -255,7 +291,7 @@ export function AgentControlsBar({
             onClick={onFloat}
             title={l("分离为悬浮窗口", "Detach as floating window")}
             aria-label={l("悬浮智能体面板", "Float Agent panel")}
-            className="cut-btn-ghost h-7 w-6 hidden lg:inline-flex items-center justify-center shrink-0"
+            className="cut-agent-window-btn cut-btn-ghost h-7 w-6 hidden lg:inline-flex items-center justify-center shrink-0"
           >
             <AppWindow size={13} />
           </button>
@@ -266,18 +302,18 @@ export function AgentControlsBar({
             onClick={onPopOut}
             title={l("弹出到独立窗口", "Pop out to separate window")}
             aria-label={l("弹出智能体面板", "Pop out Agent panel")}
-            className="cut-btn-ghost h-7 w-6 hidden lg:inline-flex items-center justify-center shrink-0"
+            className="cut-agent-window-btn cut-btn-ghost h-7 w-6 hidden lg:inline-flex items-center justify-center shrink-0"
           >
             <ArrowSquareOut size={13} />
           </button>
         )}
 
         {/* Provider Popover */}
-        <div ref={providerRef} className="relative shrink-0">
+        <div ref={providerRef} className="shrink-0">
           <button
             type="button"
             onClick={() => setProviderMenuOpen((v) => !v)}
-            className="cut-btn-secondary h-7 px-2 text-[11.5px] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            className="cut-btn-secondary h-7 px-2 text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
           >
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -289,19 +325,14 @@ export function AgentControlsBar({
                     : "var(--cut-text-tertiary)",
               }}
             />
-            <span>{localizeProviderShortName(activeAgent?.id, activeAgent?.name, locale)}</span>
-            <CaretDown size={11} />
+            <span className="cut-agent-provider-label truncate">
+              {localizeProviderShortName(activeAgent?.id, activeAgent?.name, locale)}
+            </span>
+            <CaretDown size={10} style={{ color: "var(--cut-text-tertiary)" }} />
           </button>
 
           {providerMenuOpen && (
-            <div
-              className="absolute right-0 top-8 z-50 w-[290px] rounded-lg p-1.5 space-y-1"
-              style={{
-                background: "var(--cut-surface)",
-                border: "1px solid var(--cut-border-light)",
-                boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
-              }}
-            >
+            <div className="cut-popover cut-agent-popover-right absolute right-0 top-8 z-50 w-[290px] max-w-[calc(100vw-24px)] rounded-xl p-1.5 space-y-1">
               {agents.map((ag) => {
                 const selected = ag.id === activeSession?.agentId;
                 return (
@@ -372,14 +403,17 @@ export function AgentControlsBar({
                         type="button"
                         onClick={() => {
                           setProviderMenuOpen(false);
-                          setTerminalOpen(true);
+                          if (projStore.projectId) setTerminalOpen(true);
+                          else setSettingsOpen(true);
                         }}
                         className="mt-1.5 w-full cut-btn-secondary h-6 px-2 text-[10.5px] inline-flex items-center justify-center gap-1"
                       >
                         <TerminalWindow size={11} />
-                        {ag.installed
-                          ? l("打开终端完成登录", "Open Terminal to Login")
-                          : l("打开终端", "Open Terminal")}
+                        {projStore.projectId
+                          ? ag.installed
+                            ? l("打开终端完成登录", "Open Terminal to Login")
+                            : l("打开终端", "Open Terminal")
+                          : l("查看认证指引", "Auth Guide")}
                       </button>
                     )}
                   </div>
@@ -408,17 +442,20 @@ export function AgentControlsBar({
           </span>
           <button
             type="button"
-            onClick={() => setTerminalOpen(true)}
+            onClick={() => {
+              if (projStore.projectId) setTerminalOpen(true);
+              else setSettingsOpen(true);
+            }}
             className="inline-flex items-center gap-1 font-medium underline underline-offset-2 shrink-0"
           >
             <TerminalWindow size={11} />
-            {l("在终端登录", "Login in Terminal")}
+            {projStore.projectId ? l("在终端登录", "Login in Terminal") : l("打开设置", "Settings")}
           </button>
         </div>
       )}
 
-      {/* Row 2: Model · Thinking Effort · Permission Mode · Skills */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* Row 2: Compact Single-Row Model · Thinking Effort · Permission Mode · Skills */}
+      <div className="relative flex flex-wrap items-center gap-1">
         {/* Model Card Popover */}
         {(() => {
           const allModels: AgentModelInfo[] =
@@ -500,7 +537,7 @@ export function AgentControlsBar({
           };
 
           return (
-            <div ref={modelRef} className="relative">
+            <div ref={modelRef} className="relative flex-1 min-w-[74px]">
               <button
                 type="button"
                 aria-label={l("模型", "Model")}
@@ -515,23 +552,18 @@ export function AgentControlsBar({
                     ? `${localizeModelLabel(currentModel.label, locale)} (${currentModel.id})`
                     : currentModelId
                 }
-                className="cut-input h-6 px-1.5 text-[11px] cut-mono max-w-[146px] inline-flex items-center gap-1"
+                className="cut-input h-6 px-1.5 text-[10.5px] font-medium w-full inline-flex items-center justify-between gap-1"
               >
                 <span className="truncate">
                   {currentModel ? localizeModelLabel(currentModel.label, locale) : currentModelId}
                 </span>
-                <CaretDown size={10} className="shrink-0" style={{ color: "var(--cut-text-tertiary)" }} />
+                <CaretDown size={9} className="shrink-0" style={{ color: "var(--cut-text-tertiary)" }} />
               </button>
 
               {modelMenuOpen && (
                 <div
                   data-model-picker-popover="true"
-                  className="absolute left-0 top-7 z-50 w-[300px] max-h-[380px] flex flex-col rounded-lg overflow-hidden"
-                  style={{
-                    background: "var(--cut-surface)",
-                    border: "1px solid var(--cut-border-light)",
-                    boxShadow: "0 12px 32px rgba(0,0,0,0.48)",
-                  }}
+                  className="cut-popover absolute left-0 top-7 z-50 w-[300px] max-w-[calc(100vw-24px)] max-h-[380px] flex flex-col rounded-xl overflow-hidden"
                 >
                   <div
                     className="px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0"
@@ -662,16 +694,12 @@ export function AgentControlsBar({
 
         {/* Thinking Effort */}
         <div
-          className="inline-flex items-center h-6 rounded px-0.5 gap-0.5"
+          className="cut-segmented inline-flex items-center h-6 gap-0.5 shrink-0"
           title={l("推理思考深度", "Thinking effort")}
-          style={{
-            background: "var(--cut-bg)",
-            border: "1px solid var(--cut-border)",
-          }}
         >
           <Lightning
-            size={11}
-            className="ml-1"
+            size={10}
+            className="ml-0.5 shrink-0"
             style={{ color: "var(--cut-text-tertiary)" }}
           />
           {effortOptions.map((eff) => {
@@ -680,11 +708,12 @@ export function AgentControlsBar({
               <button
                 key={eff.id}
                 type="button"
+                data-active={active ? "true" : "false"}
                 onClick={() => void updateActiveSessionConfig({ thinkingEffort: eff.id })}
-                className="h-5 px-1.5 rounded text-[10.5px] cut-mono transition-colors"
+                className="cut-segmented-item h-[18px] px-1 text-[10px] whitespace-nowrap"
                 style={{
-                  background: active ? "var(--cut-surface2)" : "transparent",
                   color: active ? "var(--cut-heading)" : "var(--cut-text-tertiary)",
+                  fontWeight: active ? 600 : 400,
                 }}
               >
                 {eff.label}
@@ -694,55 +723,64 @@ export function AgentControlsBar({
         </div>
 
         {/* Permission Mode */}
-        <div className="inline-flex items-center gap-1">
-          <ShieldCheck size={12} style={{ color: "var(--cut-text-tertiary)" }} />
-          <select
-            aria-label={l("权限模式", "Permission mode")}
-            value={activeSession?.permissionMode ?? "auto"}
-            onChange={(e) =>
-              void updateActiveSessionConfig({
-                permissionMode: e.target.value as PermissionMode,
-              })
-            }
-            className="cut-input h-6 px-1.5 text-[11px] cut-mono"
-          >
-            {permissionOptions.map((opt) => (
-              <option key={opt.id} value={opt.id} title={opt.desc}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        {(() => {
+          const currentPerm =
+            permissionOptions.find((o) => o.id === (activeSession?.permissionMode ?? "auto")) ??
+            permissionOptions[0]!;
+          return (
+            <div
+              className="cut-select-wrap shrink-0 w-[66px]"
+              title={`${l("权限模式", "Permission")}: ${currentPerm.fullLabel} — ${currentPerm.desc}`}
+            >
+              <ShieldCheck
+                size={11}
+                className="absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                style={{ color: "var(--cut-text-tertiary)" }}
+              />
+              <select
+                aria-label={l("权限模式", "Permission mode")}
+                value={activeSession?.permissionMode ?? "auto"}
+                onChange={(e) =>
+                  void updateActiveSessionConfig({
+                    permissionMode: e.target.value as PermissionMode,
+                  })
+                }
+                className="cut-input cut-select h-6 pl-[18px] w-full text-[10.5px] font-medium truncate"
+              >
+                {permissionOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id} title={`${opt.fullLabel} — ${opt.desc}`}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <CaretDown size={9} className="cut-select-caret" />
+            </div>
+          );
+        })()}
 
         {/* Active Skills Popover */}
-        <div ref={skillsRef} className="relative ml-auto">
+        <div ref={skillsRef} className="shrink-0">
           <button
             type="button"
             onClick={() => setSkillsOpen((v) => !v)}
-            className="cut-btn-secondary h-6 px-2 text-[10.5px] cut-mono inline-flex items-center gap-1 whitespace-nowrap"
+            className="cut-btn-secondary h-6 px-1.5 text-[10.5px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
             style={
               activeSkills.length > 0
                 ? {
+                    background: "var(--cut-accent-purple-light)",
                     borderColor: "var(--cut-accent-purple-border)",
                     color: "var(--cut-accent-purple)",
                   }
                 : undefined
             }
           >
-            <Sparkle size={11} />
-            {l("技能", "Skills")}
-            {activeSkills.length > 0 ? ` (${activeSkills.length})` : ""}
+            <Sparkle size={10} weight={activeSkills.length > 0 ? "fill" : "regular"} />
+            <span>{l("技能", "Skills")}</span>
+            {activeSkills.length > 0 ? `(${activeSkills.length})` : ""}
           </button>
 
           {skillsOpen && (
-            <div
-              className="absolute right-0 top-7 z-50 w-[304px] max-h-[320px] overflow-y-auto cut-scroll rounded-lg p-1.5 space-y-0.5"
-              style={{
-                background: "var(--cut-surface)",
-                border: "1px solid var(--cut-border-light)",
-                boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
-              }}
-            >
+            <div className="cut-popover cut-agent-popover-right absolute right-0 top-full mt-1 z-50 w-[304px] max-w-[calc(100vw-24px)] max-h-[320px] overflow-y-auto cut-scroll rounded-xl p-1.5 space-y-0.5">
               <div className="px-2 py-1 flex items-center justify-between gap-2">
                 <span
                   className="text-[10.5px] font-medium uppercase tracking-wider"
@@ -818,10 +856,79 @@ export function AgentControlsBar({
         </div>
       </div>
 
-      {/* Row 3: AI Tool Calling Rehearsal Mode (Turbo countdown vs Approval step-by-step) */}
-      <div
-        data-rehearsal-controls="true"
-        className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5"
+      {/* Row 3: App Governance & Subtask Status Bar (scope="app") OR AI Tool Rehearsal Mode (scope="project") */}
+      {isAppScope ? (
+        <div
+          data-testid="app-agent-status-bar"
+          className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5"
+          style={{ borderTop: "1px solid var(--cut-border)" }}
+        >
+          <span
+            className="inline-flex items-center gap-1 text-[10.5px] cut-mono px-1.5 py-0.5 rounded"
+            style={{
+              background: "var(--cut-accent-green-light)",
+              border: "1px solid var(--cut-accent-green-border)",
+              color: "var(--cut-accent-green)",
+            }}
+            title={l(
+              "应用级操作严格执行物理零删除，并记录回合级逆向快照支持一键回退",
+              "Strictly Zero Physical Delete with per-turn undo journal",
+            )}
+          >
+            <ShieldCheck size={11} weight="fill" className="shrink-0" />
+            <span>{l("物理零删除 · 支持回合回退", "Zero Delete · Turn Undo")}</span>
+          </span>
+
+          {appActivity.runningSubtaskCount > 0 ? (
+            <span
+              data-testid="app-running-subtasks-pill"
+              className="inline-flex items-center gap-1.5 text-[10.5px] cut-mono px-2 py-0.5 rounded"
+              style={{
+                background: appActivity.needsApproval
+                  ? "var(--cut-accent-amber-light)"
+                  : "var(--cut-accent-blue-light)",
+                border: `1px solid ${
+                  appActivity.needsApproval
+                    ? "var(--cut-accent-amber-border)"
+                    : "var(--cut-accent-blue-border)"
+                }`,
+                color: appActivity.needsApproval
+                  ? "var(--cut-accent-amber)"
+                  : "var(--cut-accent-blue)",
+              }}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full cut-pulse-dot shrink-0"
+                style={{
+                  background: appActivity.needsApproval
+                    ? "var(--cut-accent-amber)"
+                    : "var(--cut-accent-green)",
+                }}
+              />
+              <span>
+                {l(
+                  `${appActivity.runningSubtaskCount} 个子项目并行制作中`,
+                  `${appActivity.runningSubtaskCount} project(s) running`,
+                )}
+              </span>
+            </span>
+          ) : (
+            <span
+              className="text-[10px] cut-mono px-1.5 py-0.5 rounded"
+              style={{
+                background: "var(--cut-bg)",
+                border: "1px solid var(--cut-border)",
+                color: "var(--cut-text-tertiary)",
+              }}
+            >
+              {l("cut_app · 22 项统筹工具", "cut_app · 22 tools")}
+            </span>
+          )}
+        </div>
+      ) : (
+        <div
+          data-rehearsal-controls="true"
+        className="relative flex flex-wrap items-center justify-between gap-1.5 pt-1.5"
         style={{ borderTop: "1px solid var(--cut-border)" }}
       >
         <div className="flex items-center gap-1.5 min-w-0">
@@ -841,11 +948,7 @@ export function AgentControlsBar({
           <div
             role="radiogroup"
             aria-label={l("AI 工具预演模式", "AI tool rehearsal mode")}
-            className="inline-flex items-center h-6 rounded-md p-0.5 gap-0.5 shrink-0"
-            style={{
-              background: "var(--cut-bg)",
-              border: "1px solid var(--cut-border)",
-            }}
+            className="cut-segmented inline-flex items-center h-6 gap-0.5 shrink-0"
           >
             <button
               type="button"
@@ -853,7 +956,7 @@ export function AgentControlsBar({
               aria-checked={rehearsalMode === "turbo"}
               data-rehearsal-mode-btn="turbo"
               onClick={() => setRehearsalMode("turbo")}
-              className="h-5 px-2 rounded text-[10.5px] cut-mono inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              className="cut-segmented-item h-[18px] px-2 text-[10.5px] cut-mono inline-flex items-center gap-1 whitespace-nowrap"
               title={l(
                 "极速预演：先在画布显示半透明效果预览并按可控倒计时自动执行；随时按 D 或 Esc 快速拒绝",
                 "Turbo Rehearsal: preview translucent ghost on canvas with controllable delay before auto-executing; press D or Esc to quickly decline",
@@ -878,7 +981,7 @@ export function AgentControlsBar({
               aria-checked={rehearsalMode === "approve"}
               data-rehearsal-mode-btn="approve"
               onClick={() => setRehearsalMode("approve")}
-              className="h-5 px-2 rounded text-[10.5px] cut-mono inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              className="cut-segmented-item h-[18px] px-2 text-[10.5px] cut-mono inline-flex items-center gap-1 whitespace-nowrap"
               title={l(
                 "逐步审批：每次 AI 画布操作都会先暂停展示预览；按 A 接受执行，按 D 拒绝",
                 "Approval Rehearsal: pause on every AI Studio operation preview; press A to accept or D to decline",
@@ -901,7 +1004,7 @@ export function AgentControlsBar({
 
         {/* Right side: Controllable Turbo Delay (seconds) OR Approval Keycap Legend */}
         {rehearsalMode === "turbo" ? (
-          <div ref={delayRef} className="relative flex items-center gap-0.5 shrink-0">
+          <div ref={delayRef} className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               disabled={turboDelaySec <= REHEARSAL_MIN_DELAY_SEC}
@@ -940,12 +1043,7 @@ export function AgentControlsBar({
             {delayPopoverOpen && (
               <div
                 data-rehearsal-delay-popover="true"
-                className="absolute right-0 top-7 z-50 w-[244px] rounded-lg p-2.5 space-y-2.5"
-                style={{
-                  background: "var(--cut-surface)",
-                  border: "1px solid var(--cut-border-light)",
-                  boxShadow: "0 12px 32px rgba(0, 0, 0, 0.48)",
-                }}
+                className="cut-popover cut-agent-popover-right absolute right-0 top-full mt-1 z-50 w-[244px] max-w-[calc(100vw-24px)] rounded-xl p-2.5 space-y-2.5"
               >
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-medium" style={{ color: "var(--cut-heading)" }}>
@@ -1033,7 +1131,8 @@ export function AgentControlsBar({
             </span>
           </div>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

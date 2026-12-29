@@ -1139,4 +1139,46 @@ describe("rehearsalShortcuts (isTypingTarget & handleRehearsalKeyDown)", () => {
     expect(await p3).toBe("decline");
     useRehearsalStore.getState().finishActive("kb-3", "declined");
   });
+
+  it("yields A/D/P/Escape when a blocking modal dialog is open", async () => {
+    const desc = buildRehearsalDescriptor("studio_seek", { time: 2.0 }, null, {
+      currentTime: 0,
+      duration: 10,
+    });
+    useRehearsalStore.getState().setMode("approve");
+    const p = useRehearsalStore.getState().enqueueRehearsal({
+      callId: "kb-modal",
+      toolName: "studio_seek",
+      args: { time: 2.0 },
+      descriptor: desc,
+    });
+
+    const prevDocument = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      querySelector: (sel: string) =>
+        sel === '[role="dialog"][aria-modal="true"]' ? { role: "dialog" } : null,
+    };
+    try {
+      const btn = makeMockElement({ tag: "button" });
+      for (const key of ["a", "d", "Escape", "p"]) {
+        const k = makeKeyEvent(key, btn);
+        expect(handleRehearsalKeyDown(k.event)).toBe(false);
+        expect(k.wasPrevented()).toBe(false);
+      }
+      expect(useRehearsalStore.getState().queue[0]?.status).toBe("previewing");
+    } finally {
+      if (prevDocument === undefined) {
+        delete (globalThis as { document?: unknown }).document;
+      } else {
+        (globalThis as { document?: unknown }).document = prevDocument;
+      }
+    }
+
+    // Once modal is gone, pressing A works immediately
+    expect(handleRehearsalKeyDown(makeKeyEvent("a", makeMockElement({ tag: "button" })).event)).toBe(
+      true,
+    );
+    expect(await p).toBe("accept");
+    useRehearsalStore.getState().finishActive("kb-modal", "applied");
+  });
 });

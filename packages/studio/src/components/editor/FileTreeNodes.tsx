@@ -467,6 +467,9 @@ export const TreeFolder = memo(function TreeFolder({
   lintFindingsByFile?: Map<string, { count: number; messages: string[] }>;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  useEffect(() => {
+    if (defaultOpen) setIsOpen(true);
+  }, [defaultOpen, activeFile]);
   const toggle = useCallback(() => setIsOpen((v) => !v), []);
   const children = useMemo(() => sortChildren(node.children), [node.children]);
   const Chevron = isOpen ? ChevronDown : ChevronRight;

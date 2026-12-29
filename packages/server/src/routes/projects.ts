@@ -9,6 +9,7 @@ import type {
 import { Hono } from "hono";
 import type { PendingEditsRepo } from "../db/pendingEditsRepo.js";
 import { FsAccessDeniedError, FsNotFoundError } from "../projects/fsBrowse.js";
+import { uploadProjectReferences } from "../media/referenceService.js";
 import { MAX_REFERENCE_UPLOAD_BYTES, type ProjectService } from "../projects/projectService.js";
 import { lintSkillMarkdown } from "../projects/skillLinter.js";
 import {
@@ -22,8 +23,10 @@ export interface ProjectRoutesDeps {
   projectService: ProjectService;
   skillsService: SkillsService;
   pendingEditsRepo: PendingEditsRepo;
-  onProjectCreated?: (projectId: string, dir: string) => void;
+  onProjectCreated?: (projectId: string, dir: string, reason?: "created" | "imported") => void;
+  onProjectUpdated?: (projectId: string) => void;
   onProjectDeleted?: (projectId: string, dir: string) => void;
+  onReferencesMutated?: (projectId: string, reason?: "updated" | "reordered" | "analyzed" | "reconciled") => void;
 }
 
 export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
@@ -40,7 +43,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     }
     try {
       const result = await deps.projectService.createProject(body);
-      deps.onProjectCreated?.(result.project.id, result.project.dir);
+      deps.onProjectCreated?.(result.project.id, result.project.dir, "created");
       return c.json(result, 201);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -55,7 +58,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     }
     try {
       const project = await deps.projectService.importProject(body);
-      deps.onProjectCreated?.(project.id, project.dir);
+      deps.onProjectCreated?.(project.id, project.dir, "imported");
       return c.json({ project }, 200);
     } catch (err) {
       if (err instanceof FsAccessDeniedError) {
@@ -77,6 +80,7 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     }
     const project = deps.projectService.updateProject(id, body);
     if (!project) return c.json({ error: "Project not found" }, 404);
+    deps.onProjectUpdated?.(id);
     return c.json({ project });
   });
 
@@ -115,8 +119,24 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     }
 
     try {
-      const saved = await deps.projectService.saveReferenceUpload(id, fileEntry);
-      return c.json(saved, 201);
+      const result = await uploadProjectReferences(id, project.dir, [fileEntry], {
+        legacyAssetsRoot: true,
+      });
+      const added = result.added[0];
+      if (!added) {
+        return c.json({ error: result.skipped[0]?.reason ?? "Failed to save reference video" }, 400);
+      }
+      deps.onReferencesMutated?.(id, "updated");
+      return c.json(
+        {
+          filename: added.filename,
+          relativePath: added.relativePath,
+          size: added.fileSize,
+          referenceId: added.id,
+          storageLocation: added.storageLocation,
+        },
+        201,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return c.json({ error: msg }, 400);

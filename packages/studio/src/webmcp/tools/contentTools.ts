@@ -8,6 +8,7 @@
 
 import type { DomEditCommitOutcome } from "../../hooks/domEditCommitRunner";
 import type { DomEditSelection } from "../../components/editor/domEditingTypes";
+import { cssPropertyName, isManualGeometryStyleProperty } from "../../utils/studioHelpers";
 import { toolFailure, type ToolFailure } from "../toolResult";
 import {
   dispatched,
@@ -20,6 +21,24 @@ import {
   WRITE_RECEIPT_DESCRIPTION,
 } from "../writeCoordinator";
 
+export type StyleWriteTarget = "auto" | "rule" | "inline";
+
+export interface StyleRuleWriteResult {
+  ok: boolean;
+  appliedVia?: "rule";
+  file?: string;
+  ruleSelector?: string;
+  affectedCount?: number;
+  applied?: Record<string, string>;
+  clearedInlineProperties?: string[];
+  changed?: boolean;
+  fallbackToInline?: boolean;
+  kind?: "blocked" | "invalid" | "not-found" | "failed";
+  reason?: string;
+  hint?: string;
+  matchedLabels?: string[];
+}
+
 export interface ContentToolDeps extends TargetedWriteDeps {
   setText: (
     selection: DomEditSelection,
@@ -31,6 +50,21 @@ export interface ContentToolDeps extends TargetedWriteDeps {
     property: string,
     value: string,
   ) => Promise<DomEditCommitOutcome>;
+  /** Optional single-transaction atomic multi-property commit (<200ms, 1 undo step). */
+  setStyles?: (
+    selection: DomEditSelection,
+    styles: Record<string, string>,
+  ) => Promise<DomEditCommitOutcome>;
+  /** Optional CSS rule writer targeting <style> or local .css stylesheets. */
+  setStyleRule?: (
+    selection: DomEditSelection,
+    styles: Record<string, string>,
+    options: {
+      target: StyleWriteTarget;
+      ruleSelector?: string;
+      allowSharedRule?: boolean;
+    },
+  ) => Promise<StyleRuleWriteResult>;
 }
 
 /**
@@ -127,11 +161,21 @@ export interface StudioSetStyleResult {
     string,
     { stage: "dispatched" | "saved"; changed: boolean; evidence: StudioWriteEvidence }
   >;
+  appliedVia?: "inline" | "rule";
+  ruleSelector?: string;
+  ruleFile?: string;
+  affectedCount?: number;
 }
 
 export async function studioSetStyle(
   deps: ContentToolDeps,
-  input: { handle?: unknown; styles?: unknown },
+  input: {
+    handle?: unknown;
+    styles?: unknown;
+    target?: unknown;
+    ruleSelector?: unknown;
+    allowSharedRule?: unknown;
+  },
   signal: AbortSignal = new AbortController().signal,
 ): Promise<StudioWriteResult<StudioSetStyleResult>> {
   const styles = input.styles;
@@ -152,6 +196,25 @@ export async function studioSetStyle(
     );
   }
 
+  const rawTarget = input.target;
+  if (
+    rawTarget !== undefined &&
+    rawTarget !== "auto" &&
+    rawTarget !== "rule" &&
+    rawTarget !== "inline"
+  ) {
+    return preDispatchFailure(
+      "set-style",
+      toolFailure("invalid", 'target must be one of "auto", "rule", or "inline"'),
+    );
+  }
+  const target: StyleWriteTarget = rawTarget ?? "inline";
+  const ruleSelector =
+    typeof input.ruleSelector === "string" && input.ruleSelector.trim()
+      ? input.ruleSelector.trim()
+      : undefined;
+  const allowSharedRule = input.allowSharedRule === true;
+
   return runTargetedWrite(deps, {
     handle: input.handle,
     operation: "set-style",
@@ -168,8 +231,113 @@ export async function studioSetStyle(
       const applied: Record<string, string> = {};
       const rejected: Record<string, string> = {};
       const propertyReceipts: StudioSetStyleResult["propertyReceipts"] = {};
-      let weakest: StudioWriteAdapterSuccess<object> | null = null;
+
+      // Separate geometry properties up-front so a batch commit isn't poisoned by one bad key.
+      const validEntries: Array<[string, string]> = [];
       for (const [property, value] of entries) {
+        if (isManualGeometryStyleProperty(cssPropertyName(property))) {
+          rejected[property] = "geometry-property";
+        } else {
+          validEntries.push([property, value]);
+        }
+      }
+
+      if (validEntries.length === 0) {
+        const reasons = Object.entries(rejected)
+          .map(([property, reason]) => `${property}: ${reason}`)
+          .join(", ");
+        return toolFailure("blocked", `no style was applied (${reasons})`);
+      }
+
+      // 1. Optional CSS rule writeback (`target: "rule"` or `"auto"`)
+      if ((target === "rule" || target === "auto") && deps.setStyleRule) {
+        const validMap = Object.fromEntries(validEntries);
+        const ruleOutcome = await deps.setStyleRule(selection, validMap, {
+          target,
+          ruleSelector,
+          allowSharedRule,
+        });
+        if (ruleOutcome.ok) {
+          const changed = ruleOutcome.changed !== false;
+          const file = ruleOutcome.file ?? selection.sourceFile;
+          for (const [property, value] of validEntries) {
+            applied[property] = value;
+            propertyReceipts[property] = {
+              stage: "saved",
+              changed,
+              evidence: { kind: "content-version", sourceFile: file, version: "css-rule" },
+            };
+          }
+          const value: StudioSetStyleResult = {
+            applied,
+            rejected,
+            partial: Object.keys(rejected).length > 0,
+            propertyReceipts,
+            appliedVia: "rule",
+            ruleSelector: ruleOutcome.ruleSelector,
+            ruleFile: file,
+            affectedCount: ruleOutcome.affectedCount,
+          };
+          return saved(value, { sourceFile: file, version: "css-rule", changed });
+        }
+        if (!ruleOutcome.fallbackToInline) {
+          const failureKind =
+            ruleOutcome.kind === "invalid"
+              ? "invalid"
+              : ruleOutcome.kind === "failed"
+                ? "failed"
+                : "blocked";
+          return toolFailure(
+            failureKind,
+            ruleOutcome.reason ?? "CSS rule writeback was refused",
+            ruleOutcome.hint,
+          );
+        }
+      } else if (target === "rule" && !deps.setStyleRule) {
+        return toolFailure(
+          "blocked",
+          'CSS rule writeback (target: "rule") is not available in this Studio host',
+          'Pass target: "inline" instead.',
+        );
+      }
+
+      // 2. Fast atomic single-transaction batch inline commit (<200ms, 1 undo step)
+      if (deps.setStyles) {
+        const validMap = Object.fromEntries(validEntries);
+        const outcome = await deps.setStyles(selection, validMap);
+        if (!outcome.ok) {
+          for (const [property] of validEntries) {
+            rejected[property] = outcome.reason;
+          }
+          const reasons = Object.entries(rejected)
+            .map(([property, reason]) => `${property}: ${reason}`)
+            .join(", ");
+          return toolFailure("blocked", `no style was applied (${reasons})`);
+        }
+        const receipt = outcome.persistence ? saved({}, outcome.persistence) : dispatched({}, true);
+        for (const [property, value] of validEntries) {
+          applied[property] = value;
+          propertyReceipts[property] = {
+            stage: receipt.stage,
+            changed: receipt.changed,
+            evidence: receipt.evidence,
+          };
+        }
+        const value: StudioSetStyleResult = {
+          applied,
+          rejected,
+          partial: Object.keys(rejected).length > 0,
+          propertyReceipts,
+          appliedVia: "inline",
+        };
+        return receipt.stage === "dispatched"
+          ? dispatched(value, receipt.changed)
+          : { ...receipt, ...value, changed: receipt.changed };
+      }
+
+      // 3. Fallback per-property sequential loop (for unit tests injecting only setStyle)
+      let weakest: StudioWriteAdapterSuccess<object> | null = null;
+      for (const [property, value] of validEntries) {
         const outcome = await deps.setStyle(selection, property, value);
         if (!outcome.ok) {
           rejected[property] = outcome.reason;
@@ -196,6 +364,7 @@ export async function studioSetStyle(
         rejected,
         partial: Object.keys(rejected).length > 0,
         propertyReceipts,
+        appliedVia: "inline",
       };
       const changed = Object.values(propertyReceipts).some((receipt) => receipt.changed);
       return weakest.stage === "dispatched"
@@ -238,14 +407,28 @@ export const STUDIO_SET_STYLE_INPUT_SCHEMA = {
       description: 'CSS property to value, for example {"color": "red", "font-size": "48px"}.',
       additionalProperties: { type: "string" },
     },
+    target: {
+      type: "string",
+      enum: ["auto", "rule", "inline"],
+      description:
+        'Where to write styles: "inline" (default), "rule" (matching CSS rule in <style> or local .css), or "auto" (exclusive rule when available, else inline).',
+    },
+    ruleSelector: {
+      type: "string",
+      description: "Optional explicit CSS rule selector when target is 'rule' or 'auto'.",
+    },
+    allowSharedRule: {
+      type: "boolean",
+      description: "Set true to allow modifying a CSS rule matching multiple elements.",
+    },
   },
   required: ["handle", "styles"],
   additionalProperties: false,
 } as const;
 
 export const STUDIO_SET_STYLE_DESCRIPTION = [
-  "Set inline styles on one element using its source-safe handle from studio_look.",
-  "Each property is a separate commit, so N properties produce N undo entries.",
+  "Atomically set CSS styles on one element using its source-safe handle from studio_look (1 commit, 1 undo step).",
+  'Supports writing back to matching CSS rules via target: "rule" | "auto" | "inline".',
   "Position and size properties (left, top, width, height) are refused here on purpose;",
   "they belong to the transform tools.",
   "Returns `ok: true` with `applied` and `rejected` maps, so a partial success is visible",

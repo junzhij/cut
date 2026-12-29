@@ -1,5 +1,7 @@
 import type { ContextMention, PendingVideoEdit } from "./edits.js";
 
+export type SessionScope = "app" | "project";
+
 export type AgentProviderId = "antigravity" | "claude" | "codex" | "opencode" | "sandbox";
 
 export type PermissionMode = "auto" | "ask" | "full_access";
@@ -61,7 +63,8 @@ export interface SnapshotDiffSummary {
 
 export interface ChatSession {
   id: string;
-  projectId: string;
+  scope?: SessionScope;
+  projectId: string | null;
   title: string;
   agentId: AgentProviderId;
   model: string;
@@ -72,6 +75,125 @@ export interface ChatSession {
   isRunning: boolean;
   lastSeq: number;
   createdAt: number;
+  updatedAt: number;
+}
+
+export function getSessionScope(session: Pick<ChatSession, "scope" | "projectId">): SessionScope {
+  if (session.scope === "app" || session.scope === "project") {
+    return session.scope;
+  }
+  return session.projectId === null ? "app" : "project";
+}
+
+export function isProjectScopedSession(
+  session: ChatSession,
+): session is ChatSession & { scope: "project"; projectId: string } {
+  return getSessionScope(session) === "project" && typeof session.projectId === "string";
+}
+
+export interface ActiveAppViewContext {
+  surface: "home" | "library_modal" | "brand_modal" | "studio_workspace";
+  libraryContext?: {
+    rootId?: string | null;
+    rootName?: string | null;
+    folderId?: string | null;
+    folderPath?: string | null;
+    selectedItemIds?: string[];
+    activeFilter?: string | null;
+    auditGaps?: {
+      uncategorized: number;
+      missingDescription: number;
+      untagged: number;
+      duplicates: number;
+    };
+  };
+  brandContext?: {
+    selectedBrandKitId?: string | null;
+    selectedBrandName?: string | null;
+    selectedPresetId?: string | null;
+  };
+  activeProjectId?: string | null;
+  activeProjectName?: string | null;
+}
+
+export type AppTurnActionKind =
+  | "library_item_update"
+  | "library_batch_organize"
+  | "library_folder_create"
+  | "library_folder_update"
+  | "library_root_mount"
+  | "library_root_update"
+  | "library_root_unmount"
+  | "library_ingest"
+  | "brand_create"
+  | "brand_update"
+  | "project_create"
+  | "project_import_dir"
+  | "project_update"
+  | "project_unregister"
+  | "project_configure_references"
+  | "project_configure_brand_kit"
+  | "project_configure_script"
+  | "project_dispatch_task";
+
+export interface AppTurnActionEntry {
+  id: string;
+  toolName: string;
+  actionKind: AppTurnActionKind;
+  reversible: boolean;
+  label: string;
+  targetId?: string | null;
+  targetName?: string | null;
+  count?: number;
+}
+
+export interface AppTurnActionSummary {
+  turnId: string;
+  totalActions: number;
+  reversibleCount: number;
+  nonReversibleCount: number;
+  rolledBack?: boolean;
+  rolledBackAt?: number | null;
+  counts: {
+    libraryItemsOrganized: number;
+    foldersCreated: number;
+    foldersUpdated: number;
+    filesIngested: number;
+    rootsMutated: number;
+    brandKitsCreated: number;
+    brandKitsUpdated: number;
+    projectsCreated: number;
+    projectsUpdated: number;
+    projectsConfigured: number;
+    tasksDispatched: number;
+  };
+  entries: AppTurnActionEntry[];
+}
+
+export interface DispatchedSubtaskTelemetry {
+  dispatchId?: string;
+  childTurnId: string;
+  childSessionId: string;
+  parentSessionId: string;
+  parentTurnId: string | null;
+  projectId: string;
+  projectName: string;
+  aspectRatio: string;
+  prompt: string;
+  status: "queued" | "running" | "waiting_permission" | "completed" | "failed" | "cancelled";
+  activeToolName?: string | null;
+  toolCount?: number;
+  thinkingPreview?: string | null;
+  assistantPreview?: string | null;
+  pendingPermission?: {
+    requestId: string;
+    toolName: string;
+    description: string;
+    riskLevel: "medium" | "high";
+  } | null;
+  diffSummary?: SnapshotDiffSummary | null;
+  error?: string | null;
+  workspaceUrl: string;
   updatedAt: number;
 }
 
@@ -93,6 +215,7 @@ export interface AgentTurn {
   preSnapshotOid?: string | null;
   postSnapshotOid?: string | null;
   diffSummary?: SnapshotDiffSummary | null;
+  appSummary?: AppTurnActionSummary | null;
   agentId: AgentProviderId;
   model?: string | null;
   usage?: TurnUsage | null;
@@ -106,6 +229,7 @@ export interface QueuedTurnItem {
   prompt: string;
   pendingEdits: PendingVideoEdit[];
   mentions: ContextMention[];
+  appViewContext?: ActiveAppViewContext | null;
   createdAt: number;
 }
 
@@ -135,7 +259,9 @@ export type AgentStreamEventType =
   | "turn_failed"
   | "turn_cancelled"
   | "turn_rolled_back"
-  | "queue_updated";
+  | "queue_updated"
+  | "app_turn_summary"
+  | "subtask_progress";
 
 export interface AgentStreamEvent {
   seq: number;
@@ -157,4 +283,5 @@ export interface SendMessageRequest {
   permissionMode?: PermissionMode;
   thinkingEffort?: ThinkingEffort;
   activeSkills?: string[];
+  appViewContext?: ActiveAppViewContext | null;
 }

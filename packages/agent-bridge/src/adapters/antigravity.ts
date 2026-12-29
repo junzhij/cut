@@ -1,9 +1,17 @@
-import type {
-  AgentStatusInfo,
-  PermissionDecision,
-  PermissionMode,
-  TurnUsage,
+import {
+  getSessionScope,
+  isKnownAppTool,
+  isKnownLibraryTool,
+  isKnownStudioTool,
+  isReadOnlyAppTool,
+  isReadOnlyLibraryTool,
+  type AgentStatusInfo,
+  type PermissionDecision,
+  type PermissionMode,
+  type SessionScope,
+  type TurnUsage,
 } from "@cut/shared";
+import { evaluateAgentToolBoundary, sanitizeSpawnEnv } from "../appSecurity.js";
 import { probeAntigravityStatus, resolveBinaryPath } from "../probe.js";
 import type {
   AgentExecutionContext,
@@ -11,7 +19,7 @@ import type {
   CodingAgentAdapter,
   ProbeAgentOptions,
 } from "../types.js";
-import { readCutStudioMcpEntry, type McpServerConfigEntry } from "./codex.js";
+import { readCutMcpEntries, type McpServerConfigEntry } from "./codex.js";
 
 const ANTIGRAVITY_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -66,9 +74,10 @@ export function mapAntigravityPermissionMode(
 export function buildAntigravityAcpArgs(
   permissionMode: PermissionMode,
   extraArgs: string[] = [],
+  scope: SessionScope = "project",
 ): string[] {
   const args = ["acp", "--disable-telemetry"];
-  if (permissionMode === "full_access") {
+  if (permissionMode === "full_access" && scope !== "app") {
     args.push("--dangerously-skip-permissions");
   }
   if (extraArgs.length > 0) {
@@ -78,30 +87,37 @@ export function buildAntigravityAcpArgs(
 }
 
 export function buildAcpMcpServers(
-  mcpEntry: McpServerConfigEntry | null,
-  extraEnv?: Record<string, string>,
+  mcpEntry: McpServerConfigEntry | Record<string, McpServerConfigEntry> | null,
+  extraEnv?: Record<string, string | null | undefined>,
 ): AcpMcpServerEntry[] {
   if (!mcpEntry) return [];
-  const command =
-    mcpEntry.command === "bun"
-      ? (resolveBinaryPath("bun") ?? "bun")
-      : mcpEntry.command;
-  const mergedEnv: Record<string, string> = {
-    ...(mcpEntry.env ?? {}),
-    ...(extraEnv ?? {}),
-  };
-  const env: AcpEnvVar[] = Object.entries(mergedEnv)
-    .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-    .map(([name, value]) => ({ name, value }));
+  const entries: Array<[string, McpServerConfigEntry]> =
+    "command" in mcpEntry && typeof mcpEntry.command === "string"
+      ? [["cut_studio", mcpEntry as McpServerConfigEntry]]
+      : Object.entries(mcpEntry as Record<string, McpServerConfigEntry>);
 
-  return [
-    {
-      name: "cut_studio",
+  const servers: AcpMcpServerEntry[] = [];
+  for (const [name, entry] of entries) {
+    if (!entry || typeof entry.command !== "string") continue;
+    const command =
+      entry.command === "bun"
+        ? (resolveBinaryPath("bun") ?? "bun")
+        : entry.command;
+    const mergedEnv: Record<string, string | null | undefined> = {
+      ...(entry.env ?? {}),
+      ...(extraEnv ?? {}),
+    };
+    const env: AcpEnvVar[] = Object.entries(mergedEnv)
+      .filter((pair): pair is [string, string] => typeof pair[1] === "string")
+      .map(([k, v]) => ({ name: k, value: v }));
+    servers.push({
+      name,
       command,
-      args: Array.isArray(mcpEntry.args) ? [...mcpEntry.args] : [],
+      args: Array.isArray(entry.args) ? [...entry.args] : [],
       env,
-    },
-  ];
+    });
+  }
+  return servers;
 }
 
 function getOptionId(opt: AcpPermissionOption): string | null {
@@ -230,6 +246,198 @@ function extractToolFilePath(source: Record<string, unknown>): string | undefine
   return undefined;
 }
 
+const CUT_STUDIO_TOOL_PREFIX_RE = /^(?:mcp__cut_studio__|cut_studio[:_/.]|studio_)/i;
+
+export function isCutStudioMcpToolCall(
+  toolCall: Record<string, unknown>,
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): boolean {
+  const normalizedName = toolName.trim();
+  if (CUT_STUDIO_TOOL_PREFIX_RE.test(normalizedName)) {
+    return true;
+  }
+
+  for (const key of ["ServerName", "serverName", "server", "mcpServer"]) {
+    const val = toolArgs[key];
+    if (typeof val === "string" && val.trim().toLowerCase() === "cut_studio") {
+      return true;
+    }
+  }
+
+  const meta = isRecord(toolCall._meta) ? toolCall._meta : null;
+  if (meta) {
+    for (const key of ["mcpServer", "serverName", "server"]) {
+      const val = meta[key];
+      if (typeof val === "string" && val.trim().toLowerCase() === "cut_studio") {
+        return true;
+      }
+    }
+  }
+
+  const kind = typeof toolCall.kind === "string" ? toolCall.kind.toLowerCase() : "";
+  const title = typeof toolCall.title === "string" ? toolCall.title.trim() : "";
+  if (kind === "mcp" && /(?:^|\b)cut_studio(?:\b|$)/i.test(title)) {
+    return true;
+  }
+  if (/^cut_studio\s*[:/.-]\s*studio_/i.test(title)) {
+    return true;
+  }
+
+  // Real Antigravity ACP `session/request_permission` emits `name: "call_mcp_tool"` with
+  // `title: "MCP Tool studio_set_style"` (sometimes omitting `rawInput` on the permission packet).
+  const mcpTitleMatch = /^MCP\s+Tool\s+(studio_[a-z0-9_]+)$/i.exec(title);
+  if (mcpTitleMatch?.[1] && isKnownStudioTool(mcpTitleMatch[1])) {
+    return true;
+  }
+
+  const rawToolName =
+    typeof toolArgs.ToolName === "string"
+      ? toolArgs.ToolName.trim()
+      : typeof toolArgs.toolName === "string"
+        ? toolArgs.toolName.trim()
+        : "";
+  const explicitServer =
+    typeof toolArgs.ServerName === "string"
+      ? toolArgs.ServerName.trim().toLowerCase()
+      : typeof toolArgs.serverName === "string"
+        ? toolArgs.serverName.trim().toLowerCase()
+        : "";
+  if (
+    rawToolName &&
+    isKnownStudioTool(rawToolName) &&
+    (!explicitServer || explicitServer === "cut_studio")
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+const CUT_LIBRARY_TOOL_PREFIX_RE = /^(?:mcp__cut_library__|cut_library[:_/.]|library_)/i;
+const CUT_APP_TOOL_PREFIX_RE =
+  /^(?:mcp__cut_(?:app|library)__|cut_(?:app|library)[:_/.]|(?:library|brand|project)_)/i;
+
+function extractCutAppOrLibraryToolName(
+  toolCall: Record<string, unknown>,
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): string | null {
+  const normalizedName = toolName.trim();
+  const stripped = normalizedName.replace(/^(?:mcp__cut_(?:app|library)__|cut_(?:app|library)[:_/.])/i, "");
+  if (isKnownAppTool(stripped) || isKnownLibraryTool(stripped)) return stripped;
+
+  const title = typeof toolCall.title === "string" ? toolCall.title.trim() : "";
+  const mcpTitleMatch = /^MCP\s+Tool\s+((?:library|brand|project)_[a-z0-9_]+)$/i.exec(title);
+  if (
+    mcpTitleMatch?.[1] &&
+    (isKnownAppTool(mcpTitleMatch[1]) || isKnownLibraryTool(mcpTitleMatch[1]))
+  ) {
+    return mcpTitleMatch[1];
+  }
+  const titleMatch =
+    /^cut_(?:app|library)\s*[:/.-]\s*((?:library|brand|project)_[a-z0-9_]+)$/i.exec(title);
+  if (
+    titleMatch?.[1] &&
+    (isKnownAppTool(titleMatch[1]) || isKnownLibraryTool(titleMatch[1]))
+  ) {
+    return titleMatch[1];
+  }
+
+  const rawToolName =
+    typeof toolArgs.ToolName === "string"
+      ? toolArgs.ToolName.trim()
+      : typeof toolArgs.toolName === "string"
+        ? toolArgs.toolName.trim()
+        : "";
+  const explicitServer =
+    typeof toolArgs.ServerName === "string"
+      ? toolArgs.ServerName.trim().toLowerCase()
+      : typeof toolArgs.serverName === "string"
+        ? toolArgs.serverName.trim().toLowerCase()
+        : "";
+  if (
+    rawToolName &&
+    (isKnownAppTool(rawToolName) || isKnownLibraryTool(rawToolName)) &&
+    (!explicitServer || explicitServer === "cut_app" || explicitServer === "cut_library")
+  ) {
+    return rawToolName;
+  }
+
+  return null;
+}
+
+export function isCutAppMcpToolCall(
+  toolCall: Record<string, unknown>,
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): boolean {
+  if (extractCutAppOrLibraryToolName(toolCall, toolName, toolArgs)) return true;
+  if (CUT_APP_TOOL_PREFIX_RE.test(toolName.trim())) return true;
+  for (const key of ["ServerName", "serverName", "server", "mcpServer"]) {
+    const val = toolArgs[key];
+    if (typeof val === "string") {
+      const lower = val.trim().toLowerCase();
+      if (lower === "cut_app" || lower === "cut_library") return true;
+    }
+  }
+  const meta = isRecord(toolCall._meta) ? toolCall._meta : null;
+  if (meta) {
+    for (const key of ["mcpServer", "serverName", "server"]) {
+      const val = meta[key];
+      if (typeof val === "string") {
+        const lower = val.trim().toLowerCase();
+        if (lower === "cut_app" || lower === "cut_library") return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function isCutAppReadOnlyMcpToolCall(
+  toolCall: Record<string, unknown>,
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): boolean {
+  const name = extractCutAppOrLibraryToolName(toolCall, toolName, toolArgs);
+  return Boolean(name && (isReadOnlyAppTool(name) || isReadOnlyLibraryTool(name)));
+}
+
+export function isCutLibraryMcpToolCall(
+  toolCall: Record<string, unknown>,
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): boolean {
+  const name = extractCutAppOrLibraryToolName(toolCall, toolName, toolArgs);
+  if (name && isKnownLibraryTool(name)) return true;
+  if (CUT_LIBRARY_TOOL_PREFIX_RE.test(toolName.trim())) return true;
+  for (const key of ["ServerName", "serverName", "server", "mcpServer"]) {
+    const val = toolArgs[key];
+    if (typeof val === "string" && val.trim().toLowerCase() === "cut_library") {
+      return true;
+    }
+  }
+  const meta = isRecord(toolCall._meta) ? toolCall._meta : null;
+  if (meta) {
+    for (const key of ["mcpServer", "serverName", "server"]) {
+      const val = meta[key];
+      if (typeof val === "string" && val.trim().toLowerCase() === "cut_library") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function isCutLibraryReadOnlyMcpToolCall(
+  toolCall: Record<string, unknown>,
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): boolean {
+  const name = extractCutAppOrLibraryToolName(toolCall, toolName, toolArgs);
+  return Boolean(name && isReadOnlyLibraryTool(name));
+}
+
 function extractToolName(source: Record<string, unknown>): string {
   for (const key of ["name", "title", "kind"]) {
     if (typeof source[key] === "string" && source[key].trim()) {
@@ -297,7 +505,8 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
       throw makeAbortError();
     }
 
-    const args = buildAntigravityAcpArgs(ctx.session.permissionMode, this.extraArgs);
+    const scope = getSessionScope(ctx.session);
+    const args = buildAntigravityAcpArgs(ctx.session.permissionMode, this.extraArgs, scope);
     const proc = Bun.spawn([binary, ...args], {
       cwd: ctx.projectDir,
       stdin: "pipe",
@@ -306,7 +515,7 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
       env: {
         ...process.env,
         ...(ctx.envOverrides ?? {}),
-        ...(ctx.mcpEnv ?? {}),
+        ...sanitizeSpawnEnv(ctx.mcpEnv),
       },
     });
 
@@ -375,6 +584,7 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
     let usage: TurnUsage | null = null;
     const startedToolCalls = new Set<string>();
     const finishedToolCalls = new Set<string>();
+    const toolCallMetaById = new Map<string, { toolName: string; args: Record<string, unknown> }>();
     const pendingPermissionTasks = new Set<Promise<void>>();
     let abortShutdownScheduled = false;
 
@@ -456,12 +666,20 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
           isRecord(update.args) ||
           isRecord(update.rawInput);
 
+        const extractedArgs = extractToolArgs(update);
+        const extractedName = extractToolName(update);
+        const prevMeta = toolCallMetaById.get(callId);
+        toolCallMetaById.set(callId, {
+          toolName: extractedName !== "tool" ? extractedName : (prevMeta?.toolName ?? extractedName),
+          args: { ...(prevMeta?.args ?? {}), ...extractedArgs },
+        });
+
         if (hasStartInfo && !startedToolCalls.has(callId)) {
           startedToolCalls.add(callId);
           ctx.emit("tool_call_start", {
             callId,
-            toolName: extractToolName(update),
-            args: extractToolArgs(update),
+            toolName: extractedName,
+            args: extractedArgs,
           });
         }
 
@@ -497,8 +715,14 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
         ? (params.options as AcpPermissionOption[])
         : [];
       const toolCall = isRecord(params.toolCall) ? params.toolCall : {};
+      const permCallId =
+        typeof toolCall.toolCallId === "string" && toolCall.toolCallId.trim()
+          ? toolCall.toolCallId.trim()
+          : "";
+      const cachedMeta = permCallId ? toolCallMetaById.get(permCallId) : undefined;
       const toolName = extractToolName(toolCall);
-      const toolArgs = extractToolArgs(toolCall);
+      const rawToolArgs = extractToolArgs(toolCall);
+      const toolArgs = cachedMeta ? { ...cachedMeta.args, ...rawToolArgs } : rawToolArgs;
       const command =
         typeof toolArgs.command === "string"
           ? toolArgs.command
@@ -515,7 +739,33 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
           ? "high"
           : "medium";
 
-      if (ctx.session.permissionMode === "full_access") {
+      const boundary = evaluateAgentToolBoundary({
+        session: ctx.session,
+        workspaceDir: ctx.projectDir,
+        toolName,
+        args: toolArgs,
+        filePath,
+        command,
+      });
+      if (!boundary.allowed) {
+        writeRpc({
+          jsonrpc: "2.0",
+          id: msgId,
+          result: { outcome: pickAcpPermissionOption(options, "deny") },
+        });
+        return;
+      }
+
+      if (
+        (ctx.session.permissionMode === "full_access" && scope !== "app") ||
+        isCutAppReadOnlyMcpToolCall(toolCall, toolName, toolArgs) ||
+        (ctx.session.permissionMode === "auto" &&
+          ((scope !== "app" && isCutStudioMcpToolCall(toolCall, toolName, toolArgs)) ||
+            isCutAppMcpToolCall(toolCall, toolName, toolArgs))) ||
+        (ctx.session.permissionMode === "full_access" &&
+          scope === "app" &&
+          isCutAppMcpToolCall(toolCall, toolName, toolArgs))
+      ) {
         writeRpc({
           jsonrpc: "2.0",
           id: msgId,
@@ -643,7 +893,7 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
       );
 
       const mcpServers = buildAcpMcpServers(
-        readCutStudioMcpEntry(ctx.mcpConfigPath),
+        readCutMcpEntries(ctx.mcpConfigPath),
         ctx.mcpEnv,
       );
 

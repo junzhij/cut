@@ -34,6 +34,23 @@ export { Dock } from "./components/dock/Dock";
 export { useDockLayoutStore } from "./components/dock/dockLayoutStore";
 export type { DockController } from "./components/dock/dockLayoutStore";
 export { PANEL_DEFINITIONS, type PanelId } from "./components/dock/panelRegistry";
+export { useAssetPreviewStore } from "./utils/assetPreviewStore";
+export {
+  useResourceRevealStore,
+  setGlobalResourceDragging,
+  type ResourceRevealRequest,
+} from "./utils/resourceRevealStore";
+export {
+  onExternalFileChange,
+  onExternalReferencesChange,
+  onExternalLibraryChange,
+  onExternalProjectsChange,
+  onExternalBrandKitsChange,
+} from "./hooks/fileChangeFanout";
+export type {
+  ExplorerDragItem,
+  ExplorerResourceItem,
+} from "./components/sidebar/resourceExplorerHelpers";
 export {
   getPanelTitle,
   getStudioLocale,

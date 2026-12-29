@@ -46,7 +46,7 @@ export const STUDIO_PANEL_TITLES_ZH: Record<PanelId, string> = {
   renders: "渲染",
   variables: "变量",
   slideshow: "演示文稿",
-  motionBlur: "动态模糊",
+  motionBlur: "模糊",
 };
 
 export const STUDIO_PANEL_TITLES_EN: Record<PanelId, string> = {

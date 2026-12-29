@@ -1,5 +1,21 @@
 export * from "./types.js";
-export { buildAgentPrompt, type PromptBuildInput } from "./promptBuilder.js";
+export {
+  buildAgentPrompt,
+  buildAppAgentPrompt,
+  type AppPromptBuildInput,
+  type PromptBuildInput,
+} from "./promptBuilder.js";
+export {
+  evaluateAgentToolBoundary,
+  isPathContainedInDir,
+  isProtectedCutHostPathOrCommand,
+  type ToolBoundaryCheckInput,
+  type ToolBoundaryDecision,
+} from "./appSecurity.js";
+export {
+  sanitizeStreamEventPayload,
+  type StreamMediaPreview,
+} from "./sanitizeStreamEvent.js";
 export {
   clearModelCatalogCache,
   parseAntigravityModelsOutput,
@@ -27,6 +43,11 @@ export {
   buildAcpMcpServers,
   buildAntigravityAcpArgs,
   extractAcpTextContent,
+  isCutAppMcpToolCall,
+  isCutAppReadOnlyMcpToolCall,
+  isCutLibraryMcpToolCall,
+  isCutLibraryReadOnlyMcpToolCall,
+  isCutStudioMcpToolCall,
   isValidAntigravitySessionId,
   mapAntigravityPermissionMode,
   pickAcpPermissionOption,
@@ -47,6 +68,7 @@ export {
   buildCodexExecArgs,
   isValidCodexSessionId,
   mapCodexPermissionArgs,
+  readCutMcpEntries,
   readCutStudioMcpEntry,
   type McpServerConfigEntry,
 } from "./adapters/codex.js";

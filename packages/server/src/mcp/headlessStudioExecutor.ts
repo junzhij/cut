@@ -1,14 +1,21 @@
 import { parseGsapScriptAcorn } from "@cut/core/gsap-parser-acorn";
 import { openComposition, type Composition, type HyperFramesElement } from "@cut/sdk";
 import { createFsAdapter } from "@cut/sdk/adapters/fs";
-import { STUDIO_TOOL_NAMES, type StudioToolName } from "@cut/shared";
+import {
+  STUDIO_ALL_CALLABLE_TOOL_NAMES,
+  type StudioAnyCallableToolName,
+} from "@cut/shared";
+import {
+  applyCssRuleStyleMutation,
+  type CssStyleWriteTarget,
+} from "@cut/studio-server";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import type { TokenStore } from "../auth/tokenStore.js";
 import type { ProjectsRepo } from "../db/projectsRepo.js";
 import type { CutStudioAdapterHandle } from "../projects/studioAdapter.js";
 
-const VALID_TOOL_SET = new Set<string>(STUDIO_TOOL_NAMES);
+const VALID_TOOL_SET = new Set<string>(STUDIO_ALL_CALLABLE_TOOL_NAMES);
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 200;
 const DEFAULT_SETTLE_MS = 150;
@@ -190,26 +197,50 @@ function approximateBox(el: HyperFramesElement): {
   return { x, y, width, height };
 }
 
+export type ServerToolDelegate = (
+  projectId: string,
+  toolName: StudioAnyCallableToolName,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+) => Promise<unknown>;
+
 export interface HeadlessStudioExecutorOptions {
   projectsRepo: ProjectsRepo;
   studioHandle: CutStudioAdapterHandle;
   tokenStore?: TokenStore;
   getServerOrigin?: () => string | undefined;
+  serverToolDelegate?: ServerToolDelegate;
+}
+
+interface HeadlessPlaybackState {
+  isPlaying: boolean;
+  inPoint: number | null;
+  outPoint: number | null;
+  loopEnabled: boolean;
+  playbackRate: number;
+  muted: boolean;
 }
 
 export class HeadlessStudioExecutor {
   private readonly playheadByProject = new Map<string, number>();
   private readonly selectionByProject = new Map<string, string | null>();
+  private readonly playbackByProject = new Map<string, HeadlessPlaybackState>();
   private readonly projectsRepo: ProjectsRepo;
   private readonly studioHandle: CutStudioAdapterHandle;
   private readonly tokenStore?: TokenStore;
   private readonly getServerOrigin?: () => string | undefined;
+  private serverToolDelegate?: ServerToolDelegate;
 
   constructor(options: HeadlessStudioExecutorOptions) {
     this.projectsRepo = options.projectsRepo;
     this.studioHandle = options.studioHandle;
     this.tokenStore = options.tokenStore;
     this.getServerOrigin = options.getServerOrigin;
+    this.serverToolDelegate = options.serverToolDelegate;
+  }
+
+  setServerToolDelegate(delegate: ServerToolDelegate): void {
+    this.serverToolDelegate = delegate;
   }
 
   getPlayhead(projectId: string): number {
@@ -368,6 +399,7 @@ export class HeadlessStudioExecutor {
     projectId: string,
     toolName: string,
     args: Record<string, unknown> = {},
+    signal?: AbortSignal,
   ): Promise<unknown> {
     if (!VALID_TOOL_SET.has(toolName)) {
       return { ok: false, kind: "invalid", error: `Unknown tool: ${toolName}` };
@@ -379,7 +411,7 @@ export class HeadlessStudioExecutor {
     }
 
     try {
-      switch (toolName as StudioToolName) {
+      switch (toolName as StudioAnyCallableToolName) {
         case "studio_look":
           return await this.studioLook(projectId, args);
         case "studio_select":
@@ -387,6 +419,9 @@ export class HeadlessStudioExecutor {
         case "studio_seek":
           return await this.studioSeek(projectId, args);
         case "studio_frame":
+          if (this.serverToolDelegate) {
+            return await this.serverToolDelegate(projectId, "studio_frame", args, signal);
+          }
           return await this.studioFrame(projectId, args);
         case "studio_inspect":
           return await this.studioInspect(projectId, args);
@@ -396,6 +431,30 @@ export class HeadlessStudioExecutor {
           return await this.studioSetStyle(projectId, args);
         case "studio_transform":
           return await this.studioTransform(projectId, args);
+        case "studio_playback":
+          return await this.studioPlayback(projectId, args);
+        case "studio_frames":
+        case "studio_contact_sheet":
+        case "studio_diagnose":
+        case "studio_layout_snapshot":
+        case "studio_render_preview":
+        case "studio_media_info":
+        case "studio_audio_markers":
+        case "studio_timeline_markers":
+        case "studio_export":
+          if (this.serverToolDelegate) {
+            return await this.serverToolDelegate(
+              projectId,
+              toolName as StudioAnyCallableToolName,
+              args,
+              signal,
+            );
+          }
+          return {
+            ok: false,
+            kind: "unavailable",
+            error: `Server tool '${toolName}' is not initialized`,
+          };
         case "studio_add_animation":
           return await this.studioAddAnimation(projectId, args);
         case "studio_update_animation":
@@ -741,8 +800,34 @@ export class HeadlessStudioExecutor {
       return { ok: false, kind: "invalid", error: "styles must be an object" };
     }
 
+    const rawTarget = args.target;
+    if (
+      rawTarget !== undefined &&
+      rawTarget !== "auto" &&
+      rawTarget !== "rule" &&
+      rawTarget !== "inline"
+    ) {
+      return {
+        ok: false,
+        kind: "invalid",
+        error: 'target must be one of "auto", "rule", or "inline"',
+      };
+    }
+    const target: CssStyleWriteTarget = rawTarget ?? "inline";
+    const ruleSelector =
+      typeof args.ruleSelector === "string" && args.ruleSelector.trim()
+        ? args.ruleSelector.trim()
+        : undefined;
+    const allowSharedRule = args.allowSharedRule === true;
+
     const handle = args.handle;
     const styles = normalizeStyleMap(args.styles);
+    const rawStringStyles: Record<string, string> = {};
+    for (const [k, v] of Object.entries(args.styles)) {
+      if (typeof v === "string" || typeof v === "number") {
+        rawStringStyles[k] = String(v);
+      }
+    }
     const parsed = parseHandle(handle);
     const targetFile = parsed?.sourceFile ?? "index.html";
 
@@ -751,6 +836,47 @@ export class HeadlessStudioExecutor {
       if (!resolved.element) {
         return { ok: false, kind: "not-found", error: resolved.error ?? "Element not found" };
       }
+
+      if (target === "rule" || target === "auto") {
+        const ruleRes = applyCssRuleStyleMutation({
+          projectDir,
+          compositionFile: compPath,
+          element: {
+            hfId: resolved.element.id,
+            id: resolved.element.attributes.id ?? null,
+          },
+          styles: rawStringStyles,
+          target,
+          ruleSelector,
+          allowSharedRule,
+        });
+        if (ruleRes.ok) {
+          this.notifyMutation(projectId, projectDir, ruleRes.file);
+          return {
+            ok: true,
+            handle,
+            styles,
+            appliedVia: "rule",
+            ruleSelector: ruleRes.ruleSelector,
+            ruleFile: ruleRes.file,
+            affectedCount: ruleRes.affectedCount,
+            clearedInlineProperties: ruleRes.clearedInlineProperties,
+            saved: true,
+          };
+        }
+        if (!ruleRes.fallbackToInline) {
+          return {
+            ok: false,
+            kind: ruleRes.kind,
+            error: ruleRes.reason,
+            ...(ruleRes.hint ? { hint: ruleRes.hint } : {}),
+            ...(ruleRes.ruleSelector ? { ruleSelector: ruleRes.ruleSelector } : {}),
+            ...(ruleRes.affectedCount !== undefined ? { affectedCount: ruleRes.affectedCount } : {}),
+            ...(ruleRes.matchedLabels ? { matchedLabels: ruleRes.matchedLabels } : {}),
+          };
+        }
+      }
+
       const targetId = resolved.element.scopedId;
       const check = comp.can({ type: "setStyle", target: targetId, styles });
       if (!check.ok) {
@@ -759,7 +885,77 @@ export class HeadlessStudioExecutor {
       comp.dispatch({ type: "setStyle", target: targetId, styles });
       await comp.flush();
       this.notifyMutation(projectId, projectDir, compPath);
-      return { ok: true, handle, styles, saved: true };
+      return { ok: true, handle, styles, appliedVia: "inline", saved: true };
+    });
+  }
+
+  private async studioPlayback(projectId: string, args: Record<string, unknown>) {
+    const action = args.action;
+    if (
+      action !== "play" &&
+      action !== "pause" &&
+      action !== "loop_range" &&
+      action !== "set_rate" &&
+      action !== "set_muted"
+    ) {
+      return {
+        ok: false,
+        kind: "invalid",
+        error: "action must be one of: play, pause, loop_range, set_rate, set_muted",
+      };
+    }
+
+    return this.withComposition(projectId, "index.html", ({ duration }) => {
+      const prev: HeadlessPlaybackState = this.playbackByProject.get(projectId) ?? {
+        isPlaying: false,
+        inPoint: null,
+        outPoint: null,
+        loopEnabled: false,
+        playbackRate: 1,
+        muted: false,
+      };
+      const next: HeadlessPlaybackState = { ...prev };
+
+      if (action === "play") {
+        next.isPlaying = true;
+      } else if (action === "pause") {
+        next.isPlaying = false;
+      } else if (action === "loop_range") {
+        const inPt = typeof args.inPoint === "number" && Number.isFinite(args.inPoint)
+          ? Math.max(0, Math.min(duration, args.inPoint))
+          : 0;
+        const outPt = typeof args.outPoint === "number" && Number.isFinite(args.outPoint)
+          ? Math.max(0, Math.min(duration, args.outPoint))
+          : duration;
+        if (outPt <= inPt) {
+          return {
+            ok: false,
+            kind: "invalid",
+            error: "outPoint must be greater than inPoint",
+          };
+        }
+        next.inPoint = inPt;
+        next.outPoint = outPt;
+        next.loopEnabled = true;
+        next.isPlaying = true;
+        this.playheadByProject.set(projectId, inPt);
+      } else if (action === "set_rate") {
+        const rate = typeof args.rate === "number" && Number.isFinite(args.rate)
+          ? Math.max(0.25, Math.min(4, args.rate))
+          : 1;
+        next.playbackRate = rate;
+      } else if (action === "set_muted") {
+        next.muted = args.muted !== false;
+      }
+
+      this.playbackByProject.set(projectId, next);
+      return {
+        ok: true,
+        action,
+        playhead: this.getPlayhead(projectId),
+        duration,
+        ...next,
+      };
     });
   }
 

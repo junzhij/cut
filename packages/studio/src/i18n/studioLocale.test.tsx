@@ -119,6 +119,29 @@ describe("studioLocale & studioZhDictionary", () => {
     );
     expect(translateStudioText("Mono")).toBe("黑白");
     expect(translateStudioText("Move into Sync first")).toBe("请先对齐同步位置");
+    expect(translateStudioText("Drop media here or describe your video to start")).toBe(
+      "拖放媒体文件到此处，或输入描述开始创作",
+    );
+    expect(translateStudioText("Describe your video to start creating")).toBe(
+      "输入视频描述，开始创作",
+    );
+    expect(translateStudioText("Detach audio")).toBe("分离音频");
+    expect(translateStudioText("Merge audio back into video")).toBe("将音频合并回视频");
+    expect(translateStudioText("Delete this clip only")).toBe("仅删除此片段");
+    expect(translateStudioText("Link")).toBe("链接");
+    expect(translateStudioText("Link to audio")).toBe("链接到音频");
+    expect(translateStudioText("Unlink from video")).toBe("取消与视频链接");
+    expect(translateStudioText("A clip on this track can't be moved")).toBe(
+      "该轨道上有片段无法移动",
+    );
+    expect(
+      translateStudioText("Linked Selection on: a click selects both halves (Alt-click for one)"),
+    ).toBe("音画联动选择已开启：点击同时选中音画两部分（按 Alt-click 单独选择）");
+    expect(translateStudioText("Out of sync with hero.mp4 by +3 frames")).toBe(
+      "与 hero.mp4 偏离 +3 帧",
+    );
+    expect(translateStudioText("Copy 3 clips")).toBe("复制 3 个片段");
+    expect(translateStudioText("Duplicate 2 clips")).toBe("复制 2 个片段副本");
     expect(translateStudioText("The selected clip is not available in the preview yet.")).toBe(
       "所选片段尚未在预览画面中加载就绪。",
     );
@@ -377,5 +400,51 @@ describe("StudioLocaleBridge", () => {
     expect(document.querySelector('[data-testid="fx-eq-title"]')?.textContent).toBe("Tone");
     expect(document.querySelector('[data-testid="vfx-radius"]')?.textContent).toBe("Radius");
     expect(document.querySelector('[data-testid="ascii-blocks"]')?.textContent).toBe("Blocks");
+  });
+
+  it("translates undo/redo edit history action labels, clip/asset menus, and track gesture overlays cleanly", () => {
+    expect(translateStudioText("Undo Move timeline clip")).toBe("撤销：移动时间轴片段");
+    expect(translateStudioText("Redo Resize timeline clip")).toBe("重做：调整时间轴片段时长");
+    expect(translateStudioText("Undo Edit layer")).toBe("撤销：编辑图层");
+    expect(translateStudioText("Undo Move layer (new keyframe)")).toBe(
+      "撤销：移动图层（新建关键帧）",
+    );
+    expect(translateStudioText("Undo Reorder layers")).toBe("撤销：调整图层顺序");
+    expect(translateStudioText("Add at playhead")).toBe("添加到播放头位置");
+    expect(translateStudioText("+ New track")).toBe("+ 新建轨道");
+    expect(translateStudioText(", before track 2")).toBe("，位于轨道 2 之前");
+    expect(translateStudioText("Freeze frame (move playhead inside clip)")).toBe(
+      "定格帧（请先将播放头移至片段内）",
+    );
+    expect(translateStudioText("Character")).toBe("音色风格");
+  });
+
+  it("translates newly mounted document.body Studio portals in the MutationObserver microtask before requestAnimationFrame", async () => {
+    function EmptyHost() {
+      const ref = useRef<HTMLDivElement>(null);
+      return (
+        <div ref={ref}>
+          <StudioLocaleBridge rootRef={ref} />
+        </div>
+      );
+    }
+
+    act(() => {
+      setStudioLocale("zh-CN");
+      root!.render(<EmptyHost />);
+    });
+
+    const portal = document.createElement("div");
+    portal.setAttribute("role", "dialog");
+    portal.innerHTML = "<h2>Audio Gain</h2><button>Cancel</button>";
+    document.body.appendChild(portal);
+    try {
+      // Flush microtasks ONLY (zero requestAnimationFrame ticks!)
+      await Promise.resolve();
+      expect(portal.querySelector("h2")?.textContent).toBe("音频增益");
+      expect(portal.querySelector("button")?.textContent).toBe("取消");
+    } finally {
+      portal.remove();
+    }
   });
 });

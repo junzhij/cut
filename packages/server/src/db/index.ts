@@ -11,3 +11,12 @@ export {
 } from "./sessionsRepo.js";
 export { PendingEditsRepo, type CreatePendingEditInput } from "./pendingEditsRepo.js";
 export { SettingsRepo, resolveSettingsKeyFile } from "./settingsRepo.js";
+export {
+  LibraryRepo,
+  MANAGED_DEFAULT_ROOT_ID,
+  normalizeLibraryTags,
+  type UpsertLibraryRootInput,
+  type UpsertLibraryFolderInput,
+  type UpsertLibraryItemInput,
+  type CreateLibraryProjectLinkInput,
+} from "./libraryRepo.js";

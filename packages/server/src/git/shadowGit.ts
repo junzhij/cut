@@ -7,10 +7,16 @@ const EXCLUDE_PATTERNS = [
   ".git/",
   ".agents/",
   "renders/",
+  "assets/references/",
   "node_modules/",
   ".cut-cache/",
   ".hf-versions/",
-  ".hyperframes/",
+  ".thumbnails/",
+  ".transcode-cache/",
+  ".waveform-cache/",
+  ".hyperframes/*",
+  "!.hyperframes/studio-manual-edits.json",
+  "!.hyperframes/studio-motion.json",
 ].join("\n") + "\n";
 
 const MAX_PATCH_PREVIEW_BYTES = 16 * 1024;
@@ -124,6 +130,23 @@ export class ShadowGitService {
     const addRes = await this.runProjectGit(projectId, projectDir, ["add", "-A"]);
     if (addRes.exitCode !== 0) {
       throw new Error(`Shadow git add failed: ${addRes.stderr}`);
+    }
+    // Always track Studio manual-edits & motion manifests even if a legacy project's
+    // .gitignore excludes the whole `.hyperframes/` directory.
+    const studioManifests = [
+      ".hyperframes/studio-manual-edits.json",
+      ".hyperframes/studio-motion.json",
+    ].filter((rel) => existsSync(join(projectDir, rel)));
+    if (studioManifests.length > 0) {
+      const forceAdd = await this.runProjectGit(projectId, projectDir, [
+        "add",
+        "-f",
+        "--",
+        ...studioManifests,
+      ]);
+      if (forceAdd.exitCode !== 0) {
+        throw new Error(`Shadow git force-add manifests failed: ${forceAdd.stderr}`);
+      }
     }
     const treeRes = await this.runProjectGit(projectId, projectDir, ["write-tree"]);
     if (treeRes.exitCode !== 0) {
@@ -293,6 +316,98 @@ export class ShadowGitService {
       }
 
       return { removedFiles, restoredOid: targetOid };
+    });
+
+    this.onRollbackHook?.(projectId, projectDir);
+    return result;
+  }
+
+  /**
+   * Selectively restore specific relative paths (e.g. `frame.md`, `assets/brand-kit`) from a
+   * previously captured ShadowGit tree OID without disturbing unrelated files like `index.html`.
+   */
+  async restorePathsFromSnapshot(
+    projectId: string,
+    projectDir: string,
+    targetOid: string,
+    relPaths: string[],
+  ): Promise<{ restoredPaths: string[]; restoredOid: string }> {
+    if (!/^[0-9a-f]{40}$/i.test(targetOid.trim())) {
+      throw new Error("Invalid ShadowGit snapshot OID");
+    }
+    const cleanPaths = relPaths
+      .map((p) => p.replace(/^\/+/, "").trim())
+      .filter((p) => p.length > 0 && !p.includes(".."));
+    if (cleanPaths.length === 0) {
+      return { restoredPaths: [], restoredOid: targetOid };
+    }
+
+    const result = await this.withProjectLock(projectId, async () => {
+      await this.ensureInitializedUnlocked(projectId, projectDir);
+      const currentOid = await this.writeTreeUnlocked(projectId, projectDir);
+
+      // Verify which files exist inside the snapshot tree under the requested pathspecs
+      const [lsTargetRes, lsCurrentRes] = await Promise.all([
+        this.runProjectGit(projectId, projectDir, [
+          "ls-tree",
+          "-r",
+          "--name-only",
+          "-z",
+          targetOid,
+          "--",
+          ...cleanPaths,
+        ]),
+        this.runProjectGit(projectId, projectDir, [
+          "ls-tree",
+          "-r",
+          "--name-only",
+          "-z",
+          currentOid,
+          "--",
+          ...cleanPaths,
+        ]),
+      ]);
+      if (lsTargetRes.exitCode !== 0) {
+        throw new Error(`Shadow git ls-tree failed: ${lsTargetRes.stderr}`);
+      }
+      if (lsCurrentRes.exitCode !== 0) {
+        throw new Error(`Shadow git ls-tree (current) failed: ${lsCurrentRes.stderr}`);
+      }
+
+      const existingInTree = lsTargetRes.stdout
+        .toString("utf8")
+        .split("\0")
+        .filter((p) => p.length > 0);
+      const existingSet = new Set(existingInTree);
+
+      const currentInTree = lsCurrentRes.stdout
+        .toString("utf8")
+        .split("\0")
+        .filter((p) => p.length > 0);
+
+      // Remove files under requested pathspecs that were added after targetOid
+      const rootAbs = resolve(projectDir);
+      for (const relPath of currentInTree) {
+        if (existingSet.has(relPath)) continue;
+        const abs = resolve(rootAbs, relPath);
+        if (abs.startsWith(rootAbs + "/") || abs === rootAbs) {
+          rmSync(abs, { force: true });
+        }
+      }
+
+      if (existingInTree.length > 0) {
+        const checkoutRes = await this.runProjectGit(projectId, projectDir, [
+          "checkout",
+          targetOid,
+          "--",
+          ...existingInTree,
+        ]);
+        if (checkoutRes.exitCode !== 0) {
+          throw new Error(`Shadow git checkout failed: ${checkoutRes.stderr}`);
+        }
+      }
+
+      return { restoredPaths: existingInTree, restoredOid: targetOid };
     });
 
     this.onRollbackHook?.(projectId, projectDir);

@@ -2,28 +2,33 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type {
-  AgentProviderId,
-  AgentStatusInfo,
-  AgentStreamEvent,
-  AgentStreamEventType,
-  AgentTurn,
-  ChatSession,
-  PendingVideoEdit,
-  PermissionDecision,
-  PermissionRequestPayload,
-  QueuedTurnItem,
-  SkillInfo,
+import {
+  getSessionScope,
+  type AgentProviderId,
+  type AgentStatusInfo,
+  type AgentStreamEvent,
+  type AgentStreamEventType,
+  type AgentTurn,
+  type AppTurnActionSummary,
+  type ChatSession,
+  type PendingVideoEdit,
+  type PermissionDecision,
+  type PermissionRequestPayload,
+  type QueuedTurnItem,
+  type SessionScope,
+  type SkillInfo,
 } from "@cut/shared";
 import { AntigravityAcpAdapter } from "./adapters/antigravity.js";
 import { ClaudeAdapter } from "./adapters/claude.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import { OpenCodeAdapter } from "./adapters/opencode.js";
 import { SandboxAdapter } from "./adapters/sandbox.js";
-import { isSandboxEnabled, probeAllAgents } from "./probe.js";
-import { buildAgentPrompt } from "./promptBuilder.js";
+import { isSandboxEnabled, probeAllAgents, resolveBinaryPath } from "./probe.js";
+import { buildAgentPrompt, buildAppAgentPrompt } from "./promptBuilder.js";
+import { sanitizeStreamEventPayload } from "./sanitizeStreamEvent.js";
 import type {
   AgentOrchestratorOptions,
+  AppExecutionContext,
   CodingAgentAdapter,
   EnqueueOrRunResult,
   OrchestratorSendInput,
@@ -33,7 +38,7 @@ import type {
 
 interface ActiveRun {
   turnId: string;
-  projectId: string;
+  projectId: string | null;
   abortController: AbortController;
   cancelReason?: "cancelled" | "steered";
   done: Promise<void>;
@@ -64,6 +69,7 @@ export class AgentOrchestrator {
   private readonly pendingPermissions = new Map<string, PendingPermissionEntry>();
   private readonly sessionLocks = new Map<string, Promise<unknown>>();
   private readonly pendingDrains = new Map<string, Promise<void>>();
+  private readonly sessionDispatchDepths = new Map<string, number>();
   private readonly options: AgentOrchestratorOptions;
 
   constructor(options: AgentOrchestratorOptions) {
@@ -161,61 +167,106 @@ export class AgentOrchestrator {
     type: AgentStreamEventType,
     payload: Record<string, unknown>,
   ): Promise<AgentStreamEvent> {
-    const event = await this.options.store.appendEvent(sessionId, turnId, type, payload);
+    const cleanPayload = sanitizeStreamEventPayload(type, payload);
+    const event = await this.options.store.appendEvent(sessionId, turnId, type, cleanPayload);
     this.options.onSessionEvent?.(event);
     return event;
   }
 
-  private writeSessionMcpConfigs(
+  public writeSessionMcpConfigs(
     sessionId: string,
-    projectId: string,
+    projectId: string | null,
+    dispatchDepth = 0,
+    scope: SessionScope = "project",
   ): { mcpConfigPath: string; openCodeConfigPath: string; mcpEnv: Record<string, string> } {
     const dir = this.options.mcpConfigsDir ?? defaultMcpConfigsDir();
     mkdirSync(dir, { recursive: true });
 
     const mcpCliPath = this.options.mcpCliPath ?? defaultMcpCliPath();
+    const bunCmd = resolveBinaryPath("bun") ?? "bun";
     const mcpServerUrl = this.options.mcpServerUrl ?? "http://127.0.0.1:4310";
     const mcpSecret = this.options.mcpSecret ?? "";
 
-    const mcpEnv: Record<string, string> = {
-      CUT_MCP_PROJECT_ID: projectId,
-      CUT_MCP_SERVER_URL: mcpServerUrl,
-      CUT_MCP_SECRET: mcpSecret,
-    };
+    const mcpEnv: Record<string, string> =
+      scope === "app"
+        ? {
+            CUT_MCP_SESSION_ID: sessionId,
+            CUT_MCP_DISPATCH_DEPTH: "0",
+            CUT_MCP_SERVER_URL: mcpServerUrl,
+            CUT_MCP_SECRET: mcpSecret,
+          }
+        : {
+            CUT_MCP_PROJECT_ID: projectId ?? "",
+            CUT_MCP_SESSION_ID: sessionId,
+            CUT_MCP_DISPATCH_DEPTH: String(Math.max(0, Math.floor(dispatchDepth))),
+            CUT_MCP_SERVER_URL: mcpServerUrl,
+            CUT_MCP_SECRET: mcpSecret,
+          };
 
     const mcpConfigPath = join(dir, `${sessionId}.json`);
-    writeFileSync(
-      mcpConfigPath,
-      JSON.stringify(
-        {
-          mcpServers: {
+    const mcpServers =
+      scope === "app"
+        ? {
+            cut_app: {
+              command: bunCmd,
+              args: [mcpCliPath, "--scope=app"],
+              env: mcpEnv,
+            },
+          }
+        : {
             cut_studio: {
-              command: "bun",
+              command: bunCmd,
               args: [mcpCliPath],
               env: mcpEnv,
             },
-          },
-        },
-        null,
-        2,
-      ),
+            cut_app: {
+              command: bunCmd,
+              args: [mcpCliPath, "--scope=app"],
+              env: mcpEnv,
+            },
+          };
+
+    writeFileSync(
+      mcpConfigPath,
+      JSON.stringify({ mcpServers }, null, 2),
       "utf8",
     );
 
     const openCodeConfigPath = join(dir, `${sessionId}.opencode.json`);
+    const openCodeMcp =
+      scope === "app"
+        ? {
+            cut_app: {
+              type: "local",
+              command: [bunCmd, mcpCliPath, "--scope=app"],
+              environment: mcpEnv,
+              enabled: true,
+            },
+          }
+        : {
+            cut_studio: {
+              type: "local",
+              command: [bunCmd, mcpCliPath],
+              environment: mcpEnv,
+              enabled: true,
+            },
+            cut_app: {
+              type: "local",
+              command: [bunCmd, mcpCliPath, "--scope=app"],
+              environment: mcpEnv,
+              enabled: true,
+            },
+          };
+
     writeFileSync(
       openCodeConfigPath,
       JSON.stringify(
         {
           $schema: "https://opencode.ai/config.json",
-          mcp: {
-            cut_studio: {
-              type: "local",
-              command: ["bun", mcpCliPath],
-              environment: mcpEnv,
-              enabled: true,
-            },
-          },
+          mcp: openCodeMcp,
+          ...(scope === "app"
+            ? { permission: { external_directory: "deny" } }
+            : {}),
         },
         null,
         2,
@@ -231,6 +282,10 @@ export class AgentOrchestrator {
       const session = await this.options.store.getSession(sessionId);
       if (!session) {
         throw new Error(`Session not found: ${sessionId}`);
+      }
+
+      if (typeof input.dispatchDepth === "number" && Number.isFinite(input.dispatchDepth)) {
+        this.sessionDispatchDepths.set(sessionId, Math.max(0, Math.floor(input.dispatchDepth)));
       }
 
       // Apply optional session configuration overrides
@@ -277,6 +332,7 @@ export class AgentOrchestrator {
             prompt: input.prompt,
             pendingEdits: input.pendingEdits ?? [],
             mentions: input.mentions ?? [],
+            appViewContext: input.appViewContext ?? null,
             createdAt: Date.now(),
           };
           const list = this.queues.get(sessionId) ?? [];
@@ -297,7 +353,9 @@ export class AgentOrchestrator {
             const current = this.activeRuns.get(sessionId)!;
             current.cancelReason = "steered";
             current.abortController.abort();
-            this.options.onProjectAbort?.(current.projectId, "Turn steered");
+            if (current.projectId) {
+              this.options.onProjectAbort?.(current.projectId, "Turn steered");
+            }
             await current.done;
           }
           // Re-fetch latest session so cliSessionId / lastSeq reflect the cancelled turn
@@ -333,7 +391,9 @@ export class AgentOrchestrator {
       if (!active) return false;
       active.cancelReason = "cancelled";
       active.abortController.abort();
-      this.options.onProjectAbort?.(active.projectId, "Turn cancelled");
+      if (active.projectId) {
+        this.options.onProjectAbort?.(active.projectId, "Turn cancelled");
+      }
       await active.done;
       return true;
     });
@@ -385,21 +445,48 @@ export class AgentOrchestrator {
         .catch(() => {});
     };
 
+    const scope = getSessionScope(session);
+
     const runPromise = (async () => {
       let postSnapshotOid: string | null = null;
       let diffSummary = null;
+      let appSummary: AppTurnActionSummary | null = null;
       let finalSeq = session.lastSeq;
       let preSnapshotOid: string | null = null;
       let projectCtx: ProjectExecutionContext | null = null;
+      let appCtx: AppExecutionContext | null = null;
+      let workspaceDir = "";
 
       try {
-        projectCtx = await this.options.getProjectContext(session.projectId);
-        if (!projectCtx) {
-          throw new Error(`Project not found: ${session.projectId}`);
+        if (scope === "app") {
+          appCtx =
+            (await this.options.getAppContext?.()) ?? {
+              appAgentDir: join(homedir(), ".cut", "app-agent"),
+              totalProjects: 0,
+              recentProjects: [],
+              brandKits: [],
+              library: { roots: [], totalItems: 0, totalFolders: 0 },
+            };
+          mkdirSync(appCtx.appAgentDir, { recursive: true });
+          workspaceDir = appCtx.appAgentDir;
+        } else {
+          if (!session.projectId) {
+            throw new Error(`Project session ${session.id} is missing projectId`);
+          }
+          projectCtx = await this.options.getProjectContext(session.projectId);
+          if (!projectCtx) {
+            throw new Error(`Project not found: ${session.projectId}`);
+          }
+          workspaceDir = projectCtx.projectDir;
         }
 
-        const { mcpConfigPath, mcpEnv } = this.writeSessionMcpConfigs(session.id, session.projectId);
-        const pendingEdits: PendingVideoEdit[] = input.pendingEdits ?? [];
+        const { mcpConfigPath, mcpEnv } = this.writeSessionMcpConfigs(
+          session.id,
+          scope === "app" ? null : session.projectId,
+          scope === "app" ? 0 : (this.sessionDispatchDepths.get(session.id) ?? 0),
+          scope,
+        );
+        const pendingEdits: PendingVideoEdit[] = scope === "app" ? [] : (input.pendingEdits ?? []);
         const mentions = input.mentions ?? [];
         const skillsCatalog: SkillInfo[] = (await this.options.getSkills?.()) ?? [];
 
@@ -410,12 +497,13 @@ export class AgentOrchestrator {
             ? await this.options.store.getConversationHistory(session.id, 8)
             : undefined;
 
-        preSnapshotOid = this.options.snapshots
-          ? await this.options.snapshots.capturePreTurnSnapshot(
-              session.projectId,
-              projectCtx.projectDir,
-            )
-          : null;
+        preSnapshotOid =
+          scope === "project" && session.projectId && projectCtx && this.options.snapshots
+            ? await this.options.snapshots.capturePreTurnSnapshot(
+                session.projectId,
+                projectCtx.projectDir,
+              )
+            : null;
 
         const now = Date.now();
         await this.options.store.updateSession(session.id, {
@@ -453,16 +541,29 @@ export class AgentOrchestrator {
           throw new DOMException("Turn aborted", "AbortError");
         }
 
-        const assembledPrompt = buildAgentPrompt({
-          prompt: input.prompt,
-          pendingEdits,
-          mentions,
-          activeSkills: session.activeSkills,
-          skillsCatalog,
-          playheadTime: input.playheadTime ?? projectCtx.playhead,
-          compositionPath: input.compositionPath ?? projectCtx.compositionPath,
-          conversationHistory,
-        });
+        const assembledPrompt =
+          scope === "app"
+            ? buildAppAgentPrompt({
+                prompt: input.prompt,
+                mentions,
+                activeSkills: session.activeSkills,
+                skillsCatalog,
+                appContext: appCtx,
+                appViewContext: input.appViewContext ?? null,
+                conversationHistory,
+              })
+            : buildAgentPrompt({
+                prompt: input.prompt,
+                pendingEdits,
+                mentions,
+                activeSkills: session.activeSkills,
+                skillsCatalog,
+                playheadTime: input.playheadTime ?? projectCtx?.playhead,
+                compositionPath: input.compositionPath ?? projectCtx?.compositionPath,
+                boundBrandKit: projectCtx?.boundBrandKit ?? null,
+                projectReferences: projectCtx?.projectReferences,
+                conversationHistory,
+              });
 
         const adapter = this.getAdapter(session.agentId);
 
@@ -530,15 +631,25 @@ export class AgentOrchestrator {
           });
         };
 
-        const invokeMcpTool = this.options.mcpInvoker
-          ? (toolName: string, args: Record<string, unknown>) =>
-              this.options.mcpInvoker!.invoke(
-                session.projectId,
-                toolName,
-                args,
-                abortController.signal,
-              )
-          : undefined;
+        const invokeMcpTool =
+          scope === "app"
+            ? this.options.appMcpInvoker
+              ? (toolName: string, args: Record<string, unknown>) =>
+                  this.options.appMcpInvoker!.invoke(toolName, args, {
+                    callerSessionId: session.id,
+                    turnId,
+                    signal: abortController.signal,
+                  })
+              : undefined
+            : session.projectId && this.options.mcpInvoker
+              ? (toolName: string, args: Record<string, unknown>) =>
+                  this.options.mcpInvoker!.invoke(
+                    session.projectId!,
+                    toolName,
+                    args,
+                    abortController.signal,
+                  )
+              : undefined;
 
         let persistedCliSessionId: string | null = session.cliSessionId ?? null;
         const persistCliSessionId = (nextId: string) => {
@@ -558,13 +669,14 @@ export class AgentOrchestrator {
         const envOverrides = this.options.getEnvOverrides?.();
         const result = await adapter.runTurn({
           projectId: session.projectId,
-          projectDir: projectCtx.projectDir,
+          projectDir: workspaceDir,
           session,
           turn,
           prompt: assembledPrompt,
           rawPrompt: input.prompt,
           pendingEdits,
           mentions,
+          appViewContext: input.appViewContext ?? null,
           activeSkillsInfo: skillsCatalog.filter((s) => session.activeSkills.includes(s.name)),
           mcpConfigPath,
           mcpEnv,
@@ -582,7 +694,7 @@ export class AgentOrchestrator {
         }
         await cliSessionPersistQueue;
 
-        if (this.options.snapshots) {
+        if (scope === "project" && session.projectId && projectCtx && this.options.snapshots) {
           const snap = await this.options.snapshots.capturePostTurnSnapshot(
             session.projectId,
             projectCtx.projectDir,
@@ -599,6 +711,21 @@ export class AgentOrchestrator {
           }
         }
 
+        if (scope === "app" && this.options.onAppTurnSettled) {
+          appSummary = await this.options.onAppTurnSettled({
+            sessionId: session.id,
+            turnId,
+            status: "completed",
+          });
+          if (appSummary && appSummary.totalActions > 0) {
+            const summaryEv = await this.emitEvent(session.id, turnId, "app_turn_summary", {
+              turnId,
+              summary: appSummary,
+            });
+            finalSeq = summaryEv.seq;
+          }
+        }
+
         if (result.usage) {
           const usageEv = await this.emitEvent(session.id, turnId, "usage", {
             turnId,
@@ -612,6 +739,7 @@ export class AgentOrchestrator {
           status: "completed",
           postSnapshotOid,
           diffSummary,
+          appSummary,
           usage: result.usage ?? null,
         });
         finalSeq = doneEv.seq;
@@ -621,6 +749,7 @@ export class AgentOrchestrator {
           seqEnd: finalSeq,
           postSnapshotOid,
           diffSummary,
+          appSummary,
           usage: result.usage ?? null,
           completedAt: Date.now(),
         });
@@ -632,7 +761,7 @@ export class AgentOrchestrator {
           abortController.signal.aborted ||
           (err instanceof DOMException && err.name === "AbortError");
 
-        if (this.options.snapshots && projectCtx) {
+        if (scope === "project" && session.projectId && this.options.snapshots && projectCtx) {
           try {
             const snap = await this.options.snapshots.capturePostTurnSnapshot(
               session.projectId,
@@ -646,6 +775,25 @@ export class AgentOrchestrator {
           }
         }
 
+        if (scope === "app" && this.options.onAppTurnSettled) {
+          try {
+            appSummary = await this.options.onAppTurnSettled({
+              sessionId: session.id,
+              turnId,
+              status: isAborted ? "cancelled" : "failed",
+            });
+            if (appSummary && appSummary.totalActions > 0) {
+              const summaryEv = await this.emitEvent(session.id, turnId, "app_turn_summary", {
+                turnId,
+                summary: appSummary,
+              });
+              finalSeq = summaryEv.seq;
+            }
+          } catch {
+            // ignore summary aggregation error on failure/cancel
+          }
+        }
+
         if (isAborted) {
           const reason = this.activeRuns.get(session.id)?.cancelReason ?? "cancelled";
           const cancelEv = await this.emitEvent(session.id, turnId, "turn_cancelled", {
@@ -653,6 +801,7 @@ export class AgentOrchestrator {
             reason,
             postSnapshotOid,
             diffSummary,
+            appSummary,
           });
           finalSeq = cancelEv.seq;
 
@@ -661,6 +810,7 @@ export class AgentOrchestrator {
             seqEnd: finalSeq,
             postSnapshotOid,
             diffSummary,
+            appSummary,
             completedAt: Date.now(),
           });
         } else {
@@ -670,6 +820,7 @@ export class AgentOrchestrator {
             error: message,
             postSnapshotOid,
             diffSummary,
+            appSummary,
           });
           finalSeq = failEv.seq;
 
@@ -679,6 +830,7 @@ export class AgentOrchestrator {
             seqEnd: finalSeq,
             postSnapshotOid,
             diffSummary,
+            appSummary,
             completedAt: Date.now(),
           });
         }
@@ -736,6 +888,7 @@ export class AgentOrchestrator {
               prompt: nextItem.prompt,
               pendingEdits: nextItem.pendingEdits,
               mentions: nextItem.mentions,
+              appViewContext: nextItem.appViewContext,
             });
           }
         });

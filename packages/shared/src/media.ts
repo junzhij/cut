@@ -129,7 +129,17 @@ export interface BrandKitAsset {
   kind: "logo" | "font" | "media";
   size: number;
   url: string;
+  /** Derived or declared CSS font-family name for custom font assets (.woff2/.woff/.ttf/.otf). */
+  fontFamily?: string;
 }
+
+export type BrandKitSyncStatus =
+  | "unbound"
+  | "local_only"
+  | "synced"
+  | "update_available"
+  | "diverged"
+  | "source_deleted";
 
 export interface BrandKitDocument {
   name: string;
@@ -143,6 +153,46 @@ export interface BrandKitDocument {
   updatedAt: number;
   rawMarkdown: string;
   assets: BrandKitAsset[];
+  /** Linked global Brand Kit ID in ~/.cut/brand-kits/ when mounted from global library. */
+  sourceBrandKitId?: string | null;
+  /** Snapshot version of the linked global Brand Kit at mount/last sync time. */
+  sourceVersion?: number | null;
+  /** Optional official template preset ID if materialized directly from an official template. */
+  sourcePresetId?: string | null;
+  /** True when the project copy was modified locally after mounting/syncing from its global source. */
+  localModified?: boolean;
+}
+
+export interface GlobalBrandKitRecord {
+  id: string;
+  name: string;
+  tagline: string;
+  colors: BrandColorToken[];
+  typography: BrandTypographySpec;
+  motion: BrandMotionSpec;
+  logoPath: string | null;
+  rules: string[];
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+  assets: BrandKitAsset[];
+  rawMarkdown: string;
+}
+
+export interface GlobalBrandKitSummary {
+  id: string;
+  name: string;
+  version: number;
+  updatedAt: number;
+}
+
+export interface ProjectBrandKitResponse {
+  bound: boolean;
+  brandKit: BrandKitDocument | null;
+  syncStatus: BrandKitSyncStatus;
+  globalBrandKit: GlobalBrandKitSummary | null;
+  /** ShadowGit tree OID captured prior to a destructive Brand Kit operation (detach/pull) for undo. */
+  undoSnapshotOid?: string | null;
 }
 
 export interface UpdateBrandKitRequest {
@@ -156,6 +206,38 @@ export interface UpdateBrandKitRequest {
   filePath?: "frame.md" | "DESIGN.md";
 }
 
+export interface CreateGlobalBrandKitRequest {
+  source?: "blank" | "preset" | "project" | "custom";
+  presetId?: string;
+  projectId?: string;
+  copyAssetsFromProjectId?: string;
+  name?: string;
+  tagline?: string;
+  colors?: BrandColorToken[];
+  typography?: BrandTypographySpec;
+  motion?: BrandMotionSpec;
+  logoPath?: string | null;
+  rules?: string[];
+  locale?: "zh-CN" | "en";
+}
+
+export type UpdateGlobalBrandKitRequest = Omit<UpdateBrandKitRequest, "filePath">;
+
+export interface MountProjectBrandKitRequest {
+  brandKitId?: string;
+  presetId?: string;
+  mode?: "blank";
+  name?: string;
+  locale?: "zh-CN" | "en";
+}
+
+export interface PushProjectBrandKitRequest {
+  mode: "update_source" | "save_as_new";
+  brandKit?: UpdateBrandKitRequest;
+  newName?: string;
+  targetBrandKitId?: string;
+}
+
 export interface BrandKitPreset {
   id: string;
   name: string;
@@ -165,6 +247,31 @@ export interface BrandKitPreset {
   motion: BrandMotionSpec;
   rules: string[];
 }
+
+export const NEUTRAL_BRAND_KIT_SKELETON: Omit<BrandKitPreset, "id"> = {
+  name: "Untitled Brand",
+  description: "Neutral starter brand system — customize palette, typography, logo, and rules.",
+  colors: [
+    { id: "c-bg", name: "Ground", role: "background", hex: "#121212" },
+    { id: "c-surface", name: "Surface", role: "surface", hex: "#1d1d1d" },
+    { id: "c-text", name: "Ink", role: "text", hex: "#f5f5f5" },
+    { id: "c-neutral", name: "Muted", role: "neutral", hex: "#949494" },
+    { id: "c-accent", name: "Accent", role: "accent", hex: "#3b82f6" },
+  ],
+  typography: {
+    displayFont: "Inter",
+    bodyFont: "Inter",
+    monoFont: "IBM Plex Mono",
+    headlineWeight: "700",
+    letterSpacing: "-0.02em",
+  },
+  motion: {
+    pacing: "editorial",
+    defaultEase: "power2.out",
+    notes: "Clean, balanced motion pacing.",
+  },
+  rules: [],
+};
 
 export const BRAND_KIT_PRESETS: readonly BrandKitPreset[] = [
   {
@@ -296,4 +403,98 @@ export interface ReferenceAnalysisResponse {
   fps?: number;
   hasAudio?: boolean;
   keyframes: Array<{ time: number; url: string }>;
+}
+
+export type ProjectReferenceSource = "uploaded" | "linked" | "legacy" | "library";
+export type ProjectReferenceStorage = "project" | "cut_home";
+export type ProjectReferenceStatus = "ready" | "missing";
+
+export interface ProjectReferenceRecord {
+  id: string;
+  index: number;
+  label: string;
+  filename: string;
+  relativePath: string;
+  source: ProjectReferenceSource;
+  storageLocation: ProjectReferenceStorage;
+  status: ProjectReferenceStatus;
+  missingSince?: number | null;
+  roleTag: string;
+  notes: string;
+  syncOffsetSec: number;
+  libraryItemId?: string | null;
+  fileSize: number;
+  duration?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  hasAudio?: boolean;
+  streamUrl: string;
+  keyframes: Array<{ time: number; url: string }>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ReferenceQuotaStatus {
+  usedBytes: number;
+  softLimitBytes: number;
+  hardLimitBytes: number;
+  count: number;
+  softMaxCount: number;
+  maxCount: number;
+  status: "ok" | "warning" | "full";
+}
+
+export interface ProjectReferencesResponse {
+  projectId: string;
+  revision: number;
+  projectWritable: boolean;
+  storageMode: "project" | "cut_home_fallback";
+  references: ProjectReferenceRecord[];
+  quota: ReferenceQuotaStatus;
+}
+
+export type ProjectResourceCategory =
+  | "video"
+  | "audio"
+  | "image"
+  | "font"
+  | "svg"
+  | "composition"
+  | "code"
+  | "render"
+  | "other";
+
+export interface ResourceMediaMeta {
+  duration?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  hasAudio?: boolean;
+  codec?: string;
+}
+
+export interface ProjectResourceEntry {
+  path: string;
+  name: string;
+  dir: string;
+  ext: string;
+  category: ProjectResourceCategory;
+  size: number;
+  mtimeMs: number;
+  streamUrl?: string;
+  inUse?: boolean;
+  isReference?: boolean;
+  referenceIds: string[];
+  libraryItemId?: string | null;
+  meta?: ResourceMediaMeta;
+}
+
+export interface ProjectResourcesResponse {
+  projectId: string;
+  revision: string;
+  projectWritable: boolean;
+  storageMode: "project" | "cut_home_fallback";
+  counts: Record<ProjectResourceCategory, number> & { total: number };
+  resources: ProjectResourceEntry[];
 }

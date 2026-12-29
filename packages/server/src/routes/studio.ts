@@ -4,15 +4,21 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { GlobalLibraryService } from "../media/libraryService.js";
 import {
   GSAP_VENDOR_FILES,
   type CutStudioAdapterHandle,
 } from "../projects/studioAdapter.js";
+import {
+  getNotoSansScCombinedCss,
+  readNotoSansScFontFile,
+} from "../projects/localFonts.js";
 import { probeLocalTools } from "./auth.js";
 
 export interface StudioRoutesDeps {
   studioHandle: CutStudioAdapterHandle;
   allowedHosts: string[];
+  libraryService?: GlobalLibraryService;
 }
 
 export function createStudioRoutes(deps: StudioRoutesDeps): Hono {
@@ -45,9 +51,11 @@ export function createStudioRoutes(deps: StudioRoutesDeps): Hono {
   app.get("/api/vendor/npm/:pkg/dist/:file", (c) => {
     const pkg = c.req.param("pkg");
     const file = c.req.param("file");
+    const isBundledGsap =
+      pkg === `gsap@${studioHandle.gsapCdnVersion}` || /^gsap(?:@3(?:\.\d+)*)?$/.test(pkg);
     if (
       !studioHandle.gsapVendorDir ||
-      pkg !== `gsap@${studioHandle.gsapCdnVersion}` ||
+      !isBundledGsap ||
       !GSAP_VENDOR_FILES.has(file)
     ) {
       return c.text("not found", 404);
@@ -63,6 +71,30 @@ export function createStudioRoutes(deps: StudioRoutesDeps): Hono {
     }
   });
 
+  app.get("/api/vendor/fonts/noto-sans-sc/combined.css", (c) => {
+    const css = getNotoSansScCombinedCss();
+    if (!css) return c.text("not found", 404);
+    return c.body(css, 200, {
+      "Content-Type": "text/css; charset=utf-8",
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "Access-Control-Allow-Origin": "*",
+      "Cross-Origin-Resource-Policy": "cross-origin",
+    });
+  });
+
+  app.get("/api/vendor/fonts/noto-sans-sc/files/:file", (c) => {
+    const file = c.req.param("file");
+    const bytes = readNotoSansScFontFile(file);
+    if (!bytes) return c.text("not found", 404);
+    const contentType = file.endsWith(".woff2") ? "font/woff2" : "font/woff";
+    return c.body(new Uint8Array(bytes), 200, {
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "Access-Control-Allow-Origin": "*",
+      "Cross-Origin-Resource-Policy": "cross-origin",
+    });
+  });
+
   app.get("/api/events", (c) => {
     return streamSSE(c, async (stream) => {
       const unsub = studioHandle.addSseListener((event) => {
@@ -73,12 +105,48 @@ export function createStudioRoutes(deps: StudioRoutesDeps): Hono {
           })
           .catch(() => undefined);
       });
+      const unsubRef = studioHandle.addReferencesChangeListener((event) => {
+        void stream
+          .writeSSE({
+            event: "references-change",
+            data: JSON.stringify(event),
+          })
+          .catch(() => undefined);
+      });
+      const unsubLib = deps.libraryService?.addChangeListener((event) => {
+        void stream
+          .writeSSE({
+            event: "library-change",
+            data: JSON.stringify(event),
+          })
+          .catch(() => undefined);
+      });
+      const unsubProj = studioHandle.addProjectsChangeListener((event) => {
+        void stream
+          .writeSSE({
+            event: "projects-change",
+            data: JSON.stringify(event),
+          })
+          .catch(() => undefined);
+      });
+      const unsubBrand = studioHandle.addBrandKitsChangeListener((event) => {
+        void stream
+          .writeSSE({
+            event: "brand-kits-change",
+            data: JSON.stringify(event),
+          })
+          .catch(() => undefined);
+      });
       try {
         if (!stream.aborted) {
           await new Promise<void>((resolve) => stream.onAbort(resolve));
         }
       } finally {
         unsub();
+        unsubRef();
+        unsubLib?.();
+        unsubProj();
+        unsubBrand();
       }
     });
   });
@@ -125,6 +193,7 @@ export function createStudioRoutes(deps: StudioRoutesDeps): Hono {
     sandboxThumbnailCaptures: true,
     sandboxDirectOpens: true,
     refuseOtherSitesPlainFileLoads: true,
+    onFrameTokensReady: (tokenFor) => studioHandle.setFrameTokenResolver(tokenFor),
   });
 
   app.all("/api/*", async (c) => {

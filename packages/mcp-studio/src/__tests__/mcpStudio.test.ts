@@ -35,12 +35,71 @@ describe("createMcpStudioServer", () => {
 
     const listResp = JSON.parse(lines[2]!);
     expect(listResp.id).toBe(3);
-    expect(listResp.result.tools).toHaveLength(12);
+    expect(listResp.result.tools).toHaveLength(17);
     expect(listResp.result.tools.map((t: { name: string }) => t.name)).toEqual([...STUDIO_TOOL_NAMES]);
     for (const def of STUDIO_TOOL_DEFINITIONS) {
       const listed = listResp.result.tools.find((t: { name: string }) => t.name === def.name);
       expect(listed.annotations.readOnlyHint).toBe(def.readOnly);
     }
+  });
+
+  it("extracts _mcpImages into native MCP image content blocks and still allows calling hidden legacy tools", async () => {
+    const lines: string[] = [];
+    const server = createMcpStudioServer({
+      invokeTool: async (name) => {
+        if (name === "studio_contact_sheet") {
+          return {
+            origin: "headless",
+            result: {
+              ok: true,
+              streamUrl: "/api/cut/projects/p1/media-stream/.cut-cache/frames/sheet.jpg",
+              _mcpImages: [{ mimeType: "image/jpeg", data: "ZmFrZWpwZWc=" }],
+            },
+            durationMs: 12,
+          };
+        }
+        return { origin: "headless", result: { ok: true, legacy: name }, durationMs: 2 };
+      },
+      writeLine: (line) => lines.push(line),
+      logError: () => {},
+    });
+
+    await server.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 50,
+        method: "tools/call",
+        params: { name: "studio_contact_sheet", arguments: {} },
+      }),
+    );
+    await server.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 51,
+        method: "tools/call",
+        params: { name: "studio_add_animation", arguments: { handle: "hf:1", method: "to" } },
+      }),
+    );
+
+    const imgResp = JSON.parse(lines[0]!);
+    expect(imgResp.result.isError).toBe(false);
+    expect(imgResp.result.content).toHaveLength(2);
+    expect(JSON.parse(imgResp.result.content[0].text)).toEqual({
+      ok: true,
+      streamUrl: "/api/cut/projects/p1/media-stream/.cut-cache/frames/sheet.jpg",
+    });
+    expect(imgResp.result.content[1]).toEqual({
+      type: "image",
+      mimeType: "image/jpeg",
+      data: "ZmFrZWpwZWc=",
+    });
+
+    const legacyResp = JSON.parse(lines[1]!);
+    expect(legacyResp.result.isError).toBe(false);
+    expect(JSON.parse(legacyResp.result.content[0].text)).toEqual({
+      ok: true,
+      legacy: "studio_add_animation",
+    });
   });
 
   it("validates unknown tools and forwards valid tools/call", async () => {
@@ -204,7 +263,7 @@ describe("createMcpStudioServer", () => {
     expect(JSON.parse(callResp.result.content[0].text)).toEqual({ ok: true, echoed: "hi" });
 
     const listResp = JSON.parse(lines[1]!);
-    expect(listResp.result.tools).toHaveLength(13);
+    expect(listResp.result.tools).toHaveLength(18);
     expect(listResp.result.tools.some((t: { name: string }) => t.name === "cut_custom_ping")).toBe(
       true,
     );
@@ -303,7 +362,7 @@ describe("dist/cli.js stdio end-to-end", () => {
       expect(responses[0].id).toBe(1);
       expect(responses[0].result.serverInfo.name).toBe("cut-studio-mcp");
       expect(responses[1].id).toBe(2);
-      expect(responses[1].result.tools).toHaveLength(13);
+      expect(responses[1].result.tools).toHaveLength(18);
       expect(
         responses[1].result.tools.some((t: { name: string }) => t.name === "cut_custom_stdio"),
       ).toBe(true);

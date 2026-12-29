@@ -5,7 +5,7 @@ description: Read first to make, edit, animate or render any video with HyperFra
 
 # HyperFrames (Cut Studio Composition Contract)
 
-Cut Studio renders HTML to video by seeking a paused timeline frame by frame, so every render is deterministic; the user edits the same files directly in the embedded Studio canvas and timeline. Inspect live state with `cut_studio` MCP tools (`studio_look`, `studio_inspect`, `studio_seek`, `studio_frame`) and author directly in project HTML/CSS/JS or via `studio_set_text`, `studio_set_style`, `studio_transform`, and GSAP animation tools.
+Cut Studio renders HTML to video by seeking a paused timeline frame by frame, so every render is deterministic; the user edits the same files directly in the embedded Studio canvas and timeline. Author HTML/CSS architecture and GSAP timelines directly in project files (`Edit` / `Write`), use `studio_set_text`, `studio_set_style` (`target: "auto" | "rule"`), and `studio_transform` for fast surgical single-element tweaks, and verify via server-authoritative `cut_studio` perception tools (`studio_look`, `studio_inspect`, `studio_contact_sheet`, `studio_frames`, `studio_diagnose`, `studio_layout_snapshot`, `studio_render_preview`, `studio_media_info`, `studio_audio_markers`).
 
 `index.html` is the root composition: it declares the video's variables and mounts one scene per sub-composition from `compositions/`. Media and fonts live in `assets/`. Brand tokens live in `frame.md` / `DESIGN.md`, and word-level narration lives in `transcript.json`.
 
@@ -13,7 +13,7 @@ Build what was asked: no voiceover or captions and no new aspect ratio unless th
 
 ## Contract
 
-Use Cut Studio's built-in linter (`POST /api/projects/:id/lint` or Studio's Lint button) and live `studio_look` / `studio_frame` checks to catch contract issues early.
+Use `studio_diagnose` (combining `@cut/lint`, runtime console/404/empty-GSAP-target checks, Canvas `\u0378` tofu glyph checks, and determinism audits), `studio_layout_snapshot`, and `studio_contact_sheet` / `studio_frames` to catch contract, font, and layout issues early.
 
 1. Every timed element has `class="clip"`, `data-start` and `data-duration` in seconds, and shows over `[start, start + duration)`: land an end state just before its end. `data-track-index` is only a Studio lane (clips that never overlap share one: `references/format.md`); paint order is `z-index`.
 2. The video's length is the root's `data-duration`: overrun is cut, an early end holds the last frame.
@@ -40,11 +40,12 @@ Studio edits the tags you write.
 
 ## Work loop
 
-- Inspect the open composition first with `studio_look` (and `studio_inspect` for specific handles) so you build on the user's latest Studio edits.
-- Check `frame.md` / `DESIGN.md` for brand tokens and `transcript.json` for spoken beat timings before restructuring scenes.
+- Inspect the open composition first with `studio_look` (and `studio_inspect` for any handle, plus `studio_media_info` / `studio_audio_markers` for footage, BGM beats, and narration timings) so you build on the user's latest Studio edits.
+- Check `frame.md` / `DESIGN.md` for brand tokens (when bound) and `transcript.json` for spoken beat timings before restructuring scenes.
 - For a new film over ~15 s that tells a story: read its type's reference below, then `references/story.md` and `references/spec.md` to establish concrete numbers, shot list, and timing.
-- After editing, inspect rendered frames with `studio_seek` + `studio_frame` across key beats and verify zero console or lint errors before replying.
-- Trigger final MP4/WebM export from Cut Studio's unified top-bar **Export** button (or Studio's Renders panel) once the preview is approved.
+- Author HTML/CSS layouts and GSAP timelines directly in source files (`Edit`/`Write`); reserve `studio_set_text`, `studio_set_style` (`target: "auto" | "rule"`), and `studio_transform` for fast surgical adjustments.
+- After editing, verify without moving the user's playhead: run `studio_diagnose`, `studio_layout_snapshot`, `studio_contact_sheet` (or `studio_frames`), and `studio_render_preview` on key transitions before replying.
+- Loop the edited section for immediate human review with `studio_playback({ action: "loop_range", inPoint, outPoint })`, mark chapters or beats with `studio_timeline_markers`, and deliver final MP4/WebM via `studio_export`.
 
 ## What to read
 

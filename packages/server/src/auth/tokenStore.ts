@@ -29,6 +29,7 @@ interface AuthSessionRow {
 export class TokenStore {
   readonly masterToken: string;
   readonly tokenFileHint: string;
+  readonly resolvedTokenFilePath: string;
   readonly tokenGeneratedOnBoot: boolean;
   readonly internalMcpSecret: string;
   private readonly wsTickets = new Map<string, number>();
@@ -39,6 +40,7 @@ export class TokenStore {
   ) {
     const envToken = options.authToken ?? process.env.CUT_AUTH_TOKEN;
     const tokenFile = resolveAuthTokenFile(options.tokenFilePath);
+    this.resolvedTokenFilePath = tokenFile;
     if (envToken && envToken.trim().length > 0) {
       this.masterToken = envToken.trim();
       this.tokenFileHint = "CUT_AUTH_TOKEN (env)";
@@ -64,6 +66,21 @@ export class TokenStore {
 
     this.internalMcpSecret =
       options.internalMcpSecret ?? process.env.CUT_INTERNAL_MCP_SECRET ?? randomHex(32);
+  }
+
+  /**
+   * Returns the on-disk token file path if and only if it exists and matches `masterToken`.
+   */
+  getAutoReadableTokenFile(): string | null {
+    try {
+      if (!existsSync(this.resolvedTokenFilePath)) return null;
+      const diskToken = readFileSync(this.resolvedTokenFilePath, "utf8").trim();
+      return diskToken.length > 0 && timingSafeCompare(diskToken, this.masterToken)
+        ? this.resolvedTokenFilePath
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   private persistTokenFile(tokenFile: string, token: string): void {

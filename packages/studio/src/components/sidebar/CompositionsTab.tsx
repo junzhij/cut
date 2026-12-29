@@ -18,6 +18,8 @@ import { usePlayerStore } from "../../player/store/playerStore";
 import { thumbnailRevisionOf } from "../../player/store/thumbnailSlice";
 import { encodePreviewPath } from "../../player/components/thumbnailUtils";
 import { TIMELINE_COMPOSITION_MIME } from "../../utils/timelineCompositionDrop";
+import { setGlobalResourceDragging } from "../../utils/resourceRevealStore";
+import { CUT_RESOURCES_MIME } from "./resourceExplorerHelpers";
 import { Tooltip } from "../ui/Tooltip";
 import { useDockLayoutStore } from "../dock/dockLayoutStore";
 
@@ -244,8 +246,15 @@ function CompCard({
         draggedRef.current = true;
         event.dataTransfer.effectAllowed = "copy";
         event.dataTransfer.setData(TIMELINE_COMPOSITION_MIME, JSON.stringify({ sourcePath: comp }));
+        event.dataTransfer.setData("text/plain", comp);
+        event.dataTransfer.setData(
+          CUT_RESOURCES_MIME,
+          JSON.stringify([{ kind: "composition", path: comp, label: name, mediaKind: "composition" }]),
+        );
+        setGlobalResourceDragging(true);
       }}
       onDragEnd={() => {
+        setGlobalResourceDragging(false);
         window.setTimeout(() => {
           draggedRef.current = false;
         }, 0);

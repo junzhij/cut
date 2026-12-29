@@ -401,7 +401,8 @@ describe("Browser E2E Acceptance (Headless Chromium CDP)", () => {
     }, projectId);
     expect(mcpStatusRes.mode).toBe("browser");
     expect(mcpStatusRes.connectedClients).toBeGreaterThanOrEqual(1);
-    expect(mcpStatusRes.registeredTools.length).toBe(12);
+    expect(mcpStatusRes.registeredTools.length).toBeGreaterThanOrEqual(13);
+    expect(mcpStatusRes.registeredTools).toContain("studio_playback");
 
     const studioGeom = await inspectLayoutGeometry(page, true);
     expect(studioGeom.horizontalOverflow).toBe(false);

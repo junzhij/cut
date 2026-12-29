@@ -17,7 +17,7 @@ export {
   STUDIO_SIGNATURE_MANIFEST_PATHS,
 } from "./helpers/projectSignature.js";
 export { compositionsAffectedBy } from "./helpers/compositionInputs.js";
-export { affectsPreview, previewAffected } from "./helpers/previewReads.js";
+export { affectsPreview, isPreviewBuilt, previewAffected } from "./helpers/previewReads.js";
 export * from "./history/index.js";
 export { cleanupProxyCache } from "./helpers/proxyCache.js";
 export { CACHE_DIR_NAME as PROXY_CACHE_DIR_NAME } from "./helpers/proxyTranscoder.js";
@@ -36,6 +36,21 @@ export type {
 export { isSafePath, walkDir } from "./helpers/safePath.js";
 export type { RenderRange } from "./helpers/renderRange.js";
 export { stampProjectHfIds, stampProjectHfIdsAsync } from "./helpers/hfIdPersist.js";
+export {
+  probeMediaMetadata,
+  type MediaMetadata,
+  type MediaAudioMetadata,
+} from "./helpers/mediaMetadata.js";
+export {
+  applyCssRuleStyleMutation,
+  type CssStyleWriteTarget,
+  type CssRuleWriteTargetElement,
+  type CssRuleMutationRequest,
+  type CssRuleMutationResult,
+  type CssRuleMutationApplied,
+  type CssRuleMutationFallbackInline,
+  type CssRuleMutationRefused,
+} from "./helpers/cssRuleMutation.js";
 export {
   patchElementInHtml,
   splitElementInHtml,

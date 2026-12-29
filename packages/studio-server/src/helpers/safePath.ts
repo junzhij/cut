@@ -300,6 +300,8 @@ function refuseLinkOnTheWay(root: string, dir: string): void {
 const linkStandsIn = (dir: string) => new Error(`A link stands in for a folder: ${dir}`);
 
 const IGNORE_DIRS = new Set([
+  ".cut-cache",
+  ".hf-versions",
   ".thumbnails",
   ".transcode-cache",
   ".waveform-cache",

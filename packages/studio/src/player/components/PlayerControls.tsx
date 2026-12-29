@@ -275,10 +275,10 @@ function TimecodeToggleButton({
       >
         <span ref={timeDisplayRef}>{formatTime(0)}</span>
         {timeDisplayMode === "time" ? (
-          <>
+          <span className="hf-scrubber-duration">
             <span className="mx-0.5 text-text-off">/</span>
             <span className="text-neutral-500">{formatTime(duration)}</span>
-          </>
+          </span>
         ) : null}
       </button>
     </Tooltip>
@@ -299,7 +299,7 @@ function TransportCenterCluster({
   onStep: (delta: -1 | 1) => void;
 }) {
   return (
-    <div className="flex items-center justify-self-center gap-1">
+    <div className="hf-scrubber-transport flex shrink-0 items-center justify-self-center gap-1">
       <FrameStepButton direction="back" disabled={!canStep} onStep={() => onStep(-1)} />
       <Tooltip label={isPlaying ? "Pause" : "Play"}>
         <button
@@ -354,7 +354,7 @@ export const PlayerControls = memo(function PlayerControls({
       <div className="hf-scrubber-deck" data-testid="player-console-deck">
         <PreviewSeekBar duration={duration} disabled={controlsDisabled} onSeek={onSeek} />
         <div
-          className="mt-0.5 grid h-7 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center"
+          className="hf-scrubber-bar mt-0.5 h-7 items-center"
           aria-disabled={disabled || undefined}
           style={{
             paddingBottom: "env(safe-area-inset-bottom)",
@@ -372,7 +372,7 @@ export const PlayerControls = memo(function PlayerControls({
             onTogglePlay={onTogglePlay}
             onStep={stepFrame}
           />
-          <div className="flex min-w-0 items-center justify-self-end">
+          <div className="hf-scrubber-tools flex min-w-0 shrink-0 items-center justify-self-end">
             <VolumeControl
               audioMuted={audioMuted}
               audioVolume={audioVolume}

@@ -1,4 +1,4 @@
-import type { CutLocale, ToolRehearsalMode } from "@cut/shared";
+import type { ContextMention, CutLocale, ToolRehearsalMode } from "@cut/shared";
 import type { RehearsalDescriptor } from "./rehearsalDescriptor";
 
 const CHANNEL_NAME = "cut-studio-sync";
@@ -13,6 +13,19 @@ interface PlayheadSyncMessage {
 interface LocaleSyncMessage {
   type: "locale";
   locale: CutLocale;
+  senderId: string;
+}
+
+export interface BrandKitSyncPayload {
+  scope: "global" | "project";
+  projectId?: string;
+  bound?: boolean;
+  /** True when the project's bound brand kit was replaced/mounted/detached externally. */
+  replaced?: boolean;
+}
+
+interface BrandKitSyncMessage extends BrandKitSyncPayload {
+  type: "brand_kit_sync";
   senderId: string;
 }
 
@@ -128,6 +141,42 @@ export function subscribeLocaleSync(onLocale: (locale: CutLocale) => void): () =
     if (!data || data.type !== "locale" || data.senderId === SENDER_ID) return;
     if (data.locale === "zh-CN" || data.locale === "en") {
       onLocale(data.locale);
+    }
+  };
+  ch.addEventListener("message", handler);
+  return () => ch.removeEventListener("message", handler);
+}
+
+export function broadcastBrandKitSync(payload: BrandKitSyncPayload): void {
+  const ch = getChannel();
+  if (!ch) return;
+  const msg: BrandKitSyncMessage = {
+    type: "brand_kit_sync",
+    senderId: SENDER_ID,
+    ...payload,
+  };
+  try {
+    ch.postMessage(msg);
+  } catch {
+    // ignore channel errors
+  }
+}
+
+export function subscribeBrandKitSync(
+  onSync: (payload: BrandKitSyncPayload) => void,
+): () => void {
+  const ch = getChannel();
+  if (!ch) return () => {};
+  const handler = (ev: MessageEvent) => {
+    const data = ev.data as Partial<BrandKitSyncMessage> | null;
+    if (!data || data.type !== "brand_kit_sync" || data.senderId === SENDER_ID) return;
+    if (data.scope === "global" || data.scope === "project") {
+      onSync({
+        scope: data.scope,
+        projectId: typeof data.projectId === "string" ? data.projectId : undefined,
+        bound: typeof data.bound === "boolean" ? data.bound : undefined,
+        replaced: Boolean(data.replaced),
+      });
     }
   };
   ch.addEventListener("message", handler);
@@ -285,6 +334,225 @@ export function subscribeRehearsalSync(
       Number.isFinite(data.turboDelaySec)
     ) {
       handlers.onConfig?.(data.mode, data.turboDelaySec);
+    }
+  };
+  ch.addEventListener("message", listener);
+  return () => ch.removeEventListener("message", listener);
+}
+
+// ── Global Library, Multi-Reference, Composer Mention & Resource Reveal Sync ──
+
+export interface LibrarySyncMessage {
+  type: "library_sync";
+  reason?: string;
+  senderId: string;
+}
+
+export interface ReferencesSyncMessage {
+  type: "references_sync";
+  projectId: string;
+  senderId: string;
+}
+
+export interface ComposerMentionsSyncMessage {
+  type: "composer_add_mentions";
+  projectId: string;
+  mentions: ContextMention[];
+  senderId: string;
+}
+
+export interface ResourceRevealSyncMessage {
+  type: "reveal_resource";
+  projectId: string;
+  requestId: string;
+  path: string;
+  line?: number;
+  endLine?: number;
+  col?: number;
+  kind?: "auto" | "media" | "code" | "reference";
+  referenceId?: string;
+  senderId: string;
+}
+
+export interface ResourceRevealAckMessage {
+  type: "reveal_resource_ack";
+  projectId: string;
+  requestId: string;
+  senderId: string;
+}
+
+export function broadcastLibrarySync(reason?: string): void {
+  const ch = getChannel();
+  if (!ch) return;
+  const msg: LibrarySyncMessage = { type: "library_sync", reason, senderId: SENDER_ID };
+  try {
+    ch.postMessage(msg);
+  } catch {
+    // ignore
+  }
+}
+
+export function subscribeLibrarySync(onSync: (reason?: string) => void): () => void {
+  const ch = getChannel();
+  if (!ch) return () => {};
+  const listener = (ev: MessageEvent) => {
+    const data = ev.data as Partial<LibrarySyncMessage> | null;
+    if (!data || data.senderId === SENDER_ID || data.type !== "library_sync") return;
+    onSync(data.reason);
+  };
+  ch.addEventListener("message", listener);
+  return () => ch.removeEventListener("message", listener);
+}
+
+export function broadcastReferencesSync(projectId: string): void {
+  if (!projectId) return;
+  const ch = getChannel();
+  if (!ch) return;
+  const msg: ReferencesSyncMessage = { type: "references_sync", projectId, senderId: SENDER_ID };
+  try {
+    ch.postMessage(msg);
+  } catch {
+    // ignore
+  }
+}
+
+export function subscribeReferencesSync(
+  projectId: string | (() => string | null),
+  onSync: () => void,
+): () => void {
+  const ch = getChannel();
+  if (!ch) return () => {};
+  const listener = (ev: MessageEvent) => {
+    const data = ev.data as Partial<ReferencesSyncMessage> | null;
+    if (!data || data.senderId === SENDER_ID || data.type !== "references_sync") return;
+    const expected = typeof projectId === "function" ? projectId() : projectId;
+    if (expected && data.projectId === expected) {
+      onSync();
+    }
+  };
+  ch.addEventListener("message", listener);
+  return () => ch.removeEventListener("message", listener);
+}
+
+export function broadcastComposerMentions(projectId: string, mentions: ContextMention[]): void {
+  if (!projectId || mentions.length === 0) return;
+  const ch = getChannel();
+  if (!ch) return;
+  const msg: ComposerMentionsSyncMessage = {
+    type: "composer_add_mentions",
+    projectId,
+    mentions,
+    senderId: SENDER_ID,
+  };
+  try {
+    ch.postMessage(msg);
+  } catch {
+    // ignore
+  }
+}
+
+export function subscribeComposerMentions(
+  projectId: string | (() => string | null),
+  onMentions: (mentions: ContextMention[]) => void,
+): () => void {
+  const ch = getChannel();
+  if (!ch) return () => {};
+  const listener = (ev: MessageEvent) => {
+    const data = ev.data as Partial<ComposerMentionsSyncMessage> | null;
+    if (!data || data.senderId === SENDER_ID || data.type !== "composer_add_mentions") return;
+    const expected = typeof projectId === "function" ? projectId() : projectId;
+    if (expected && data.projectId === expected && Array.isArray(data.mentions) && data.mentions.length > 0) {
+      onMentions(data.mentions);
+    }
+  };
+  ch.addEventListener("message", listener);
+  return () => ch.removeEventListener("message", listener);
+}
+
+export function broadcastResourceRevealWithAck(
+  payload: Omit<ResourceRevealSyncMessage, "type" | "senderId" | "requestId">,
+  timeoutMs = 300,
+): Promise<boolean> {
+  const ch = getChannel();
+  if (!ch) return Promise.resolve(false);
+  const requestId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `rev-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const cleanup = () => {
+      ch.removeEventListener("message", onAck);
+      clearTimeout(timer);
+    };
+    const onAck = (ev: MessageEvent) => {
+      const data = ev.data as Partial<ResourceRevealAckMessage> | null;
+      if (
+        !data ||
+        data.senderId === SENDER_ID ||
+        data.type !== "reveal_resource_ack" ||
+        data.requestId !== requestId
+      ) {
+        return;
+      }
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolve(true);
+      }
+    };
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolve(false);
+      }
+    }, timeoutMs);
+
+    ch.addEventListener("message", onAck);
+    const msg: ResourceRevealSyncMessage = {
+      ...payload,
+      type: "reveal_resource",
+      requestId,
+      senderId: SENDER_ID,
+    };
+    try {
+      ch.postMessage(msg);
+    } catch {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolve(false);
+      }
+    }
+  });
+}
+
+export function subscribeResourceReveal(
+  projectId: string | (() => string | null),
+  onReveal: (msg: ResourceRevealSyncMessage) => void,
+): () => void {
+  const ch = getChannel();
+  if (!ch) return () => {};
+  const listener = (ev: MessageEvent) => {
+    const data = ev.data as Partial<ResourceRevealSyncMessage> | null;
+    if (!data || data.senderId === SENDER_ID || data.type !== "reveal_resource") return;
+    const expected = typeof projectId === "function" ? projectId() : projectId;
+    if (!expected || data.projectId !== expected || typeof data.path !== "string") return;
+    onReveal(data as ResourceRevealSyncMessage);
+    if (typeof data.requestId === "string") {
+      const ack: ResourceRevealAckMessage = {
+        type: "reveal_resource_ack",
+        projectId: expected,
+        requestId: data.requestId,
+        senderId: SENDER_ID,
+      };
+      try {
+        ch.postMessage(ack);
+      } catch {
+        // ignore
+      }
     }
   };
   ch.addEventListener("message", listener);

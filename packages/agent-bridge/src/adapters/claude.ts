@@ -1,4 +1,11 @@
-import type { AgentStatusInfo, TurnUsage } from "@cut/shared";
+import {
+  getSessionScope,
+  isReadOnlyAppTool,
+  isReadOnlyLibraryTool,
+  type AgentStatusInfo,
+  type TurnUsage,
+} from "@cut/shared";
+import { evaluateAgentToolBoundary, sanitizeSpawnEnv } from "../appSecurity.js";
 import { probeClaudeStatus, resolveBinaryPath } from "../probe.js";
 import type {
   AgentExecutionContext,
@@ -16,10 +23,22 @@ const AUTO_ALLOWED_TOOLS = [
   "Grep",
   "LS",
   "mcp__cut_studio__*",
+  "mcp__cut_app__*",
+  "mcp__cut_library__*",
   "Bash(npx hyperframes:*)",
   "Bash(node:*)",
   "Bash(bun:*)",
   "Bash(ls:*)",
+].join(",");
+
+const AUTO_ALLOWED_TOOLS_APP = [
+  "Read(notes/**)",
+  "Read(AGENTS.md)",
+  "Read(CLAUDE.md)",
+  "Edit(notes/**)",
+  "Write(notes/**)",
+  "mcp__cut_app__*",
+  "mcp__cut_library__*",
 ].join(",");
 
 const CLAUDE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -87,10 +106,14 @@ export function buildClaudeArgs(ctx: AgentExecutionContext): string[] {
     args.push("--model", ctx.session.model);
   }
 
-  if (ctx.session.permissionMode === "full_access") {
+  const scope = getSessionScope(ctx.session);
+  if (ctx.session.permissionMode === "full_access" && scope !== "app") {
     args.push("--dangerously-skip-permissions");
-  } else if (ctx.session.permissionMode === "auto") {
-    args.push("--allowedTools", AUTO_ALLOWED_TOOLS);
+  } else if (ctx.session.permissionMode === "auto" || (ctx.session.permissionMode === "full_access" && scope === "app")) {
+    args.push("--allowedTools", scope === "app" ? AUTO_ALLOWED_TOOLS_APP : AUTO_ALLOWED_TOOLS);
+    if (scope === "app") {
+      args.push("--permission-prompt-tool", "stdio");
+    }
   } else if (ctx.session.permissionMode === "ask") {
     args.push("--permission-prompt-tool", "stdio");
   }
@@ -170,7 +193,7 @@ export class ClaudeAdapter implements CodingAgentAdapter {
       env: {
         ...process.env,
         ...(ctx.envOverrides ?? {}),
-        ...(ctx.mcpEnv ?? {}),
+        ...sanitizeSpawnEnv(ctx.mcpEnv),
       },
     });
 
@@ -286,6 +309,46 @@ export class ClaudeAdapter implements CodingAgentAdapter {
         if (request.subtype === "can_use_tool") {
           const toolName = typeof request.tool_name === "string" ? request.tool_name : "tool";
           const input = isRecord(request.input) ? request.input : {};
+          const boundary = evaluateAgentToolBoundary({
+            session: ctx.session,
+            workspaceDir: ctx.projectDir,
+            toolName,
+            args: input,
+            filePath: typeof input.file_path === "string" ? input.file_path : undefined,
+            command: typeof input.command === "string" ? input.command : undefined,
+          });
+          if (!boundary.allowed) {
+            writeStdinJson({
+              type: "control_response",
+              response: {
+                subtype: "success",
+                request_id: reqId,
+                response: { behavior: "deny", message: boundary.reason },
+              },
+            });
+            return;
+          }
+          const bareMcpName = toolName.replace(/^mcp__cut_(?:app|library)__/i, "");
+          const isSafeAppReadOrSearch =
+            getSessionScope(ctx.session) === "app" &&
+            (ctx.session.permissionMode === "auto" ||
+              ctx.session.permissionMode === "full_access") &&
+            /^(?:Read|Glob|Grep|LS)$/i.test(toolName);
+          if (
+            isReadOnlyAppTool(bareMcpName) ||
+            isReadOnlyLibraryTool(bareMcpName) ||
+            isSafeAppReadOrSearch
+          ) {
+            writeStdinJson({
+              type: "control_response",
+              response: {
+                subtype: "success",
+                request_id: reqId,
+                response: { behavior: "allow", updatedInput: input },
+              },
+            });
+            return;
+          }
           const task = (async () => {
             try {
               const decision = await ctx.requestPermission({

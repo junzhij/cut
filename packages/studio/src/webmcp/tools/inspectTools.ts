@@ -31,6 +31,10 @@ export interface InspectToolDeps extends SelectionToolDeps {
     multipleTimelines: boolean;
     unsupportedTimelinePattern: boolean;
   };
+  /** Optional fetcher to read GSAP animations for ANY handle, even when not currently selected. */
+  getGsapAnimationsForSelection?: (
+    selection: DomEditSelection,
+  ) => readonly GsapAnimation[] | Promise<readonly GsapAnimation[]>;
 }
 
 interface InspectAnimation {
@@ -100,10 +104,13 @@ function describeAnimation(animation: GsapAnimation): InspectAnimation {
 }
 
 function getAnimationEditingBlock(
+  canReadAnyHandleAnimations: boolean,
   isCurrentSelection: boolean,
   diagnostics: ReturnType<InspectToolDeps["getGsapDiagnostics"]>,
 ): string | null {
-  if (!isCurrentSelection) return "animations are only readable for the current selection";
+  if (!isCurrentSelection && !canReadAnyHandleAnimations) {
+    return "animations are only readable for the current selection";
+  }
   if (diagnostics.multipleTimelines) return "this composition has multiple GSAP timelines";
   if (diagnostics.unsupportedTimelinePattern) {
     return "this composition's timeline pattern is not editable by Studio";
@@ -111,21 +118,33 @@ function getAnimationEditingBlock(
   return null;
 }
 
-function describe(
+async function describe(
   selection: DomEditSelection,
   deps: InspectToolDeps,
   isCurrentSelection: boolean,
   resolvedHandle?: string,
-): ToolResult<StudioInspectResult> {
+): Promise<ToolResult<StudioInspectResult>> {
   const { capabilities } = selection;
   const gsap = deps.getGsapDiagnostics();
 
-  // Only the CURRENT selection's animations are parsed by Studio. Reporting
-  // them for some other element would be reporting the wrong element's motion,
-  // which is worse than reporting none.
-  const animations = isCurrentSelection ? gsap.animations.map(describeAnimation) : [];
+  const canReadAnyHandleAnimations = typeof deps.getGsapAnimationsForSelection === "function";
+  let rawAnimations: readonly GsapAnimation[] = [];
+  if (isCurrentSelection) {
+    rawAnimations = gsap.animations;
+  } else if (deps.getGsapAnimationsForSelection) {
+    try {
+      rawAnimations = await deps.getGsapAnimationsForSelection(selection);
+    } catch {
+      rawAnimations = [];
+    }
+  }
+  const animations = rawAnimations.map(describeAnimation);
 
-  const animationEditingBlocked = getAnimationEditingBlock(isCurrentSelection, gsap);
+  const animationEditingBlocked = getAnimationEditingBlock(
+    canReadAnyHandleAnimations,
+    isCurrentSelection,
+    gsap,
+  );
 
   return toolOk<StudioInspectResult>({
     handle:
@@ -182,7 +201,7 @@ export async function studioInspect(
         "Pass a handle from studio_look, or call studio_select first.",
       );
     }
-    return describe(current, deps, true);
+    return await describe(current, deps, true);
   }
   if (!elementHandleMatchesProject(input.handle, deps.getProjectId())) {
     return toolFailure(
@@ -218,7 +237,7 @@ export async function studioInspect(
     );
   }
 
-  return describe(
+  return await describe(
     resolved.selection,
     deps,
     current?.element === resolved.selection.element,

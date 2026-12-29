@@ -37,6 +37,11 @@ export function shouldIgnorePlaybackShortcutEvent(
   },
 ): boolean {
   if (shouldIgnorePlaybackShortcutTarget(event.target) && !playsFromPointerClip(event)) return true;
+  // Focusable WAI-ARIA window splitters (role="separator" tabindex="0") own arrow keys.
+  const targetEl = event.target as { closest?: (selector: string) => unknown } | null;
+  if (typeof targetEl?.closest === "function" && targetEl.closest('[role="separator"][tabindex]')) {
+    return true;
+  }
   if (isModalDialogOpen()) return true;
   return (
     FRAME_STEP_ACTIONS.some((action) => matchesKey(event, action)) &&

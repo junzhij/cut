@@ -222,6 +222,8 @@ export interface StudioApiOptions extends CaptureSandboxOption {
   subCompositionDeadlineMs?: number;
   sandboxDirectOpens?: boolean;
   refuseOtherSitesPlainFileLoads?: boolean;
+  /** Optional hook exposing synchronous per-project frame token minting to server-side capture pools. */
+  onFrameTokensReady?: (tokenFor: (projectId: string) => string) => void;
 }
 
 export function createStudioApi(adapter: StudioApiAdapter, options: StudioApiOptions = {}): Hono {
@@ -231,6 +233,7 @@ export function createStudioApi(adapter: StudioApiAdapter, options: StudioApiOpt
   const sandboxThumbnailCaptures = options.sandboxThumbnailCaptures ?? false;
   const sandboxDirectOpens = options.sandboxDirectOpens ?? false;
   const frameTokens = createFrameTokens();
+  options.onFrameTokensReady?.(frameTokens.tokenFor);
   const resolveProjectId = (id: string) =>
     Promise.resolve()
       .then(() => adapter.resolveProject(id))

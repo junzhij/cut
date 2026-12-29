@@ -4,28 +4,55 @@ import type {
   AgentStreamEvent,
   AgentTurn,
   AnnotationUploadResponse,
+  AppMcpSnippetResponse,
+  AppTurnActionSummary,
   AuthStatusResponse,
   BrandKitAsset,
   BrandKitDocument,
+  BrandKitPreset,
   ChatSession,
   ContextMention,
+  CreateGlobalBrandKitRequest,
   CreateProjectRequest,
   FsBrowseResponse,
+  GlobalBrandKitRecord,
   ImportProjectRequest,
   ImportTranscriptRequest,
+  LibraryAssetKind,
+  LibraryAuditReport,
+  LibraryBatchOrganizePatch,
+  LibraryBatchOrganizeResult,
+  LibraryFolderRecord,
+  LibraryFoldersResponse,
+  LibraryImportMode,
+  LibraryImportResult,
+  LibraryImportTarget,
+  LibraryItemRecord,
+  LibraryRescanResult,
+  LibraryRootRecord,
+  LibrarySearchQuery,
+  LibrarySearchResponse,
   LoginResponse,
   McpBridgeStatus,
+  MountProjectBrandKitRequest,
   PatchTranscriptRequest,
   PendingEditKind,
   PendingVideoEdit,
   PermissionDecision,
   PermissionRequestPayload,
+  ProjectBrandKitResponse,
   ProjectMediaAsset,
   ProjectRecord,
+  ProjectReferenceRecord,
+  ProjectReferencesResponse,
+  ProjectResourcesResponse,
   ProjectTranscriptResponse,
+  PushProjectBrandKitRequest,
   QueuedTurnItem,
   ReferenceAnalysisResponse,
+  ReferenceQuotaStatus,
   ReferenceUploadResponse,
+  ResourceMediaMeta,
   SendMessageRequest,
   SettingsResponse,
   SkillDetail,
@@ -33,6 +60,7 @@ import type {
   SkillLintReport,
   TranscribeMediaRequest,
   UpdateBrandKitRequest,
+  UpdateGlobalBrandKitRequest,
   UpdateProjectRequest,
   UpdateSettingsRequest,
   UpsertSkillRequest,
@@ -264,6 +292,25 @@ export const api = {
     return requestJson<{ agents: AgentStatusInfo[] }>(`/api/agents/status${qs}`);
   },
 
+  listAppSessions(ensureDefault = true): Promise<{ sessions: ChatSession[] }> {
+    const qs = ensureDefault ? "" : "?ensureDefault=0";
+    return requestJson<{ sessions: ChatSession[] }>(`/api/cut/app/sessions${qs}`);
+  },
+
+  createAppSession(body?: {
+    title?: string;
+    agentId?: AgentProviderId;
+    model?: string;
+    permissionMode?: ChatSession["permissionMode"];
+    thinkingEffort?: ChatSession["thinkingEffort"];
+    activeSkills?: string[];
+  }): Promise<{ session: ChatSession }> {
+    return requestJson<{ session: ChatSession }>("/api/cut/app/sessions", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    });
+  },
+
   listProjectSessions(projectId: string): Promise<{ sessions: ChatSession[] }> {
     return requestJson<{ sessions: ChatSession[] }>(
       `/api/projects/${encodeURIComponent(projectId)}/sessions`,
@@ -351,7 +398,14 @@ export const api = {
   undoTurn(
     sessionId: string,
     turnId: string,
-  ): Promise<{ ok: boolean; rolledBackTurnIds?: string[]; turns?: AgentTurn[] }> {
+  ): Promise<{
+    ok: boolean;
+    rolledBackTurnIds?: string[];
+    restoredCount?: number;
+    preservedNonReversibleCount?: number;
+    summary?: AppTurnActionSummary;
+    turns?: AgentTurn[];
+  }> {
     return requestJson(
       `/api/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/undo`,
       { method: "POST" },
@@ -517,17 +571,120 @@ export const api = {
     return `/api/cut/projects/${encodeURIComponent(projectId)}/transcript/export?format=${format}&excludeCut=${excludeCut}`;
   },
 
-  getBrandKit(projectId: string): Promise<{ brandKit: BrandKitDocument }> {
-    return requestJson<{ brandKit: BrandKitDocument }>(
+  // ── Global Brand Kit Library (~/.cut/brand-kits/) ───────────────────────
+  listGlobalBrandKits(): Promise<{
+    brandKits: GlobalBrandKitRecord[];
+    presets: readonly BrandKitPreset[];
+  }> {
+    return requestJson<{
+      brandKits: GlobalBrandKitRecord[];
+      presets: readonly BrandKitPreset[];
+    }>("/api/brand-kits");
+  },
+
+  getGlobalBrandKit(kitId: string): Promise<{ brandKit: GlobalBrandKitRecord }> {
+    return requestJson<{ brandKit: GlobalBrandKitRecord }>(
+      `/api/brand-kits/${encodeURIComponent(kitId)}`,
+    );
+  },
+
+  createGlobalBrandKit(
+    body: CreateGlobalBrandKitRequest,
+  ): Promise<{ brandKit: GlobalBrandKitRecord }> {
+    return requestJson<{ brandKit: GlobalBrandKitRecord }>("/api/brand-kits", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateGlobalBrandKit(
+    kitId: string,
+    body: UpdateGlobalBrandKitRequest,
+  ): Promise<{ brandKit: GlobalBrandKitRecord }> {
+    return requestJson<{ brandKit: GlobalBrandKitRecord }>(
+      `/api/brand-kits/${encodeURIComponent(kitId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  deleteGlobalBrandKit(kitId: string): Promise<{ ok: boolean }> {
+    return requestJson<{ ok: boolean }>(`/api/brand-kits/${encodeURIComponent(kitId)}`, {
+      method: "DELETE",
+    });
+  },
+
+  async uploadGlobalBrandAsset(
+    kitId: string,
+    file: File,
+    role: "logo" | "font" | "media",
+  ): Promise<{ asset: BrandKitAsset; brandKit: GlobalBrandKitRecord }> {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("role", role);
+    return requestJson<{ asset: BrandKitAsset; brandKit: GlobalBrandKitRecord }>(
+      `/api/brand-kits/${encodeURIComponent(kitId)}/assets`,
+      { method: "POST", body: form },
+    );
+  },
+
+  deleteGlobalBrandAsset(
+    kitId: string,
+    filename: string,
+  ): Promise<{ ok: boolean; brandKit: GlobalBrandKitRecord }> {
+    return requestJson<{ ok: boolean; brandKit: GlobalBrandKitRecord }>(
+      `/api/brand-kits/${encodeURIComponent(kitId)}/assets/${encodeURIComponent(filename)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  // ── Project Brand Kit Binding, Materialization & Sync ───────────────────
+  getBrandKit(projectId: string): Promise<ProjectBrandKitResponse> {
+    return requestJson<ProjectBrandKitResponse>(
       `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit`,
+    );
+  },
+
+  mountBrandKit(
+    projectId: string,
+    body: MountProjectBrandKitRequest,
+  ): Promise<ProjectBrandKitResponse> {
+    return requestJson<ProjectBrandKitResponse>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit/mount`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  pullBrandKit(projectId: string): Promise<ProjectBrandKitResponse> {
+    return requestJson<ProjectBrandKitResponse>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit/pull`,
+      { method: "POST" },
+    );
+  },
+
+  pushBrandKit(
+    projectId: string,
+    body: PushProjectBrandKitRequest,
+  ): Promise<ProjectBrandKitResponse & { savedGlobalKit: GlobalBrandKitRecord }> {
+    return requestJson<ProjectBrandKitResponse & { savedGlobalKit: GlobalBrandKitRecord }>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit/push`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
     );
   },
 
   saveBrandKit(
     projectId: string,
     body: UpdateBrandKitRequest,
-  ): Promise<{ brandKit: BrandKitDocument }> {
-    return requestJson<{ brandKit: BrandKitDocument }>(
+  ): Promise<ProjectBrandKitResponse> {
+    return requestJson<ProjectBrandKitResponse>(
       `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit`,
       {
         method: "PUT",
@@ -536,17 +693,53 @@ export const api = {
     );
   },
 
+  detachBrandKit(
+    projectId: string,
+  ): Promise<ProjectBrandKitResponse & { ok: boolean }> {
+    return requestJson<ProjectBrandKitResponse & { ok: boolean }>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit`,
+      { method: "DELETE" },
+    );
+  },
+
+  restoreBrandKit(
+    projectId: string,
+    snapshotOid: string,
+  ): Promise<ProjectBrandKitResponse> {
+    return requestJson<ProjectBrandKitResponse>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit/restore`,
+      {
+        method: "POST",
+        body: JSON.stringify({ snapshotOid }),
+      },
+    );
+  },
+
   async uploadBrandAsset(
     projectId: string,
     file: File,
     role: "logo" | "font" | "media",
-  ): Promise<{ asset: BrandKitAsset; brandKit: BrandKitDocument }> {
+  ): Promise<{ asset: BrandKitAsset; brandKit: BrandKitDocument; state: ProjectBrandKitResponse }> {
     const form = new FormData();
     form.append("file", file);
     form.append("role", role);
-    return requestJson<{ asset: BrandKitAsset; brandKit: BrandKitDocument }>(
+    return requestJson<{
+      asset: BrandKitAsset;
+      brandKit: BrandKitDocument;
+      state: ProjectBrandKitResponse;
+    }>(
       `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit/assets`,
       { method: "POST", body: form },
+    );
+  },
+
+  deleteBrandAsset(
+    projectId: string,
+    filename: string,
+  ): Promise<ProjectBrandKitResponse & { ok: boolean }> {
+    return requestJson<ProjectBrandKitResponse & { ok: boolean }>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/brand-kit/assets/${encodeURIComponent(filename)}`,
+      { method: "DELETE" },
     );
   },
 
@@ -561,5 +754,366 @@ export const api = {
       `/api/cut/projects/${encodeURIComponent(projectId)}/reference/analyze`,
       { method: "POST" },
     );
+  },
+
+  // ── Project-Level Resources Index & Multi-Reference Videos ──
+
+  async getProjectResources(
+    projectId: string,
+    etag?: string | null,
+  ): Promise<{ notModified: true } | { notModified: false; data: ProjectResourcesResponse }> {
+    const headers = new Headers();
+    if (etag) headers.set("If-None-Match", `"${etag}"`);
+    const res = await fetch(`/api/cut/projects/${encodeURIComponent(projectId)}/resources`, {
+      credentials: "same-origin",
+      headers,
+    });
+    if (res.status === 304) return { notModified: true };
+    if (!res.ok) {
+      throw new ApiError(res.status, `Failed to load project resources (${res.status})`);
+    }
+    const data = (await res.json()) as ProjectResourcesResponse;
+    return { notModified: false, data };
+  },
+
+  probeProjectResources(
+    projectId: string,
+    paths: string[],
+  ): Promise<{ probed: Record<string, ResourceMediaMeta> }> {
+    return requestJson<{ probed: Record<string, ResourceMediaMeta> }>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/resources/probe`,
+      { method: "POST", body: JSON.stringify({ paths }) },
+    );
+  },
+
+  getProjectReferences(projectId: string): Promise<ProjectReferencesResponse> {
+    return requestJson<ProjectReferencesResponse>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/references`,
+    );
+  },
+
+  uploadProjectReferences(
+    projectId: string,
+    files: File[],
+    opts?: { roleTag?: string; notes?: string },
+  ): Promise<{
+    references: ProjectReferenceRecord[];
+    added: ProjectReferenceRecord[];
+    skipped: Array<{ filename: string; reason: string }>;
+    quota: ReferenceQuotaStatus;
+    projectWritable: boolean;
+    storageMode: "project" | "cut_home_fallback";
+  }> {
+    const form = new FormData();
+    for (const file of files) {
+      form.append("files", file);
+    }
+    if (opts?.roleTag) form.append("roleTag", opts.roleTag);
+    if (opts?.notes) form.append("notes", opts.notes);
+    return requestJson(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/references`,
+      { method: "POST", body: form },
+    );
+  },
+
+  linkProjectAssetsAsReferences(
+    projectId: string,
+    paths: string[],
+    opts?: { roleTag?: string; notes?: string },
+  ): Promise<{
+    references: ProjectReferenceRecord[];
+    added: ProjectReferenceRecord[];
+    skipped: Array<{ path: string; reason: string }>;
+  }> {
+    return requestJson(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/references/link`,
+      { method: "POST", body: JSON.stringify({ paths, ...opts }) },
+    );
+  },
+
+  reorderProjectReferences(
+    projectId: string,
+    orderedIds: string[],
+  ): Promise<ProjectReferencesResponse> {
+    return requestJson<ProjectReferencesResponse>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/references/reorder`,
+      { method: "PATCH", body: JSON.stringify({ orderedIds }) },
+    );
+  },
+
+  updateProjectReference(
+    projectId: string,
+    refId: string,
+    body: {
+      label?: string;
+      roleTag?: string;
+      notes?: string;
+      syncOffsetSec?: number;
+      relinkPath?: string;
+    },
+  ): Promise<{ reference: ProjectReferenceRecord }> {
+    return requestJson<{ reference: ProjectReferenceRecord }>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/references/${encodeURIComponent(refId)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    );
+  },
+
+  analyzeProjectReference(
+    projectId: string,
+    refId: string,
+  ): Promise<{ reference: ProjectReferenceRecord }> {
+    return requestJson<{ reference: ProjectReferenceRecord }>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/references/${encodeURIComponent(refId)}/analyze`,
+      { method: "POST" },
+    );
+  },
+
+  deleteProjectReference(
+    projectId: string,
+    refId: string,
+  ): Promise<ProjectReferencesResponse & { ok: true }> {
+    return requestJson<ProjectReferencesResponse & { ok: true }>(
+      `/api/cut/projects/${encodeURIComponent(projectId)}/references/${encodeURIComponent(refId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  // ── Global Library API ──
+
+  listLibraryRoots(): Promise<{ roots: LibraryRootRecord[] }> {
+    return requestJson<{ roots: LibraryRootRecord[] }>("/api/cut/library/roots");
+  },
+
+  mountLibraryRoot(body: {
+    dir: string;
+    name?: string;
+    description?: string;
+  }): Promise<{ root: LibraryRootRecord; scan: LibraryRescanResult }> {
+    return requestJson<{ root: LibraryRootRecord; scan: LibraryRescanResult }>(
+      "/api/cut/library/roots/mount",
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  },
+
+  updateLibraryRoot(
+    rootId: string,
+    body: { name?: string; description?: string },
+  ): Promise<{ root: LibraryRootRecord }> {
+    return requestJson<{ root: LibraryRootRecord }>(
+      `/api/cut/library/roots/${encodeURIComponent(rootId)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    );
+  },
+
+  rescanLibraryRoot(rootId: string): Promise<{ scan: LibraryRescanResult; root: LibraryRootRecord }> {
+    return requestJson<{ scan: LibraryRescanResult; root: LibraryRootRecord }>(
+      `/api/cut/library/roots/${encodeURIComponent(rootId)}/rescan`,
+      { method: "POST" },
+    );
+  },
+
+  unmountLibraryRoot(rootId: string): Promise<{ ok: true; rootId: string }> {
+    return requestJson<{ ok: true; rootId: string }>(
+      `/api/cut/library/roots/${encodeURIComponent(rootId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  listLibraryFolders(params?: {
+    rootId?: string;
+    parentId?: string;
+    includeEmpty?: boolean;
+  }): Promise<LibraryFoldersResponse> {
+    const qs = new URLSearchParams();
+    if (params?.rootId) qs.set("rootId", params.rootId);
+    if (params?.parentId !== undefined) qs.set("parentId", params.parentId);
+    if (params?.includeEmpty === false) qs.set("includeEmpty", "false");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<LibraryFoldersResponse>(`/api/cut/library/folders${suffix}`);
+  },
+
+  createLibraryFolder(body: {
+    rootId?: string;
+    parentId?: string | null;
+    name: string;
+    description?: string;
+    notes?: string;
+    color?: string | null;
+  }): Promise<{ folder: LibraryFolderRecord }> {
+    return requestJson<{ folder: LibraryFolderRecord }>("/api/cut/library/folders", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateLibraryFolder(
+    folderId: string,
+    body: {
+      name?: string;
+      parentId?: string | null;
+      description?: string;
+      notes?: string;
+      color?: string | null;
+    },
+  ): Promise<{ folder: LibraryFolderRecord }> {
+    return requestJson<{ folder: LibraryFolderRecord }>(
+      `/api/cut/library/folders/${encodeURIComponent(folderId)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    );
+  },
+
+  deleteLibraryFolder(folderId: string): Promise<{ ok: true; deletedItemCount: number }> {
+    return requestJson<{ ok: true; deletedItemCount: number }>(
+      `/api/cut/library/folders/${encodeURIComponent(folderId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  searchLibraryItems(query: LibrarySearchQuery = {}): Promise<LibrarySearchResponse> {
+    const qs = new URLSearchParams();
+    if (query.query) qs.set("query", query.query);
+    if (query.rootId) qs.set("rootId", query.rootId);
+    if (query.folderId !== undefined) {
+      qs.set("folderId", query.folderId === null ? "__root__" : query.folderId);
+    }
+    if (query.recursive === false) qs.set("recursive", "false");
+    if (query.kind && query.kind !== "all") qs.set("kind", query.kind);
+    if (query.tags && query.tags.length > 0) qs.set("tags", query.tags.join(","));
+    if (typeof query.minDuration === "number") qs.set("minDuration", String(query.minDuration));
+    if (typeof query.maxDuration === "number") qs.set("maxDuration", String(query.maxDuration));
+    if (query.aspectRatio) qs.set("aspectRatio", query.aspectRatio);
+    if (query.status && query.status !== "all") qs.set("status", query.status);
+    if (query.sortBy) qs.set("sortBy", query.sortBy);
+    if (query.sortDir) qs.set("sortDir", query.sortDir);
+    if (typeof query.limit === "number") qs.set("limit", String(query.limit));
+    if (typeof query.offset === "number") qs.set("offset", String(query.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<LibrarySearchResponse>(`/api/cut/library/items${suffix}`);
+  },
+
+  uploadLibraryFiles(input: {
+    files: File[];
+    folderId?: string | null;
+    description?: string;
+    tags?: string[];
+    kind?: LibraryAssetKind;
+  }): Promise<{ items: LibraryItemRecord[]; skipped: Array<{ filename: string; reason: string }> }> {
+    const form = new FormData();
+    for (const file of input.files) {
+      form.append("files", file);
+    }
+    if (input.folderId) form.append("folderId", input.folderId);
+    if (input.description) form.append("description", input.description);
+    if (input.tags && input.tags.length > 0) form.append("tags", JSON.stringify(input.tags));
+    if (input.kind) form.append("kind", input.kind);
+    return requestJson<{ items: LibraryItemRecord[]; skipped: Array<{ filename: string; reason: string }> }>(
+      "/api/cut/library/items/upload",
+      { method: "POST", body: form },
+    );
+  },
+
+  getLibraryItem(itemId: string): Promise<{ item: LibraryItemRecord }> {
+    return requestJson<{ item: LibraryItemRecord }>(
+      `/api/cut/library/items/${encodeURIComponent(itemId)}`,
+    );
+  },
+
+  updateLibraryItem(
+    itemId: string,
+    body: {
+      title?: string;
+      description?: string;
+      tags?: string[];
+      addTags?: string[];
+      removeTags?: string[];
+      notes?: string;
+      defaultRoleTag?: string;
+      kind?: LibraryAssetKind;
+      folderId?: string | null;
+    },
+  ): Promise<{ item: LibraryItemRecord }> {
+    return requestJson<{ item: LibraryItemRecord }>(
+      `/api/cut/library/items/${encodeURIComponent(itemId)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    );
+  },
+
+  deleteLibraryItem(itemId: string): Promise<{ ok: true; itemId: string }> {
+    return requestJson<{ ok: true; itemId: string }>(
+      `/api/cut/library/items/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  importLibraryItemToProject(
+    itemId: string,
+    body: {
+      projectId: string;
+      target?: LibraryImportTarget;
+      destSubdir?: string;
+      filename?: string;
+      importMode?: LibraryImportMode;
+      roleTag?: string;
+      notes?: string;
+    },
+  ): Promise<LibraryImportResult> {
+    return requestJson<LibraryImportResult>(
+      `/api/cut/library/items/${encodeURIComponent(itemId)}/import`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  },
+
+  saveProjectFileToLibrary(body: {
+    projectId: string;
+    projectPath: string;
+    folderId?: string | null;
+    title?: string;
+    description?: string;
+    tags?: string[];
+    notes?: string;
+    kind?: LibraryAssetKind;
+  }): Promise<{ item: LibraryItemRecord }> {
+    return requestJson<{ item: LibraryItemRecord }>("/api/cut/library/save-from-project", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  auditLibrary(params?: { rootId?: string; sampleLimit?: number }): Promise<LibraryAuditReport> {
+    const qs = new URLSearchParams();
+    if (params?.rootId) qs.set("rootId", params.rootId);
+    if (typeof params?.sampleLimit === "number") qs.set("sampleLimit", String(params.sampleLimit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<LibraryAuditReport>(`/api/cut/library/audit${suffix}`);
+  },
+
+  batchOrganizeLibraryItems(body: {
+    itemIds?: string[];
+    folderId?: string | null;
+    addTags?: string[];
+    removeTags?: string[];
+    setTags?: string[];
+    kind?: LibraryAssetKind;
+    defaultRoleTag?: string;
+    patches?: LibraryBatchOrganizePatch[];
+  }): Promise<LibraryBatchOrganizeResult> {
+    return requestJson<LibraryBatchOrganizeResult>("/api/cut/library/items/batch-organize", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  getLibraryMcpSnippet(): Promise<{
+    serverName: string;
+    scope: string;
+    mcpCliPath: string;
+    serverUrl: string;
+    snippet: Record<string, unknown>;
+  }> {
+    return requestJson("/api/cut/library/mcp-snippet");
+  },
+
+  getAppMcpSnippet(): Promise<AppMcpSnippetResponse> {
+    return requestJson<AppMcpSnippetResponse>("/api/cut/mcp/app-snippet");
   },
 };

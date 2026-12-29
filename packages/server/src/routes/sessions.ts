@@ -7,28 +7,36 @@ import {
   type SessionStoreAdapter,
   type SnapshotAdapter,
 } from "@cut/agent-bridge";
-import type {
-  AgentProviderId,
-  AgentStreamEvent,
-  ChatSession,
-  PendingVideoEdit,
-  PermissionDecision,
-  PermissionMode,
-  SendMessageRequest,
-  SessionClientWsMessage,
-  SessionServerWsMessage,
-  ThinkingEffort,
+import {
+  BRAND_KIT_PRESETS,
+  getSessionScope,
+  type AgentProviderId,
+  type AgentStreamEvent,
+  type ChatSession,
+  type DispatchedSubtaskTelemetry,
+  type PendingVideoEdit,
+  type PermissionDecision,
+  type PermissionMode,
+  type SendMessageRequest,
+  type SessionClientWsMessage,
+  type SessionServerWsMessage,
+  type ThinkingEffort,
 } from "@cut/shared";
 import type { ServerWebSocket } from "bun";
 import { Hono } from "hono";
+import { existsSync } from "node:fs";
 import type { CutServerContext, CutWsData, CutWsRouteHandler } from "../app.js";
+import { ensureAppAgentWorkspace } from "../mcp/appAgentWorkspace.js";
+import type { AppMcpHandlers } from "../mcp/appMcpHandlers.js";
+import type { AppUndoJournalService } from "../mcp/appUndoJournal.js";
 import type { HeadlessStudioExecutor } from "../mcp/headlessStudioExecutor.js";
 import type { McpRouter } from "../mcp/mcpRouter.js";
+import { getBoundProjectBrandKitPointer, getProjectReferenceSummariesReadOnly } from "../media/index.js";
 
 interface SessionSubscriber {
   ws: ServerWebSocket<CutWsData>;
   sessionId: string;
-  projectId: string;
+  projectId: string | null;
   buffering: boolean;
   buffer: AgentStreamEvent[];
 }
@@ -37,13 +45,61 @@ export interface SessionRoutesDeps {
   ctx: CutServerContext;
   mcpRouter: McpRouter;
   headlessExecutor: HeadlessStudioExecutor;
+  appUndoJournal?: AppUndoJournalService;
   orchestratorOptions?: Partial<AgentOrchestratorOptions>;
+}
+
+export interface SessionDispatchTaskInput {
+  projectId: string;
+  prompt: string;
+  sessionId?: string;
+  title?: string;
+  agentId?: AgentProviderId;
+  model?: string;
+  permissionMode?: PermissionMode;
+  thinkingEffort?: ThinkingEffort;
+  activeSkills?: string[];
+  mode?: "enqueue" | "steer";
+  callerSessionId?: string;
+  callerTurnId?: string;
+  dispatchDepth?: number;
+}
+
+export interface SessionTurnOverview {
+  id: string;
+  status: string;
+  prompt: string;
+  assistantText?: string;
+  toolSummary?: string[];
+  diffSummary?: unknown;
+  usage?: unknown;
+  error: string | null;
+  createdAt: number;
+  completedAt?: number | null;
 }
 
 export interface SessionController {
   app: Hono;
   wsHandler: CutWsRouteHandler;
   getOrchestrator: () => AgentOrchestrator;
+  setAppMcpHandlers: (handlers: AppMcpHandlers | null) => void;
+  listAppSessions: () => Promise<ChatSession[]>;
+  listProjectSessions: (projectId: string) => Promise<ChatSession[]>;
+  getSessionDetail: (
+    sessionId: string,
+    opts?: { includeTurns?: boolean; turnLimit?: number },
+  ) => Promise<{
+    session: ChatSession;
+    queue: unknown[];
+    pendingPermissions: unknown[];
+    turns?: SessionTurnOverview[];
+  } | null>;
+  dispatchTask: (input: SessionDispatchTaskInput) => Promise<{
+    session: ChatSession;
+    action: "started" | "steered" | "queued";
+    turnId?: string;
+    queuedItem?: unknown;
+  }>;
   shutdown: () => Promise<void>;
 }
 
@@ -55,16 +111,52 @@ function sendWsMessage(ws: ServerWebSocket<CutWsData>, msg: SessionServerWsMessa
   }
 }
 
+function unwrapCleanToolName(rawName: string, rawArgs?: unknown): string {
+  let name = rawName.trim() || "tool";
+  if (
+    /^call_mcp_tool$/i.test(name) &&
+    rawArgs &&
+    typeof rawArgs === "object" &&
+    !Array.isArray(rawArgs)
+  ) {
+    const rec = rawArgs as Record<string, unknown>;
+    const inner =
+      typeof rec.ToolName === "string"
+        ? rec.ToolName
+        : typeof rec.toolName === "string"
+          ? rec.toolName
+          : null;
+    if (inner && inner.trim()) name = inner.trim();
+  }
+  const prefixed =
+    /^(?:mcp__cut_(?:studio|app|library)__|cut_(?:studio|app|library)[:/.])((?:studio|library|brand|project)_[a-z0-9_]+)$/i.exec(
+      name,
+    );
+  return prefixed?.[1] ?? name;
+}
+
+interface DispatchedSubtaskLink {
+  telemetry: DispatchedSubtaskTelemetry;
+  expectedPrompt: string;
+  thinkingBuf: string;
+  textBuf: string;
+  lastDeltaEmitAt: number;
+  deltaTimer: ReturnType<typeof setTimeout> | null;
+}
+
 export function createSessionController(deps: SessionRoutesDeps): SessionController {
-  const { ctx, mcpRouter, headlessExecutor } = deps;
+  const { ctx, mcpRouter, headlessExecutor, appUndoJournal } = deps;
   const { db, projectsRepo, sessionsRepo, pendingEditsRepo, shadowGit, skillsService, tokenStore } =
     ctx;
 
+  let appMcpHandlersRef: AppMcpHandlers | null = null;
   const subscribersBySession = new Map<string, Set<SessionSubscriber>>();
   const touchedSessionIds = new Set<string>();
+  const dispatchedByChildTurnId = new Map<string, DispatchedSubtaskLink>();
+  const pendingDispatchedByChildSession = new Map<string, DispatchedSubtaskLink[]>();
   let shuttingDown = false;
 
-  const broadcastEvent = (event: AgentStreamEvent) => {
+  const broadcastEventRaw = (event: AgentStreamEvent) => {
     const subs = subscribersBySession.get(event.sessionId);
     if (!subs || subs.size === 0) return;
     for (const sub of subs) {
@@ -74,6 +166,193 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
         sendWsMessage(sub.ws, { type: "event", event });
       }
     }
+  };
+
+  const emitSubtaskTelemetry = (link: DispatchedSubtaskLink, immediate: boolean) => {
+    if (shuttingDown) {
+      if (link.deltaTimer) {
+        clearTimeout(link.deltaTimer);
+        link.deltaTimer = null;
+      }
+      return;
+    }
+    if (!immediate) {
+      if (link.deltaTimer) return;
+      const elapsed = Date.now() - link.lastDeltaEmitAt;
+      const waitMs = Math.max(25, 240 - elapsed);
+      link.deltaTimer = setTimeout(() => {
+        link.deltaTimer = null;
+        emitSubtaskTelemetry(link, true);
+      }, waitMs);
+      return;
+    }
+    if (link.deltaTimer) {
+      clearTimeout(link.deltaTimer);
+      link.deltaTimer = null;
+    }
+    const parentSession = sessionsRepo.getById(link.telemetry.parentSessionId);
+    if (!parentSession) return;
+    link.lastDeltaEmitAt = Date.now();
+    link.telemetry.updatedAt = link.lastDeltaEmitAt;
+    try {
+      const ev = sessionsRepo.appendStreamEvent(
+        link.telemetry.parentSessionId,
+        link.telemetry.parentTurnId,
+        "subtask_progress",
+        { ...link.telemetry } as unknown as Record<string, unknown>,
+      );
+      broadcastEventRaw(ev);
+    } catch {
+      // ignore if parent session deleted mid-flight
+    }
+  };
+
+  const forwardChildTelemetryIfLinked = (event: AgentStreamEvent) => {
+    if (event.type === "subtask_progress") return;
+
+    let link = event.turnId ? dispatchedByChildTurnId.get(event.turnId) : undefined;
+    if (!link && event.type === "turn_started" && event.turnId) {
+      const queue = pendingDispatchedByChildSession.get(event.sessionId);
+      if (queue && queue.length > 0) {
+        const startedPrompt =
+          typeof event.payload.prompt === "string" ? event.payload.prompt.trim() : "";
+        let matchIdx = startedPrompt
+          ? queue.findIndex((item) => item.expectedPrompt === startedPrompt)
+          : -1;
+        if (matchIdx < 0 && !startedPrompt) {
+          matchIdx = 0;
+        }
+        if (matchIdx >= 0) {
+          [link] = queue.splice(matchIdx, 1);
+          if (queue.length === 0) pendingDispatchedByChildSession.delete(event.sessionId);
+          if (link) {
+            link.telemetry.childTurnId = event.turnId;
+            dispatchedByChildTurnId.set(event.turnId, link);
+          }
+        }
+      }
+    }
+    if (!link) return;
+
+    switch (event.type) {
+      case "turn_started": {
+        link.telemetry.status = "running";
+        emitSubtaskTelemetry(link, true);
+        break;
+      }
+      case "thinking_delta": {
+        const delta =
+          typeof event.payload.text === "string"
+            ? event.payload.text
+            : typeof event.payload.delta === "string"
+              ? event.payload.delta
+              : "";
+        if (delta) {
+          link.thinkingBuf = `${link.thinkingBuf}${delta}`.slice(-400);
+          link.telemetry.thinkingPreview = link.thinkingBuf.trim().slice(-140);
+          emitSubtaskTelemetry(link, false);
+        }
+        break;
+      }
+      case "text_delta": {
+        const delta =
+          typeof event.payload.text === "string"
+            ? event.payload.text
+            : typeof event.payload.delta === "string"
+              ? event.payload.delta
+              : "";
+        if (delta) {
+          link.textBuf = `${link.textBuf}${delta}`.slice(-600);
+          link.telemetry.assistantPreview = link.textBuf.trim().slice(-180);
+          emitSubtaskTelemetry(link, false);
+        }
+        break;
+      }
+      case "tool_call_start": {
+        const rawTool =
+          typeof event.payload.toolName === "string"
+            ? event.payload.toolName
+            : typeof event.payload.name === "string"
+              ? event.payload.name
+              : "tool";
+        link.telemetry.activeToolName = unwrapCleanToolName(
+          rawTool,
+          event.payload.args ?? event.payload.input,
+        );
+        link.telemetry.toolCount = (link.telemetry.toolCount ?? 0) + 1;
+        emitSubtaskTelemetry(link, true);
+        break;
+      }
+      case "tool_call_result": {
+        link.telemetry.activeToolName = null;
+        emitSubtaskTelemetry(link, false);
+        break;
+      }
+      case "permission_request": {
+        link.telemetry.status = "waiting_permission";
+        link.telemetry.pendingPermission = {
+          requestId: String(event.payload.requestId ?? ""),
+          toolName: String(event.payload.toolName ?? "tool"),
+          description: typeof event.payload.description === "string" ? event.payload.description : "",
+          riskLevel: event.payload.riskLevel === "high" ? "high" : "medium",
+        };
+        emitSubtaskTelemetry(link, true);
+        break;
+      }
+      case "permission_resolved": {
+        link.telemetry.pendingPermission = null;
+        if (link.telemetry.status === "waiting_permission") {
+          link.telemetry.status = "running";
+        }
+        emitSubtaskTelemetry(link, true);
+        break;
+      }
+      case "turn_diff": {
+        if (event.payload.diffSummary) {
+          link.telemetry.diffSummary =
+            event.payload.diffSummary as DispatchedSubtaskTelemetry["diffSummary"];
+          emitSubtaskTelemetry(link, true);
+        }
+        break;
+      }
+      case "turn_completed": {
+        link.telemetry.status = "completed";
+        link.telemetry.activeToolName = null;
+        link.telemetry.pendingPermission = null;
+        if (event.payload.diffSummary) {
+          link.telemetry.diffSummary =
+            event.payload.diffSummary as DispatchedSubtaskTelemetry["diffSummary"];
+        }
+        emitSubtaskTelemetry(link, true);
+        if (event.turnId) dispatchedByChildTurnId.delete(event.turnId);
+        break;
+      }
+      case "turn_failed": {
+        link.telemetry.status = "failed";
+        link.telemetry.activeToolName = null;
+        link.telemetry.pendingPermission = null;
+        link.telemetry.error =
+          typeof event.payload.error === "string" ? event.payload.error : "Subtask failed";
+        emitSubtaskTelemetry(link, true);
+        if (event.turnId) dispatchedByChildTurnId.delete(event.turnId);
+        break;
+      }
+      case "turn_cancelled": {
+        link.telemetry.status = "cancelled";
+        link.telemetry.activeToolName = null;
+        link.telemetry.pendingPermission = null;
+        emitSubtaskTelemetry(link, true);
+        if (event.turnId) dispatchedByChildTurnId.delete(event.turnId);
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  const broadcastEvent = (event: AgentStreamEvent) => {
+    broadcastEventRaw(event);
+    forwardChildTelemetryIfLinked(event);
   };
 
   const unsubMcpStatus = mcpRouter.onStatusChange((projectId, status) => {
@@ -127,6 +406,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
           seqEnd: patch.seqEnd ?? 0,
           postSnapshotOid: patch.postSnapshotOid,
           diffSummary: patch.diffSummary,
+          appSummary: patch.appSummary,
           usage: patch.usage,
           error: patch.error,
         });
@@ -222,6 +502,19 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
           invoke: (projectId, toolName, args, signal) =>
             mcpRouter.invoke(projectId, toolName, args, signal),
         },
+        appMcpInvoker: {
+          invoke: async (toolName, args, invCtx) => {
+            if (!appMcpHandlersRef) {
+              return { ok: false, error: "Application MCP service is not mounted" };
+            }
+            return appMcpHandlersRef.invoke(toolName, args, {
+              callerSessionId: invCtx.callerSessionId,
+              turnId: invCtx.turnId,
+              dispatchDepth: 0,
+              signal: invCtx.signal,
+            });
+          },
+        },
         getProjectContext: (projectId) => {
           const p = projectsRepo.getById(projectId);
           if (!p) return null;
@@ -229,8 +522,110 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
             projectDir: p.dir,
             playhead: headlessExecutor.getPlayhead(projectId),
             compositionPath: "index.html",
+            boundBrandKit: getBoundProjectBrandKitPointer(p.dir),
+            projectReferences: getProjectReferenceSummariesReadOnly(projectId, p.dir),
           };
         },
+        getAppContext: () => {
+          const appAgentDir = ensureAppAgentWorkspace({
+            appAgentDir: ctx.appAgentDir,
+            skillsService,
+          });
+          const allProjects = ctx.projectService.listProjects();
+          const recentProjects = allProjects.slice(0, 12).map((p) => {
+            const onDisk = existsSync(p.dir);
+            const brand = onDisk ? getBoundProjectBrandKitPointer(p.dir) : null;
+            const refs = onDisk ? getProjectReferenceSummariesReadOnly(p.id, p.dir) : [];
+            const projSessions = sessionsRepo.listByProject(p.id);
+            return {
+              id: p.id,
+              name: p.name,
+              aspectRatio: p.aspectRatio,
+              duration: p.duration,
+              source: p.source,
+              boundBrandName: brand?.name ?? null,
+              referenceCount: refs.length,
+              hasRunningSession: projSessions.some(
+                (s) => Boolean(orchestrator?.isRunning(s.id) || s.isRunning),
+              ),
+              updatedAt: p.updatedAt,
+            };
+          });
+          const brandKits = ctx.globalBrandKitService.listBrandKits().map((k) => ({
+            id: k.id,
+            name: k.name,
+            tagline: k.tagline,
+            version: k.version,
+            primaryHexes: k.colors.slice(0, 4).map((c) => c.hex),
+            displayFont: k.typography.displayFont,
+          }));
+          const roots = ctx.globalLibraryService.listRoots().map((r) => ({
+            id: r.id,
+            name: r.name,
+            kind: r.kind,
+            readOnly: r.readOnly,
+            itemCount: r.itemCount,
+          }));
+          const audit = ctx.globalLibraryService.auditLibrary({ sampleLimit: 4 });
+          return {
+            appAgentDir,
+            totalProjects: allProjects.length,
+            recentProjects,
+            brandKits,
+            library: {
+              roots,
+              totalItems: audit.totals.items,
+              totalFolders: audit.totals.folders,
+              auditGaps: {
+                uncategorized: audit.gaps.uncategorizedManagedCount,
+                missingDescription: audit.gaps.missingDescriptionCount,
+                untagged: audit.gaps.untaggedCount,
+                duplicates: audit.gaps.duplicateGroupCount,
+              },
+            },
+            resolveMentionDetail: (mention) => {
+              if (mention.kind === "project") {
+                const p = projectsRepo.getById(mention.value);
+                if (!p) return null;
+                const brand = existsSync(p.dir) ? getBoundProjectBrandKitPointer(p.dir) : null;
+                return `${p.aspectRatio} (${p.width}x${p.height} @ ${p.fps}fps, ${p.duration}s) · dir=${p.dir}${brand ? ` · boundBrand="${brand.name}"` : ""}`;
+              }
+              if (mention.kind === "library") {
+                const item = ctx.globalLibraryService.repo.getItemById(mention.value, false);
+                if (!item) return null;
+                const specs = [
+                  item.kind,
+                  item.width && item.height ? `${item.width}x${item.height}` : "",
+                  item.duration ? `${item.duration.toFixed(1)}s` : "",
+                  item.folderPath ? `folder="${item.folderPath}"` : "uncategorized",
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                return `${specs}${item.description ? ` · desc="${item.description.slice(0, 120)}"` : ""}`;
+              }
+              if (mention.kind === "library_folder") {
+                const fld = ctx.globalLibraryService.repo.getFolderById(mention.value);
+                if (!fld) return null;
+                return `path="${fld.relativePath}"${fld.description ? ` · desc="${fld.description.slice(0, 120)}"` : ""}`;
+              }
+              if (mention.kind === "brand_kit") {
+                if (mention.value.startsWith("preset:")) {
+                  const pid = mention.value.slice("preset:".length);
+                  const preset = BRAND_KIT_PRESETS.find((x) => x.id === pid);
+                  return preset
+                    ? `official preset "${preset.name}" · colors=${preset.colors.map((c) => c.hex).join(",")}`
+                    : null;
+                }
+                const kit = ctx.globalBrandKitService.getBrandKit(mention.value);
+                return kit
+                  ? `Global Brand Kit v${kit.version} · colors=${kit.colors.map((c) => `${c.role}:${c.hex}`).join(", ")} · font=${kit.typography.displayFont}`
+                  : null;
+              }
+              return null;
+            },
+          };
+        },
+        onAppTurnSettled: ({ turnId }) => appUndoJournal?.finalizeTurnSummary(turnId) ?? null,
         getSkills: () => skillsService.listSkills(),
         getEnvOverrides: () => ctx.settingsRepo.getDecryptedEnvOverrides(),
         mcpServerUrl: ctx.getServerOrigin() ?? "http://127.0.0.1:4310",
@@ -294,6 +689,72 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     const agents = await probeAgentsList(forceRefresh);
     return c.json({ agents });
   });
+
+  // ── Application-Level Producer Sessions (`scope = "app"`) ───────────────
+  const handleListAppSessions = async (ensureDefault: boolean) => {
+    let rawSessions = sessionsRepo.listAppSessions();
+    if (rawSessions.length === 0 && ensureDefault) {
+      const agentId = await resolveDefaultAgent();
+      const created = sessionsRepo.create({
+        scope: "app",
+        projectId: null,
+        title: "总制片会话",
+        agentId,
+        model: "default",
+        permissionMode: "auto",
+        thinkingEffort: "medium",
+        activeSkills: [],
+      });
+      rawSessions = [created];
+    }
+    const normalized = await Promise.all(rawSessions.map(normalizeSession));
+    const orch = orchestrator;
+    return normalized.map((s) => ({
+      ...s,
+      isRunning: Boolean(orch?.isRunning(s.id) || s.isRunning),
+    }));
+  };
+
+  for (const appSessionsPath of ["/api/cut/app/sessions", "/api/app/sessions"]) {
+    app.get(appSessionsPath, async (c) => {
+      const ensureParam = c.req.query("ensureDefault");
+      const ensureDefault = ensureParam !== "0" && ensureParam !== "false";
+      const sessions = await handleListAppSessions(ensureDefault);
+      return c.json({ sessions });
+    });
+
+    app.post(appSessionsPath, async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as {
+        title?: string;
+        agentId?: AgentProviderId;
+        model?: string;
+        permissionMode?: PermissionMode;
+        thinkingEffort?: ThinkingEffort;
+        activeSkills?: string[];
+      };
+
+      if (body.agentId === "sandbox" && !sandboxAllowed()) {
+        return c.json({ error: sandboxDisabledError }, 400);
+      }
+
+      const agentId = body.agentId ?? (await resolveDefaultAgent());
+      const session = sessionsRepo.create({
+        scope: "app",
+        projectId: null,
+        title:
+          typeof body.title === "string" && body.title.trim()
+            ? body.title.trim()
+            : "总制片会话",
+        agentId,
+        model: body.model ?? "default",
+        permissionMode: body.permissionMode ?? "auto",
+        thinkingEffort: body.thinkingEffort ?? "medium",
+        activeSkills: Array.isArray(body.activeSkills) ? body.activeSkills : [],
+      });
+
+      return c.json({ session }, 201);
+    });
+  }
 
   app.get("/api/projects/:id/sessions", async (c) => {
     const projectId = decodeURIComponent(c.req.param("id"));
@@ -380,7 +841,66 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
 
     const orch = getOrchestrator();
     const turns = sessionsRepo.listTurns(sessionId);
-    const events = sessionsRepo.listStreamEventsAfterSeq(sessionId, afterSeq);
+    let events = sessionsRepo.listStreamEventsAfterSeq(sessionId, afterSeq);
+    if (getSessionScope(session) === "app" && events.length > 0) {
+      // Reconcile any orphaned running/queued/waiting_permission subtask_progress telemetry
+      // (e.g. after a server restart where child turns were marked failed by reconcileRunningTurns)
+      const latestByKey = new Map<string, DispatchedSubtaskTelemetry>();
+      for (const ev of events) {
+        if (ev.type !== "subtask_progress") continue;
+        const p = ev.payload as unknown as DispatchedSubtaskTelemetry;
+        if (!p || typeof p.childSessionId !== "string" || typeof p.projectId !== "string") continue;
+        const key = p.dispatchId
+          ? `disp:${p.dispatchId}`
+          : `${p.childSessionId}:${p.projectId}:${
+              String(p.childTurnId ?? "").startsWith("pending_") ? "head" : p.childTurnId
+            }`;
+        latestByKey.set(key, p);
+      }
+      let appendedReconcile = false;
+      for (const sub of latestByKey.values()) {
+        if (
+          sub.status !== "running" &&
+          sub.status !== "queued" &&
+          sub.status !== "waiting_permission"
+        ) {
+          continue;
+        }
+        const childActive =
+          orch.isRunning(sub.childSessionId) ||
+          orch.getQueue(sub.childSessionId).length > 0 ||
+          pendingDispatchedByChildSession.has(sub.childSessionId) ||
+          (!sub.childTurnId.startsWith("pending_") &&
+            dispatchedByChildTurnId.has(sub.childTurnId));
+        if (childActive) continue;
+
+        const childTurn = !sub.childTurnId.startsWith("pending_")
+          ? sessionsRepo.getTurnById(sub.childTurnId)
+          : null;
+        const resolvedStatus: DispatchedSubtaskTelemetry["status"] =
+          childTurn?.status === "completed"
+            ? "completed"
+            : childTurn?.status === "cancelled"
+              ? "cancelled"
+              : "failed";
+        sessionsRepo.appendStreamEvent(sessionId, sub.parentTurnId, "subtask_progress", {
+          ...sub,
+          status: resolvedStatus,
+          activeToolName: null,
+          pendingPermission: null,
+          diffSummary: childTurn?.diffSummary ?? sub.diffSummary ?? null,
+          error:
+            resolvedStatus === "failed"
+              ? (childTurn?.error ?? sub.error ?? "Server restarted while subtask was in progress")
+              : null,
+          updatedAt: Date.now(),
+        } as unknown as Record<string, unknown>);
+        appendedReconcile = true;
+      }
+      if (appendedReconcile) {
+        events = sessionsRepo.listStreamEventsAfterSeq(sessionId, afterSeq);
+      }
+    }
     const queue = orch.getQueue(sessionId);
     const pendingPermissions = sessionsRepo.listPendingPermissions(sessionId);
 
@@ -413,13 +933,16 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     }
     const session = await normalizeSession(rawSession);
 
-    const editIds = Array.isArray(body.pendingEditIds) ? body.pendingEditIds : [];
+    const scope = getSessionScope(session);
+    const editIds =
+      scope === "project" && Array.isArray(body.pendingEditIds) ? body.pendingEditIds : [];
     const dbEdits: PendingVideoEdit[] =
-      editIds.length > 0
+      scope === "project" && session.projectId && editIds.length > 0
         ? pendingEditsRepo.getByIds(editIds).filter((e) => e.projectId === session.projectId)
         : [];
 
-    const inlineEdits = Array.isArray(body.pendingEdits) ? body.pendingEdits : [];
+    const inlineEdits =
+      scope === "project" && Array.isArray(body.pendingEdits) ? body.pendingEdits : [];
     const seenIds = new Set<string>();
     const combinedEdits: PendingVideoEdit[] = [];
     for (const edit of [...dbEdits, ...inlineEdits]) {
@@ -436,7 +959,10 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
         ...body,
         mode: effectiveMode,
         pendingEdits: combinedEdits,
-        playheadTime: headlessExecutor.getPlayhead(session.projectId),
+        playheadTime:
+          scope === "project" && session.projectId
+            ? headlessExecutor.getPlayhead(session.projectId)
+            : undefined,
       });
       // Only consume persisted pending edits AFTER send/steer/queue succeeds
       if (dbEdits.length > 0) {
@@ -451,6 +977,46 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
       return { status: 400 as const, body: { error: message } };
     }
   };
+
+  for (const sessionBase of ["/api/sessions", "/api/cut/sessions"]) {
+    if (sessionBase === "/api/cut/sessions") {
+      app.patch(`${sessionBase}/:sessionId`, (c) =>
+        app.fetch(
+          new Request(c.req.url.replace("/api/cut/sessions/", "/api/sessions/"), c.req.raw),
+        ),
+      );
+      app.get(`${sessionBase}/:sessionId/history`, (c) =>
+        app.fetch(
+          new Request(c.req.url.replace("/api/cut/sessions/", "/api/sessions/"), c.req.raw),
+        ),
+      );
+      app.post(`${sessionBase}/:sessionId/messages`, (c) =>
+        app.fetch(
+          new Request(c.req.url.replace("/api/cut/sessions/", "/api/sessions/"), c.req.raw),
+        ),
+      );
+      app.post(`${sessionBase}/:sessionId/steer`, (c) =>
+        app.fetch(
+          new Request(c.req.url.replace("/api/cut/sessions/", "/api/sessions/"), c.req.raw),
+        ),
+      );
+      app.post(`${sessionBase}/:sessionId/cancel`, (c) =>
+        app.fetch(
+          new Request(c.req.url.replace("/api/cut/sessions/", "/api/sessions/"), c.req.raw),
+        ),
+      );
+      app.post(`${sessionBase}/:sessionId/turns/:turnId/undo`, (c) =>
+        app.fetch(
+          new Request(c.req.url.replace("/api/cut/sessions/", "/api/sessions/"), c.req.raw),
+        ),
+      );
+      app.post(`${sessionBase}/:sessionId/permission`, (c) =>
+        app.fetch(
+          new Request(c.req.url.replace("/api/cut/sessions/", "/api/sessions/"), c.req.raw),
+        ),
+      );
+    }
+  }
 
   app.post("/api/sessions/:sessionId/messages", async (c) => {
     const sessionId = decodeURIComponent(c.req.param("sessionId"));
@@ -477,7 +1043,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     const session = sessionsRepo.getById(sessionId);
     if (!session) return c.json({ error: "Session not found" }, 404);
     const cancelled = await getOrchestrator().cancel(sessionId);
-    if (!cancelled) {
+    if (!cancelled && session.projectId) {
       // Clear any orphaned standalone/external Studio rehearsal calls if no active orchestrator run owned them
       mcpRouter.cancelProjectCalls(session.projectId, "Turn cancelled");
     }
@@ -501,11 +1067,42 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
       return c.json({ error: "Cannot undo while a turn is running; cancel it first" }, 409);
     }
 
+    if (getSessionScope(session) === "app") {
+      if (!appUndoJournal) {
+        return c.json({ error: "Application undo journal is not enabled" }, 503);
+      }
+      try {
+        const undoRes = await appUndoJournal.undoTurn(sessionId, turnId);
+        const ev = sessionsRepo.appendStreamEvent(sessionId, turnId, "turn_rolled_back", {
+          turnId,
+          rolledBackTurnIds: undoRes.rolledBackTurnIds,
+          restoredCount: undoRes.restoredCount,
+          preservedNonReversibleCount: undoRes.preservedNonReversibleCount,
+          summary: undoRes.summary,
+        });
+        broadcastEvent(ev);
+        return c.json({
+          ok: true,
+          turnId,
+          rolledBackTurnIds: undoRes.rolledBackTurnIds,
+          restoredCount: undoRes.restoredCount,
+          preservedNonReversibleCount: undoRes.preservedNonReversibleCount,
+          summary: undoRes.summary,
+          turns: undoRes.turns,
+        });
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          400,
+        );
+      }
+    }
+
     if (!turn.preSnapshotOid) {
       return c.json({ error: "Turn has no pre-turn snapshot to restore" }, 400);
     }
 
-    const project = projectsRepo.getById(session.projectId);
+    const project = session.projectId ? projectsRepo.getById(session.projectId) : null;
     if (!project) return c.json({ error: "Project not found" }, 404);
 
     const rollback = await shadowGit.rollbackToSnapshot(
@@ -517,6 +1114,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
 
     // Ensure studio signature & SSE are notified
     ctx.studioHandle.invalidateProjectSignature(project.dir);
+    ctx.studioHandle.emitFileChange(project.id, ".");
 
     const ev = sessionsRepo.appendStreamEvent(sessionId, turnId, "turn_rolled_back", {
       turnId,
@@ -572,7 +1170,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
 
   const wsHandler: CutWsRouteHandler = {
     key: "session",
-    pattern: /^\/ws\/session\/([^/]+)$/,
+    pattern: /^(?:\/api\/cut)?\/ws\/sessions?\/([^/]+)$/,
     extractParams: (match) => ({ sessionId: decodeURIComponent(match[1] ?? "") }),
     open(ws) {
       const sessionId = ws.data.params.sessionId;
@@ -635,10 +1233,12 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
         queue: orch.getQueue(sessionId),
       });
 
-      sendWsMessage(ws, {
-        type: "mcp_status",
-        status: mcpRouter.getStatus(session.projectId),
-      });
+      if (session.projectId) {
+        sendWsMessage(ws, {
+          type: "mcp_status",
+          status: mcpRouter.getStatus(session.projectId),
+        });
+      }
     },
     message(ws, raw) {
       const sub = subByWs.get(ws);
@@ -658,7 +1258,9 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
         void getOrchestrator()
           .cancel(sub.sessionId)
           .then((cancelled) => {
-            if (!cancelled) mcpRouter.cancelProjectCalls(sub.projectId, "Turn cancelled");
+            if (!cancelled && sub.projectId) {
+              mcpRouter.cancelProjectCalls(sub.projectId, "Turn cancelled");
+            }
           });
       } else if (
         msg.type === "permission_decision" &&
@@ -682,12 +1284,281 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     },
   };
 
+  const listProjectSessions = async (projectId: string): Promise<ChatSession[]> => {
+    const rawSessions = sessionsRepo.listByProject(projectId);
+    const normalized = await Promise.all(rawSessions.map(normalizeSession));
+    const orch = orchestrator;
+    return normalized.map((s) => ({
+      ...s,
+      isRunning: Boolean(orch?.isRunning(s.id) || s.isRunning),
+    }));
+  };
+
+  const getSessionDetail = async (
+    sessionId: string,
+    opts?: { includeTurns?: boolean; turnLimit?: number },
+  ) => {
+    const rawSession = sessionsRepo.getById(sessionId);
+    if (!rawSession) return null;
+    const normalized = await normalizeSession(rawSession);
+    const orch = getOrchestrator();
+    const session: ChatSession = {
+      ...normalized,
+      isRunning: orch.isRunning(sessionId) || normalized.isRunning,
+    };
+    const queue = orch.getQueue(sessionId);
+    const pendingPermissions = sessionsRepo.listPendingPermissions(sessionId);
+
+    if (opts?.includeTurns === false) {
+      return { session, queue, pendingPermissions };
+    }
+
+    const limit = Math.max(1, Math.min(50, Math.floor(opts?.turnLimit ?? 10)));
+    const allTurns = sessionsRepo.listTurns(sessionId);
+    const slice = allTurns.slice(-limit);
+    const minSeq = slice.length > 0 ? Math.max(0, (slice[0]!.seqStart ?? 1) - 1) : 0;
+    const events = slice.length > 0 ? sessionsRepo.listStreamEventsAfterSeq(sessionId, minSeq) : [];
+    const eventsByTurn = new Map<string, AgentStreamEvent[]>();
+    for (const ev of events) {
+      if (!ev.turnId) continue;
+      const list = eventsByTurn.get(ev.turnId);
+      if (list) list.push(ev);
+      else eventsByTurn.set(ev.turnId, [ev]);
+    }
+
+    const turns: SessionTurnOverview[] = slice.map((turn) => {
+      const turnEvents = eventsByTurn.get(turn.id) ?? [];
+      const textParts: string[] = [];
+      const tools: string[] = [];
+      for (const ev of turnEvents) {
+        if (ev.type === "text_delta") {
+          const delta =
+            typeof ev.payload.text === "string"
+              ? ev.payload.text
+              : typeof ev.payload.delta === "string"
+                ? ev.payload.delta
+                : "";
+          if (delta) textParts.push(delta);
+        } else if (ev.type === "tool_call_start") {
+          const name =
+            typeof ev.payload.toolName === "string"
+              ? ev.payload.toolName
+              : typeof ev.payload.name === "string"
+                ? ev.payload.name
+                : "";
+          if (name && !tools.includes(name)) tools.push(name);
+        }
+      }
+      const fullText = textParts.join("").trim();
+      return {
+        id: turn.id,
+        status: turn.status,
+        prompt: turn.prompt,
+        assistantText: fullText
+          ? fullText.length > 1600
+            ? `${fullText.slice(0, 1597)}...`
+            : fullText
+          : undefined,
+        toolSummary: tools.length > 0 ? tools : undefined,
+        diffSummary: turn.diffSummary ?? undefined,
+        usage: turn.usage ?? undefined,
+        error: turn.error ?? null,
+        createdAt: turn.createdAt,
+        completedAt: turn.completedAt ?? null,
+      };
+    });
+
+    return { session, queue, pendingPermissions, turns };
+  };
+
+  const dispatchTask = async (input: SessionDispatchTaskInput) => {
+    const depth = input.dispatchDepth ?? 0;
+    if (depth >= 1) {
+      throw new Error(
+        "RECURSIVE_DISPATCH_BLOCKED: Nested project_dispatch_task from an already-dispatched background turn is prohibited.",
+      );
+    }
+
+    const project = projectsRepo.getById(input.projectId);
+    if (!project) {
+      throw new Error(`Project not found: ${input.projectId}`);
+    }
+    const prompt = input.prompt.trim();
+    if (!prompt) {
+      throw new Error("prompt must be a non-empty string");
+    }
+    if (input.agentId === "sandbox" && !sandboxAllowed()) {
+      throw new Error(sandboxDisabledError);
+    }
+
+    const parentSession = input.callerSessionId
+      ? sessionsRepo.getById(input.callerSessionId)
+      : null;
+
+    let targetSession: ChatSession;
+    if (input.sessionId) {
+      if (input.callerSessionId && input.sessionId === input.callerSessionId) {
+        throw new Error(
+          "RECURSIVE_DISPATCH_BLOCKED: Cannot dispatch a background task onto the calling session itself.",
+        );
+      }
+      const existing = sessionsRepo.getById(input.sessionId);
+      if (!existing || existing.projectId !== project.id) {
+        throw new Error(`Session ${input.sessionId} not found on project ${project.id}`);
+      }
+      targetSession = await normalizeSession(existing);
+    } else {
+      const inheritedAgentId =
+        parentSession && (parentSession.agentId !== "sandbox" || sandboxAllowed())
+          ? parentSession.agentId
+          : undefined;
+      const agentId = input.agentId ?? inheritedAgentId ?? (await resolveDefaultAgent());
+      const model =
+        input.model ??
+        (parentSession && parentSession.agentId === agentId
+          ? parentSession.model
+          : "default");
+      targetSession = sessionsRepo.create({
+        projectId: project.id,
+        title:
+          (input.title && input.title.trim()) ||
+          prompt.replace(/\s+/g, " ").slice(0, 48) ||
+          "MCP Task Session",
+        agentId,
+        model,
+        permissionMode: input.permissionMode ?? parentSession?.permissionMode ?? "auto",
+        thinkingEffort: input.thinkingEffort ?? parentSession?.thinkingEffort ?? "medium",
+        activeSkills: Array.isArray(input.activeSkills) ? input.activeSkills : [],
+      });
+    }
+
+    const orch = getOrchestrator();
+    const currentlyRunning = orch.isRunning(targetSession.id);
+    const sendMode =
+      input.mode === "steer" ? "steer" : currentlyRunning ? "queue" : "send";
+
+    // Register parent telemetry link BEFORE launching turn so zero fast child events are missed
+    let pendingLink: DispatchedSubtaskLink | null = null;
+    if (parentSession) {
+      const parentTurnId =
+        input.callerTurnId ?? orch.getActiveTurnId(parentSession.id) ?? null;
+      const origin = ctx.getServerOrigin() ?? "";
+      const workspaceUrl = origin
+        ? `${origin}/#project/${encodeURIComponent(project.id)}`
+        : `/#project/${encodeURIComponent(project.id)}`;
+      const dispatchId = `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      pendingLink = {
+        telemetry: {
+          dispatchId,
+          childTurnId: `pending_${dispatchId}`,
+          childSessionId: targetSession.id,
+          parentSessionId: parentSession.id,
+          parentTurnId,
+          projectId: project.id,
+          projectName: project.name,
+          aspectRatio: project.aspectRatio,
+          prompt: prompt.slice(0, 260),
+          status: currentlyRunning && sendMode === "queue" ? "queued" : "running",
+          activeToolName: null,
+          toolCount: 0,
+          thinkingPreview: null,
+          assistantPreview: null,
+          pendingPermission: null,
+          diffSummary: null,
+          error: null,
+          workspaceUrl,
+          updatedAt: Date.now(),
+        },
+        expectedPrompt: prompt,
+        thinkingBuf: "",
+        textBuf: "",
+        lastDeltaEmitAt: 0,
+        deltaTimer: null,
+      };
+      const existingQueue = pendingDispatchedByChildSession.get(targetSession.id) ?? [];
+      existingQueue.push(pendingLink);
+      pendingDispatchedByChildSession.set(targetSession.id, existingQueue);
+    }
+
+    const sendRes = await handleSendMessage(
+      targetSession.id,
+      {
+        prompt,
+        mode: sendMode,
+        agentId: input.agentId,
+        model: input.model,
+        permissionMode: input.permissionMode,
+        thinkingEffort: input.thinkingEffort,
+        activeSkills: input.activeSkills,
+        dispatchDepth: depth + 1,
+      } as SendMessageRequest,
+      input.mode === "steer" ? "steer" : undefined,
+    );
+
+    if (sendRes.status !== 200 || "error" in sendRes.body) {
+      if (pendingLink) {
+        const list = pendingDispatchedByChildSession.get(targetSession.id);
+        if (list) {
+          const idx = list.indexOf(pendingLink);
+          if (idx >= 0) list.splice(idx, 1);
+          if (list.length === 0) pendingDispatchedByChildSession.delete(targetSession.id);
+        }
+      }
+      const errMsg =
+        "error" in sendRes.body && typeof sendRes.body.error === "string"
+          ? sendRes.body.error
+          : `Failed to dispatch task (HTTP ${sendRes.status})`;
+      throw new Error(errMsg);
+    }
+
+    if (pendingLink) {
+      if (sendRes.body.turnId) {
+        const list = pendingDispatchedByChildSession.get(targetSession.id);
+        const stillUnclaimed = list ? list.includes(pendingLink) : false;
+        if (stillUnclaimed && list) {
+          list.splice(list.indexOf(pendingLink), 1);
+          if (list.length === 0) pendingDispatchedByChildSession.delete(targetSession.id);
+          pendingLink.telemetry.childTurnId = sendRes.body.turnId;
+          dispatchedByChildTurnId.set(sendRes.body.turnId, pendingLink);
+          emitSubtaskTelemetry(pendingLink, true);
+        }
+      } else if (sendRes.body.queuedItem) {
+        pendingLink.telemetry.childTurnId = `pending_${sendRes.body.queuedItem.id}`;
+        pendingLink.telemetry.status = "queued";
+        emitSubtaskTelemetry(pendingLink, true);
+      }
+    }
+
+    const refreshed = sessionsRepo.getById(targetSession.id) ?? targetSession;
+    return {
+      session: {
+        ...refreshed,
+        isRunning: orch.isRunning(refreshed.id) || refreshed.isRunning,
+      },
+      action: sendRes.body.action,
+      turnId: sendRes.body.turnId,
+      queuedItem: sendRes.body.queuedItem,
+    };
+  };
+
   return {
     app,
     wsHandler,
     getOrchestrator,
+    setAppMcpHandlers: (handlers) => {
+      appMcpHandlersRef = handlers;
+    },
+    listAppSessions: () => handleListAppSessions(false),
+    listProjectSessions,
+    getSessionDetail,
+    dispatchTask,
     shutdown: async () => {
       shuttingDown = true;
+      for (const link of dispatchedByChildTurnId.values()) {
+        if (link.deltaTimer) clearTimeout(link.deltaTimer);
+      }
+      dispatchedByChildTurnId.clear();
+      pendingDispatchedByChildSession.clear();
       unsubMcpStatus();
       if (orchestrator) {
         for (const sid of touchedSessionIds) {

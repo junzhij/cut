@@ -128,7 +128,12 @@ function createController(api: DockviewApi, options: DockOptions): DockControlle
     },
     close: (id) => closePanel(api, id),
     setTitle: (id, title) => api.getPanel(id)?.api.setTitle(title),
-    setGroupVisible: (id, visible) => api.getPanel(id)?.group.api.setVisible(visible),
+    setGroupVisible: (id, visible) => {
+      const group = api.getPanel(id)?.group;
+      if (!group) return;
+      group.api.setVisible(visible);
+      if (visible) applySideMinimums(api, options.dockWidth());
+    },
     reset: () => buildEditLayout(api, options.dockWidth(), options.panels),
   };
 }

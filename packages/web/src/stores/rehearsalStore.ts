@@ -616,6 +616,9 @@ export const useRehearsalStore = create<RehearsalState>((set, get) => ({
   },
 
   resetAll: () => {
+    const state = get();
+    const ownsLocal =
+      resolversByCallId.size > 0 || state.queue.some((item) => !item.isRemote);
     stopCountdownTimers();
     stopRemoteRaf();
     if (feedbackTimer !== null) {
@@ -637,7 +640,9 @@ export const useRehearsalStore = create<RehearsalState>((set, get) => ({
       recentFeedback: null,
       telemetryPulse: null,
     });
-    publishLocalStateSnapshot();
+    if (ownsLocal) {
+      publishLocalStateSnapshot();
+    }
     for (const resolve of pending) resolve("cancel");
   },
 }));

@@ -1,4 +1,9 @@
-import type { CreateProjectRequest, ProjectRecord, SkillInfo } from "@cut/shared";
+import type {
+  CreateProjectRequest,
+  ProjectRecord,
+  ProjectResourceEntry,
+  SkillInfo,
+} from "@cut/shared";
 import { create } from "zustand";
 import { api, type StudioFileItem } from "../lib/api";
 import { getLocale, L, localizeServerError } from "../lib/i18n";
@@ -7,12 +12,17 @@ interface ProjectState {
   projects: ProjectRecord[];
   skills: SkillInfo[];
   projectFiles: StudioFileItem[];
+  projectResources: ProjectResourceEntry[];
+  projectResourcesProjectId: string | null;
+  projectResourcesRevision: string | null;
+  projectWritable: boolean;
   loading: boolean;
   error: string | null;
 
   loadProjects: () => Promise<ProjectRecord[]>;
   loadSkills: () => Promise<SkillInfo[]>;
   loadProjectFiles: (projectId: string) => Promise<StudioFileItem[]>;
+  loadProjectResources: (projectId: string, opts?: { force?: boolean }) => Promise<ProjectResourceEntry[]>;
   createProject: (
     req: CreateProjectRequest,
   ) => Promise<{ project: ProjectRecord; initialPrompt?: string }>;
@@ -21,10 +31,14 @@ interface ProjectState {
   updateProject: (id: string, name: string) => Promise<ProjectRecord>;
 }
 
-export const useProjectStore = create<ProjectState>((set) => ({
+export const useProjectStore = create<ProjectState>((set, get) => ({
   projects: [],
   skills: [],
   projectFiles: [],
+  projectResources: [],
+  projectResourcesProjectId: null,
+  projectResourcesRevision: null,
+  projectWritable: true,
   loading: false,
   error: null,
 
@@ -61,6 +75,34 @@ export const useProjectStore = create<ProjectState>((set) => ({
     const files = await api.listProjectFiles(projectId);
     set({ projectFiles: files });
     return files;
+  },
+
+  loadProjectResources: async (projectId: string, opts) => {
+    const prev = get();
+    const sameProject = prev.projectResourcesProjectId === projectId;
+    const etag = !opts?.force && sameProject ? prev.projectResourcesRevision : null;
+    try {
+      const res = await api.getProjectResources(projectId, etag);
+      if (res.notModified) {
+        return get().projectResources;
+      }
+      const resources = res.data.resources;
+      const flatFiles: StudioFileItem[] = resources.map((r) => ({
+        name: r.name,
+        path: r.path,
+        type: "file",
+      }));
+      set({
+        projectResources: resources,
+        projectResourcesProjectId: projectId,
+        projectResourcesRevision: res.data.revision,
+        projectWritable: res.data.projectWritable,
+        projectFiles: flatFiles,
+      });
+      return resources;
+    } catch {
+      return get().projectResources;
+    }
   },
 
   createProject: async (req: CreateProjectRequest) => {

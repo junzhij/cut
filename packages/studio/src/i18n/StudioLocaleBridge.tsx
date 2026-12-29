@@ -279,9 +279,27 @@ export function StudioLocaleBridge({ rootRef }: { rootRef: RefObject<HTMLDivElem
       attributeFilter: [...TRANSLATABLE_ATTRS],
     };
 
+    const handlePortalMutations = (mutations: MutationRecord[]) => {
+      if (isFlushing) return;
+      isFlushing = true;
+      try {
+        for (const m of mutations) {
+          if (m.type === "characterData" || m.type === "attributes") {
+            translateSubtree(m.target);
+          } else if (m.type === "childList") {
+            for (const added of m.addedNodes) {
+              if (added.isConnected) translateSubtree(added);
+            }
+          }
+        }
+      } finally {
+        isFlushing = false;
+      }
+    };
+
     const attachPortalObserver = (portal: Element) => {
       if (portalObservers.has(portal)) return;
-      const obs = new MutationObserver(handleScopedMutations);
+      const obs = new MutationObserver(handlePortalMutations);
       obs.observe(portal, observeOptions);
       portalObservers.set(portal, obs);
     };
@@ -323,8 +341,13 @@ export function StudioLocaleBridge({ rootRef }: { rootRef: RefObject<HTMLDivElem
         }
         for (const added of m.addedNodes) {
           if (isStudioPortalNode(added)) {
+            isFlushing = true;
+            try {
+              translateSubtree(added);
+            } finally {
+              isFlushing = false;
+            }
             attachPortalObserver(added);
-            schedule(added);
           }
         }
       }

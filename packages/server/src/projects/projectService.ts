@@ -1,5 +1,6 @@
 import {
   ASPECT_RATIO_DIMENSIONS,
+  BRAND_KIT_PRESETS,
   type AnnotationUploadResponse,
   type AspectRatioPreset,
   type CreateProjectRequest,
@@ -13,13 +14,23 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, wr
 import { basename, extname, join, resolve, sep } from "node:path";
 import type { ProjectsRepo } from "../db/projectsRepo.js";
 import type { ShadowGitService } from "../git/shadowGit.js";
-import { seedBrandKitFromPreset } from "../media/brandKitService.js";
+import {
+  GlobalBrandKitService,
+  mountProjectBrandKit,
+  seedBrandKitFromPreset,
+} from "../media/brandKitService.js";
 import {
   defaultProjectsDir,
   FsAccessDeniedError,
   FsNotFoundError,
   resolveContainedRealPath,
 } from "./fsBrowse.js";
+import {
+  cleanupProjectStateFallback,
+  getProjectCacheFilePaths,
+  resolveContainedCacheBucketFile,
+  writeWithProjectFallback,
+} from "./projectStatePaths.js";
 import type { SkillsService } from "./skillsService.js";
 
 export const MAX_REFERENCE_UPLOAD_BYTES = 512 * 1024 * 1024;
@@ -78,19 +89,13 @@ function buildStarterIndexHtml(opts: {
   duration: number;
 }): string {
   const safeTitle = escapeHtml(opts.title);
+  const titleFontSize = opts.width < 1200 ? 64 : 72;
+  const subtitleFontSize = opts.width < 1200 ? 26 : 28;
   return `<!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=${opts.width}, height=${opts.height}" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-      media="print"
-      onload="this.media='all'"
-    />
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
       :root {
@@ -113,29 +118,36 @@ function buildStarterIndexHtml(opts: {
         background: var(--ground);
       }
       #root {
+        position: relative;
         width: 100%;
         height: 100%;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 20px;
+        overflow: hidden;
         font-family: var(--font-display);
         background: radial-gradient(circle at 50% 42%, rgba(34, 197, 94, 0.14), rgba(10, 10, 10, 0) 62%);
       }
       #title {
+        position: absolute;
+        left: 9%;
+        width: 82%;
+        bottom: calc(50% + 8px);
         color: var(--ink);
-        font-size: 72px;
+        font-size: ${titleFontSize}px;
         font-weight: 700;
+        line-height: 1.2;
         letter-spacing: -0.03em;
         text-align: center;
-        max-width: 80%;
       }
       #subtitle {
+        position: absolute;
+        left: 9%;
+        width: 82%;
+        top: calc(50% + 18px);
         color: var(--accent);
-        font-size: 28px;
+        font-size: ${subtitleFontSize}px;
         font-weight: 500;
-        letter-spacing: 0.04em;
+        line-height: 1.3;
+        letter-spacing: 0.08em;
+        text-align: center;
         text-transform: uppercase;
       }
     </style>
@@ -210,10 +222,15 @@ function buildStarterDesignMd(name: string, width: number, height: number, fps: 
 
 function buildStarterGitignore(): string {
   return `renders/
+assets/references/
 .cut-cache/
 .thumbnails/
+.transcode-cache/
+.waveform-cache/
 .hf-versions/
-.hyperframes/
+.hyperframes/*
+!.hyperframes/studio-manual-edits.json
+!.hyperframes/studio-motion.json
 node_modules/
 `;
 }
@@ -223,8 +240,16 @@ function buildAgentInstructionsMd(): string {
 
 This folder is a HyperFrames composition project edited with Cut & HyperFrames Studio.
 
-## Skills
-HyperFrames skills are linked at \`.agents/skills/\`. Read \`/hyperframes\` first for the render contract, and use \`cut_studio\` MCP tools (\`studio_look\`, \`studio_seek\`, \`studio_frame\`, \`studio_inspect\`, \`studio_set_text\`, \`studio_set_style\`, \`studio_transform\`, \`studio_add_animation\`, \`studio_update_animation\`, \`studio_add_keyframe\`, \`studio_delete_animation\`) when inspecting or manipulating the live composition.
+## Skills & Tools
+HyperFrames skills are linked at \`.agents/skills/\`. Read \`/hyperframes\` first for the render contract.
+- Write structural HTML, multi-scene CSS, and GSAP timelines directly in project files (\`index.html\`, \`compositions/*.html\`, \`styles.css\`).
+- Use \`cut_studio\` MCP tools (17 canvas runtime tools) for visual/runtime verification and fast surgical tweaks:
+  - **Inspect & Verify**: \`studio_look\`, \`studio_inspect\`, \`studio_frames\`, \`studio_contact_sheet\`, \`studio_diagnose\`, \`studio_layout_snapshot\`, \`studio_render_preview\`, \`studio_media_info\`, \`studio_audio_markers\`.
+  - **Surgical Edits (<200ms)**: \`studio_set_text\`, \`studio_set_style\` (batched, supports \`target: "rule"\`), \`studio_transform\`.
+  - **Review & Export**: \`studio_seek\`, \`studio_select\`, \`studio_playback\`, \`studio_timeline_markers\`, \`studio_export\`.
+- Use \`cut_app\` MCP tools (22 application-level tools, Zero Physical Delete) for cross-project assets, brand kits, and project configuration:
+  - **Global Asset Library**: \`library_list_folders\`, \`library_search\`, \`library_get_item\`, \`library_preview\`, \`library_import_to_project\`, \`library_save_from_project\`, \`library_manage_folder\`, \`library_update_item\`, \`library_audit\`, \`library_batch_organize\`, \`library_ingest_files\`, \`library_manage_roots\`.
+  - **Global Brand Kits & Project Management**: \`brand_list_kits\`, \`brand_get_kit\`, \`brand_upsert_kit\`, \`project_list\`, \`project_get\`, \`project_manage\`, \`project_list_resources\`, \`project_configure\`, \`project_list_sessions\`, \`project_dispatch_task\`.
 
 ## Key Contract Rules
 1. Every timed element has \`class="clip"\`, \`data-start\`, and \`data-duration\` in seconds.
@@ -243,6 +268,7 @@ export class ProjectService {
     private readonly skillsService: SkillsService,
     private readonly shadowGit: ShadowGitService,
     projectsRoot?: string,
+    private readonly globalBrandKitService?: GlobalBrandKitService,
   ) {
     this.projectsRoot = resolve(projectsRoot ?? defaultProjectsDir());
   }
@@ -280,6 +306,16 @@ export class ProjectService {
     if (!name) {
       throw new Error("Project name is required");
     }
+    if (req.brandKitId) {
+      if (!this.globalBrandKitService || !this.globalBrandKitService.getBrandKit(req.brandKitId)) {
+        throw new Error(`Brand kit not found: ${req.brandKitId}`);
+      }
+    } else if (
+      req.brandPresetId &&
+      !BRAND_KIT_PRESETS.some((p) => p.id === req.brandPresetId)
+    ) {
+      throw new Error(`Official brand template not found: ${req.brandPresetId}`);
+    }
     const aspectRatio: AspectRatioPreset = req.aspectRatio ?? "16:9";
     const dims = ASPECT_RATIO_DIMENSIONS[aspectRatio] ?? ASPECT_RATIO_DIMENSIONS["16:9"];
     const fps = req.fps && req.fps > 0 ? Math.round(req.fps) : 30;
@@ -303,7 +339,15 @@ export class ProjectService {
       buildStarterDesignMd(name, dims.width, dims.height, fps, duration),
       "utf8",
     );
-    if (req.brandPresetId) {
+    if (req.brandKitId && this.globalBrandKitService) {
+      mountProjectBrandKit(
+        id,
+        name,
+        dir,
+        { brandKitId: req.brandKitId },
+        this.globalBrandKitService,
+      );
+    } else if (req.brandPresetId) {
       seedBrandKitFromPreset(id, name, dir, req.brandPresetId);
     }
     writeFileSync(join(dir, ".gitignore"), buildStarterGitignore(), "utf8");
@@ -312,7 +356,7 @@ export class ProjectService {
     writeFileSync(join(dir, "CLAUDE.md"), agentDoc, "utf8");
     writeFileSync(join(dir, "AGENTS.md"), agentDoc, "utf8");
 
-    if (req.mode === "script" && req.script?.trim()) {
+    if (req.script?.trim()) {
       writeFileSync(join(dir, "script.md"), req.script.trim() + "\n", "utf8");
     }
 
@@ -439,7 +483,11 @@ export class ProjectService {
     });
   }
 
-  updateProject(id: string, patch: UpdateProjectRequest): ProjectRecord | null {
+  updateProject(
+    id: string,
+    patch: UpdateProjectRequest,
+    opts?: { syncIndexHtml?: boolean },
+  ): ProjectRecord | null {
     const existing = this.projectsRepo.getById(id);
     if (!existing) return null;
     let width = existing.width;
@@ -449,15 +497,115 @@ export class ProjectService {
       width = dims.width;
       height = dims.height;
     }
-    return this.projectsRepo.update(id, {
+    const nextDuration = patch.duration ?? existing.duration;
+    const nextFps = patch.fps ?? existing.fps;
+    const updated = this.projectsRepo.update(id, {
       name: patch.name?.trim() || existing.name,
       description: patch.description ?? existing.description,
       aspectRatio: patch.aspectRatio ?? existing.aspectRatio,
       width,
       height,
-      fps: patch.fps ?? existing.fps,
-      duration: patch.duration ?? existing.duration,
+      fps: nextFps,
+      duration: nextDuration,
     });
+
+    if (
+      updated &&
+      opts?.syncIndexHtml &&
+      (width !== existing.width ||
+        height !== existing.height ||
+        nextDuration !== existing.duration ||
+        nextFps !== existing.fps)
+    ) {
+      const indexPath = join(existing.dir, "index.html");
+      if (existsSync(indexPath)) {
+        try {
+          let html = readFileSync(indexPath, "utf8");
+          let changed = false;
+
+          // 1. Order-independent update on the root composition opening tag (<div ... data-composition-id="..." ...>)
+          const rootTagRe = /<[a-zA-Z0-9:-]+\b[^>]*\bdata-composition-id=["'][^"']+["'][^>]*>/;
+          const rootMatch = rootTagRe.exec(html);
+          if (rootMatch) {
+            let rootTag = rootMatch[0];
+            const setTagAttr = (attr: string, val: string | number, addIfMissing: boolean) => {
+              const attrRe = new RegExp(`(\\b${attr}=["'])([^"']*)(["'])`);
+              if (attrRe.test(rootTag)) {
+                const next = rootTag.replace(attrRe, `$1${val}$3`);
+                if (next !== rootTag) {
+                  rootTag = next;
+                  changed = true;
+                }
+              } else if (addIfMissing) {
+                rootTag = rootTag.replace(/(\s*\/?)>$/, ` ${attr}="${val}"$1>`);
+                changed = true;
+              }
+            };
+            setTagAttr("data-width", width, true);
+            setTagAttr("data-height", height, true);
+            setTagAttr("data-duration", nextDuration, true);
+            setTagAttr("data-fps", nextFps, nextFps !== existing.fps);
+            if (rootTag !== rootMatch[0]) {
+              html =
+                html.slice(0, rootMatch.index) +
+                rootTag +
+                html.slice(rootMatch.index + rootMatch[0].length);
+            }
+          }
+
+          // 2. Keep <meta name="viewport" content="width=..., height=..."> and starter html/body CSS dimensions aligned
+          if (width !== existing.width || height !== existing.height) {
+            const viewportRe = new RegExp(
+              `(<meta\\b[^>]*\\bname=["']viewport["'][^>]*\\bcontent=["'][^"']*?)\\bwidth=${existing.width}\\s*,\\s*height=${existing.height}\\b`,
+              "i",
+            );
+            if (viewportRe.test(html)) {
+              html = html.replace(viewportRe, `$1width=${width}, height=${height}`);
+              changed = true;
+            }
+            const bodyBoxRe = new RegExp(
+              `(html\\s*,\\s*body\\s*\\{[\\s\\S]*?\\bwidth\\s*:\\s*)${existing.width}px(\\s*;[\\s\\S]*?\\bheight\\s*:\\s*)${existing.height}px(\\s*;)`,
+              "i",
+            );
+            if (bodyBoxRe.test(html)) {
+              html = html.replace(bodyBoxRe, `$1${width}px$2${height}px$3`);
+              changed = true;
+            }
+          }
+
+          if (changed) {
+            writeFileSync(indexPath, html, "utf8");
+          }
+        } catch {
+          // Ignore read-only imported projects safely
+        }
+      }
+    }
+
+    return updated;
+  }
+
+  /**
+   * Non-destructive unregistration of an externally imported project directory.
+   * Refuses managed projects so MCP never orphans or deletes managed project directories.
+   */
+  unregisterImportedProject(id: string): ProjectRecord {
+    const existing = this.projectsRepo.getById(id);
+    if (!existing) {
+      throw new FsNotFoundError(`Project not found: ${id}`);
+    }
+    if (existing.source !== "imported") {
+      throw new FsAccessDeniedError(
+        "Cannot unregister a managed project via MCP (Zero Physical Delete protection). Only imported external directories can be unregistered.",
+      );
+    }
+    this.projectsRepo.delete(id);
+    const snapshotDir = this.shadowGit.getSnapshotRepoDir(id);
+    if (existsSync(snapshotDir)) {
+      rmSync(snapshotDir, { recursive: true, force: true });
+    }
+    cleanupProjectStateFallback(id);
+    return existing;
   }
 
   deleteProject(id: string, deleteFiles = false): boolean {
@@ -478,11 +626,12 @@ export class ProjectService {
       }
     }
 
-    // Clean up shadow git snapshot repo
+    // Clean up shadow git snapshot repo & RO project-state fallback
     const snapshotDir = this.shadowGit.getSnapshotRepoDir(id);
     if (existsSync(snapshotDir)) {
       rmSync(snapshotDir, { recursive: true, force: true });
     }
+    cleanupProjectStateFallback(id);
     return true;
   }
 
@@ -517,14 +666,12 @@ export class ProjectService {
     if (!project) {
       throw new FsNotFoundError(`Project not found: ${projectId}`);
     }
-    const annotationsDir = join(project.dir, ".cut-cache", "annotations");
-    mkdirSync(annotationsDir, { recursive: true });
     const filename = `${randomUUID()}.png`;
-    const destPath = join(annotationsDir, filename);
-    writeFileSync(destPath, pngBytes);
+    const paths = getProjectCacheFilePaths(projectId, project.dir, `annotations/${filename}`);
+    const written = writeWithProjectFallback(paths.primary, paths.fallback, pngBytes);
     return {
       filename,
-      path: destPath,
+      path: written.path,
       url: `/api/cut/projects/${encodeURIComponent(projectId)}/annotations/${filename}`,
     };
   }
@@ -535,17 +682,8 @@ export class ProjectService {
     if (!/^[a-zA-Z0-9._-]+\.png$/i.test(filename)) {
       throw new FsAccessDeniedError("Invalid annotation filename");
     }
-    const annotationsDir = resolve(project.dir, ".cut-cache", "annotations");
-    const targetPath = resolve(annotationsDir, filename);
-    if (!targetPath.startsWith(annotationsDir + sep)) {
-      throw new FsAccessDeniedError("Annotation path traversal denied");
-    }
-    if (!existsSync(targetPath)) return null;
-    const realBase = realpathSync(annotationsDir);
-    const realTarget = realpathSync(targetPath);
-    if (!realTarget.startsWith(realBase + sep)) {
-      throw new FsAccessDeniedError("Annotation symlink escape denied");
-    }
-    return readFileSync(realTarget);
+    const hit = resolveContainedCacheBucketFile(projectId, project.dir, "annotations", filename);
+    if (!hit) return null;
+    return readFileSync(hit);
   }
 }

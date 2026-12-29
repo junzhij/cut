@@ -84,6 +84,43 @@ describe("applySideMinimums", () => {
     expect(api.getPanel("compositions")?.group.width).toBe(300);
   });
 
+  it("restores pre-shrink desktop side widths after narrowing and widening back", () => {
+    api.layout(1080, 700);
+    buildEditLayout(api, 1080);
+    const initialLeft = api.getPanel("compositions")!.group.width;
+    const initialRight = api.getPanel("design")!.group.width;
+    expect(initialLeft).toBeGreaterThan(240);
+    expect(initialRight).toBeGreaterThan(260);
+
+    // Narrow to compact desktop and then mobile (hiding sides)
+    api.layout(676, 560);
+    applySideMinimums(api, 676);
+    expect(api.getPanel("compositions")!.group.width).toBeLessThan(200);
+    api.getPanel("compositions")!.group.api.setVisible(false);
+    api.getPanel("design")!.group.api.setVisible(false);
+
+    // Widen back to desktop and unhide sides sequentially (matching StudioWorkspace's real sync order)
+    api.layout(1080, 700);
+    applySideMinimums(api, 1080);
+    api.getPanel("compositions")!.group.api.setVisible(true);
+    applySideMinimums(api, 1080);
+    api.getPanel("design")!.group.api.setVisible(true);
+    applySideMinimums(api, 1080);
+
+    expect(api.getPanel("compositions")!.group.width).toBeGreaterThanOrEqual(initialLeft - 4);
+    expect(api.getPanel("design")!.group.width).toBeGreaterThanOrEqual(initialRight - 4);
+
+    // Also verify transient wide-then-sidebar return (676 -> 1440 -> 1080) preserves exact proportions
+    api.layout(676, 560);
+    applySideMinimums(api, 676);
+    api.layout(1440, 860);
+    applySideMinimums(api, 1440);
+    api.layout(1080, 860);
+    applySideMinimums(api, 1080);
+    expect(api.getPanel("compositions")!.group.width).toBeGreaterThanOrEqual(initialLeft - 6);
+    expect(api.getPanel("design")!.group.width).toBeGreaterThanOrEqual(initialRight - 6);
+  });
+
   it("keeps the preview's floor when a side panel is tabbed into the preview group", () => {
     api.layout(1200, 700);
     buildEditLayout(api, 1200);

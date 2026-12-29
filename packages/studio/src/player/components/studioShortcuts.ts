@@ -105,7 +105,7 @@ export function useShortcutSections(host?: readonly ShortcutSection[]): readonly
   return sections.map((sec) => ({
     title: translateStudioText(sec.title),
     hints: sec.hints.map((h) => ({
-      key: translateStudioText(h.key),
+      key: h.key === "Space" ? "空格" : translateStudioText(h.key),
       label: translateStudioText(h.label),
     })),
   }));

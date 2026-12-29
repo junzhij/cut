@@ -1,4 +1,10 @@
-import { announceExternalFileChange } from "./fileChangeFanout";
+import {
+  announceExternalBrandKitsChange,
+  announceExternalFileChange,
+  announceExternalLibraryChange,
+  announceExternalProjectsChange,
+  announceExternalReferencesChange,
+} from "./fileChangeFanout";
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   mergeFileChangePayloads,
@@ -133,6 +139,22 @@ export function sseFileChangeChannel(
 ): () => void {
   const eventSource = new EventSource("/api/events");
   eventSource.addEventListener("file-change", onDelivery);
+  eventSource.addEventListener("references-change", (ev) => {
+    const decoded = decodeFileChange(ev);
+    if (decoded !== null) announceExternalReferencesChange(decoded);
+  });
+  eventSource.addEventListener("library-change", (ev) => {
+    const decoded = decodeFileChange(ev);
+    if (decoded !== null) announceExternalLibraryChange(decoded);
+  });
+  eventSource.addEventListener("projects-change", (ev) => {
+    const decoded = decodeFileChange(ev);
+    if (decoded !== null) announceExternalProjectsChange(decoded);
+  });
+  eventSource.addEventListener("brand-kits-change", (ev) => {
+    const decoded = decodeFileChange(ev);
+    if (decoded !== null) announceExternalBrandKitsChange(decoded);
+  });
   eventSource.addEventListener("history-away", () => dispatchEvent(new Event("history-away")));
   // Reopening the stream does not replay changes missed during a disconnect.
   let opened = false;

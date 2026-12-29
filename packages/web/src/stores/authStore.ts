@@ -5,6 +5,7 @@ import { getLocale, L, localizeServerError } from "../lib/i18n";
 
 interface AuthState {
   status: AuthStatusResponse | null;
+  initialized: boolean;
   checking: boolean;
   submitting: boolean;
   error: string | null;
@@ -17,6 +18,7 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>((set) => ({
   status: null,
+  initialized: false,
   checking: true,
   submitting: false,
   error: null,
@@ -25,10 +27,11 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ checking: true, error: null });
     try {
       const status = await api.getAuthStatus();
-      set({ status, checking: false });
+      set({ status, initialized: true, checking: false });
     } catch (err) {
       const loc = getLocale();
       set({
+        initialized: true,
         checking: false,
         error:
           err instanceof Error

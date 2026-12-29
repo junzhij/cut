@@ -18,8 +18,15 @@ function isStudioOwnScript(html: string, start: number): boolean {
   return src !== null && isGsapCoreUrl((src[1] ?? src[2] ?? src[3] ?? "").replace(/&amp;/gi, "&"));
 }
 
+// Benign non-script async stylesheet swap injected by older starter templates
+// (e.g. `<link rel="stylesheet" media="print" onload="this.media='all'">`)
+// never registers a GSAP timeline and must not stall thumbnail captures for 5000ms.
+const BENIGN_STYLESHEET_MEDIA_SWAP =
+  /(<link\b[^>]*\brel\s*=\s*(?:"stylesheet"|'stylesheet'|stylesheet)[^>]*?)\s+onload\s*=\s*(?:"this\.media\s*=\s*'all'\s*;?"|'this\.media\s*=\s*"all"\s*;?')/gi;
+
 // Code that could still register a timeline. Whatever is not known to be Studio's own counts, so unsure means held.
 export function hasAuthoredCode(html: string): boolean {
-  if (HANDLER_FRAME_TEMPLATE_OR_CHILD_COMPOSITION.test(html)) return true;
-  return findStartTags(html, "script").some((start) => !isStudioOwnScript(html, start));
+  const sanitized = html.replace(BENIGN_STYLESHEET_MEDIA_SWAP, "$1");
+  if (HANDLER_FRAME_TEMPLATE_OR_CHILD_COMPOSITION.test(sanitized)) return true;
+  return findStartTags(sanitized, "script").some((start) => !isStudioOwnScript(sanitized, start));
 }

@@ -1,0 +1,873 @@
+import {
+  LIBRARY_MUTATING_TOOL_NAMES,
+  LIBRARY_READ_ONLY_TOOL_NAMES,
+  LIBRARY_TOOL_DEFINITIONS,
+  type LibraryToolName,
+} from "./libraryMcp.js";
+import type { StudioMcpToolDefinition } from "./mcp.js";
+
+/**
+ * 22 Application-Level MCP tools exposed by `cut_app` (`--scope=app`).
+ * Unifies Global Asset Library curation (12 tools), Global Brand Kit library (3 tools),
+ * Project lifecycle & creative config management (5 tools), and Session / Task Dispatch (2 tools).
+ *
+ * Strictly enforces Zero Physical Delete: no tool in `cut_app` ever deletes files or folders on disk.
+ */
+export type AppExtraLibraryToolName =
+  | "library_audit"
+  | "library_batch_organize"
+  | "library_ingest_files"
+  | "library_manage_roots";
+
+export type AppBrandToolName =
+  | "brand_list_kits"
+  | "brand_get_kit"
+  | "brand_upsert_kit";
+
+export type AppProjectToolName =
+  | "project_list"
+  | "project_get"
+  | "project_manage"
+  | "project_list_resources"
+  | "project_configure";
+
+export type AppSessionToolName =
+  | "project_list_sessions"
+  | "project_dispatch_task";
+
+export type AppToolName =
+  | LibraryToolName
+  | AppExtraLibraryToolName
+  | AppBrandToolName
+  | AppProjectToolName
+  | AppSessionToolName;
+
+export const APP_READ_ONLY_TOOL_NAMES: readonly AppToolName[] = [
+  ...LIBRARY_READ_ONLY_TOOL_NAMES,
+  "library_audit",
+  "brand_list_kits",
+  "brand_get_kit",
+  "project_list",
+  "project_get",
+  "project_list_resources",
+  "project_list_sessions",
+];
+
+export const APP_MUTATING_TOOL_NAMES: readonly AppToolName[] = [
+  ...LIBRARY_MUTATING_TOOL_NAMES,
+  "library_batch_organize",
+  "library_ingest_files",
+  "library_manage_roots",
+  "brand_upsert_kit",
+  "project_manage",
+  "project_configure",
+  "project_dispatch_task",
+];
+
+export const APP_TOOL_NAMES: readonly AppToolName[] = [
+  ...APP_READ_ONLY_TOOL_NAMES,
+  ...APP_MUTATING_TOOL_NAMES,
+];
+
+/**
+ * Extended `--scope=library` tool list (original 8 + 4 curation tools = 12 library tools).
+ */
+export const EXTENDED_LIBRARY_TOOL_NAMES: readonly (LibraryToolName | AppExtraLibraryToolName)[] = [
+  ...LIBRARY_READ_ONLY_TOOL_NAMES,
+  "library_audit",
+  ...LIBRARY_MUTATING_TOOL_NAMES,
+  "library_batch_organize",
+  "library_ingest_files",
+  "library_manage_roots",
+];
+
+const APP_TOOL_SET = new Set<string>(APP_TOOL_NAMES);
+const APP_READ_ONLY_SET = new Set<string>(APP_READ_ONLY_TOOL_NAMES);
+
+export function isKnownAppTool(name: string): name is AppToolName {
+  return APP_TOOL_SET.has(name);
+}
+
+export function isReadOnlyAppTool(name: string): boolean {
+  return APP_READ_ONLY_SET.has(name);
+}
+
+const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
+  // ── Domain A+: Global Asset Library Curation & Organization (4 new tools) ──
+  {
+    name: "library_audit",
+    title: "Audit global asset library health and curation gaps",
+    readOnly: true,
+    description:
+      "Inspect the global asset library for curation opportunities and health issues: uncategorized items sitting in the managed root, items missing human descriptions or tags, duplicate file clusters (by SHA-256 or size+filename), and missing-on-disk items, along with per-kind/per-root totals and sample IDs ready for library_batch_organize.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        rootId: {
+          type: "string",
+          description: "Optional root ID to scope the audit to a single managed or mounted root.",
+        },
+        sampleLimit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 100,
+          description: "Maximum sample items returned per gap category (default 20, max 100).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "library_batch_organize",
+    title: "Batch categorize, move, tag, and describe library assets",
+    readOnly: false,
+    description:
+      "Organize up to 100 global library assets in one atomic operation: move managed assets into a target folder, add/remove/replace tags, set asset kind or defaultRoleTag, or apply individual title/description/tag/folder patches per item. Never deletes files.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        itemIds: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 100,
+          description: "Target item IDs to apply shared batch updates to.",
+        },
+        folderId: {
+          type: ["string", "null"],
+          description: "Move targeted managed items into this managed folder ID (or null for managed root). Read-only mounted items keep their disk folder and only update metadata.",
+        },
+        addTags: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 30,
+          description: "Append these tags to all targeted items.",
+        },
+        removeTags: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 30,
+          description: "Remove these tags from all targeted items.",
+        },
+        setTags: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 30,
+          description: "Replace the tag list on all targeted items.",
+        },
+        kind: {
+          type: "string",
+          enum: ["video", "audio", "image", "font", "svg", "reference"],
+          description: "Set asset category on all targeted items.",
+        },
+        defaultRoleTag: {
+          type: "string",
+          maxLength: 64,
+          description: "Set default reference role tag (e.g. '节奏', '转场', '配色') on targeted items.",
+        },
+        patches: {
+          type: "array",
+          maxItems: 100,
+          description: "Per-item metadata/folder patches for bespoke titles and descriptions.",
+          items: {
+            type: "object",
+            properties: {
+              itemId: { type: "string" },
+              title: { type: "string", maxLength: 160 },
+              description: { type: "string", maxLength: 2000 },
+              tags: { type: "array", items: { type: "string" }, maxItems: 30 },
+              addTags: { type: "array", items: { type: "string" }, maxItems: 30 },
+              removeTags: { type: "array", items: { type: "string" }, maxItems: 30 },
+              notes: { type: "string", maxLength: 2000 },
+              defaultRoleTag: { type: "string", maxLength: 64 },
+              kind: { type: "string", enum: ["video", "audio", "image", "font", "svg", "reference"] },
+              folderId: { type: ["string", "null"] },
+            },
+            required: ["itemId"],
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "library_ingest_files",
+    title: "Ingest local host media/font/SVG files into managed global library",
+    readOnly: false,
+    description:
+      "Import one or more files from allowed local filesystem roots into Cut's managed global library (~/.cut/library/files/) using CoW reflink or safe copy, probe technical specs/thumbnails, and index titles, descriptions, and tags. Provide either `files` (per-file metadata objects) or `paths` (shorthand path list). Original host files are never modified or deleted.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        files: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          description: "Local files to ingest with optional per-file metadata.",
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string", description: "Absolute local file path within allowed roots." },
+              folderId: { type: ["string", "null"], description: "Optional managed folder ID override." },
+              title: { type: "string", maxLength: 160 },
+              description: { type: "string", maxLength: 2000 },
+              tags: { type: "array", items: { type: "string" }, maxItems: 30 },
+              notes: { type: "string", maxLength: 2000 },
+              defaultRoleTag: { type: "string", maxLength: 64 },
+              kind: { type: "string", enum: ["video", "audio", "image", "font", "svg", "reference"] },
+            },
+            required: ["path"],
+            additionalProperties: false,
+          },
+        },
+        paths: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: { type: "string" },
+          description: "Shorthand list of absolute local file paths to ingest (alternative to `files`).",
+        },
+        folderId: {
+          type: ["string", "null"],
+          description: "Default managed folder ID for ingested files.",
+        },
+        sharedTags: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 20,
+          description: "Tags added to every ingested file in this batch.",
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 20,
+          description: "Shorthand tags applied when using `paths`.",
+        },
+        defaultRoleTag: {
+          type: "string",
+          maxLength: 64,
+          description: "Default reference role tag applied when using `paths`.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "library_manage_roots",
+    title: "Mount, rescan, update, or unmount external asset directories",
+    readOnly: false,
+    description:
+      "Manage global library storage roots: list all roots, mount an external local directory as a zero-copy read-only index, rescan a root with inode rename auto-healing, update root name/description, or unmount an external root index without touching any files on disk.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "mount", "rescan", "update_meta", "unmount"],
+          description: "Root management operation.",
+        },
+        dir: {
+          type: "string",
+          description: "Absolute local directory path (required for action='mount', must be inside allowed roots).",
+        },
+        rootId: {
+          type: "string",
+          description: "Target root ID (required for 'rescan', 'update_meta', and 'unmount').",
+        },
+        name: {
+          type: "string",
+          maxLength: 120,
+          description: "Display name for the root (optional for 'mount' and 'update_meta').",
+        },
+        description: {
+          type: "string",
+          maxLength: 2000,
+          description: "Human/Agent description of what assets live in this root.",
+        },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+
+  // ── Domain B: Global Brand Kit Library (3 tools) ──────────────────────────
+  {
+    name: "brand_list_kits",
+    title: "List Global Brand Kits and official brand presets",
+    readOnly: true,
+    description:
+      "List all user-managed Global Brand Kits (~/.cut/brand-kits/) and Cut's 4 official Brand Presets, including color tokens, display/body/mono typography, version, and asset counts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        includePresets: {
+          type: "boolean",
+          description: "Include official starter presets alongside global kits (default true).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "brand_get_kit",
+    title: "Get full Global Brand Kit or official preset specification",
+    readOnly: true,
+    description:
+      "Inspect full palette colors, typography, motion choreography rules, uploaded brand assets, and rendered frame.md markdown for a Global Brand Kit (kitId) or official preset (presetId).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kitId: {
+          type: "string",
+          description: "Global Brand Kit ID.",
+        },
+        presetId: {
+          type: "string",
+          enum: ["obsidian-studio", "warm-paper", "biennale-yellow", "electric-cobalt"],
+          description:
+            "Official Brand Preset ID ('obsidian-studio' | 'warm-paper' | 'biennale-yellow' | 'electric-cobalt').",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "brand_upsert_kit",
+    title: "Create or update a Global Brand Kit",
+    readOnly: false,
+    description:
+      "Create a new Global Brand Kit (optionally seeded from an official preset or an existing project's brand tokens) or update an existing Global Brand Kit's name, tagline, hex color tokens, typography, motion profile, and brand rules. Never deletes brand kits.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kitId: {
+          type: "string",
+          description: "Existing Global Brand Kit ID to update. Omit to create a new Global Brand Kit.",
+        },
+        name: {
+          type: "string",
+          maxLength: 120,
+          description: "Brand kit display name (required when creating unless seeded from preset/project).",
+        },
+        tagline: {
+          type: "string",
+          maxLength: 240,
+        },
+        sourcePresetId: {
+          type: "string",
+          enum: ["obsidian-studio", "warm-paper", "biennale-yellow", "electric-cobalt"],
+          description:
+            "Optional official preset ID ('obsidian-studio' | 'warm-paper' | 'biennale-yellow' | 'electric-cobalt') to seed initial tokens when creating.",
+        },
+        fromProjectId: {
+          type: "string",
+          description: "Optional project ID whose current bound Brand Kit should be promoted/saved as a Global Brand Kit.",
+        },
+        colors: {
+          type: "array",
+          maxItems: 16,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              name: { type: "string" },
+              role: {
+                type: "string",
+                enum: [
+                  "background",
+                  "surface",
+                  "main",
+                  "secondary",
+                  "accent",
+                  "text",
+                  "neutral",
+                  "ground",
+                  "ink",
+                  "muted",
+                  "accent2",
+                  "custom",
+                ],
+                description:
+                  "Canonical BrandColorRole: 'background' | 'surface' | 'main' | 'secondary' | 'accent' | 'text' | 'neutral'.",
+              },
+              hex: { type: "string", description: "Hex color like #10b981." },
+            },
+            required: ["role", "hex"],
+            additionalProperties: false,
+          },
+        },
+        typography: {
+          type: "object",
+          properties: {
+            displayFont: { type: "string" },
+            bodyFont: { type: "string" },
+            monoFont: { type: "string" },
+            headlineWeight: {
+              type: ["string", "number"],
+              description: "Headline font weight (e.g. '700' or 700).",
+            },
+            letterSpacing: { type: "string" },
+          },
+          additionalProperties: false,
+        },
+        motion: {
+          type: "object",
+          properties: {
+            pacing: {
+              type: "string",
+              enum: ["snappy", "editorial", "cinematic", "playful"],
+              description: "Brand motion pacing profile.",
+            },
+            defaultEase: {
+              type: "string",
+              description: "Default GSAP ease (e.g. 'power3.out', 'expo.out').",
+            },
+            notes: { type: "string" },
+            tempo: {
+              type: "string",
+              enum: ["calm", "balanced", "snappy", "kinetic", "editorial", "cinematic", "playful"],
+              description: "Alias for `pacing`.",
+            },
+            primaryEase: {
+              type: "string",
+              description: "Alias for `defaultEase`.",
+            },
+          },
+          additionalProperties: false,
+        },
+        rules: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 30,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+
+  // ── Domain C: Project Lifecycle, Creative Config & Resource Management (5 tools) ──
+  {
+    name: "project_list",
+    title: "List and search Cut video projects",
+    readOnly: true,
+    description:
+      "List all video projects managed or imported in Cut with filters for keyword query, source ('managed' | 'imported'), and aspect ratio ('16:9' | '9:16' | '1:1'). Returns specs, bound Brand Kit info, reference count, active session status, and Studio Web workspace URL (#project/<id>).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          maxLength: 200,
+          description: "Search project name, slug, description, or directory path.",
+        },
+        source: {
+          type: "string",
+          enum: ["all", "managed", "imported"],
+          description: "Filter by project storage source (default 'all').",
+        },
+        aspectRatio: {
+          type: "string",
+          enum: ["all", "16:9", "9:16", "1:1"],
+          description: "Filter by canvas aspect ratio (default 'all').",
+        },
+        sortBy: {
+          type: "string",
+          enum: ["updatedAt", "createdAt", "name"],
+          description: "Sort order (default 'updatedAt' descending).",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 200,
+          description: "Maximum projects to return (default 50).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "project_get",
+    title: "Get comprehensive project status and creative configuration",
+    readOnly: true,
+    description:
+      "Return a complete application-level overview of a Cut project: metadata & canvas specs, writable vs read-only state, compositions, categorized resource counts & byte totals, bound Brand Kit & sync drift status, multi-reference videos & quota, script.md / transcript summary, exported renders, chat session summary, and direct Studio Web URL.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: {
+          type: "string",
+          description: "Project ID (defaults to active session CUT_MCP_PROJECT_ID when called inside a project session).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "project_manage",
+    title: "Create, import, update, or unregister a Cut project",
+    readOnly: false,
+    description:
+      "Manage video project lifecycle without physical deletion: create a new project (with aspectRatio, duration, fps, optional Brand Kit, initial script, and one-shot global library asset/reference imports), import an existing local HyperFrames folder, update project metadata/canvas specs, or unregister an external imported project from Cut's list without touching disk files.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["create", "import_dir", "update", "unregister"],
+          description: "Project lifecycle operation.",
+        },
+        projectId: {
+          type: "string",
+          description: "Target project ID (required for 'update' and 'unregister'; defaults to active session project for 'update').",
+        },
+        name: {
+          type: "string",
+          maxLength: 160,
+          description: "Project name (required for 'create'; optional for 'import_dir' and 'update').",
+        },
+        description: {
+          type: "string",
+          maxLength: 2000,
+          description: "Project description or creative brief.",
+        },
+        dir: {
+          type: "string",
+          description: "Existing local directory path for action='import_dir' (must be within allowed filesystem roots).",
+        },
+        mode: {
+          type: "string",
+          enum: ["blank", "make", "script", "reference"],
+          description: "Creation workflow mode for action='create' (default 'blank').",
+        },
+        aspectRatio: {
+          type: "string",
+          enum: ["16:9", "9:16", "1:1"],
+          description: "Canvas aspect ratio preset (default '16:9').",
+        },
+        fps: {
+          type: "integer",
+          minimum: 1,
+          maximum: 120,
+          description: "Frames per second (default 30).",
+        },
+        duration: {
+          type: "number",
+          minimum: 0.5,
+          maximum: 3600,
+          description: "Composition duration in seconds (default 10).",
+        },
+        brandKitId: {
+          type: "string",
+          description: "Optional Global Brand Kit ID to bind on creation.",
+        },
+        brandPresetId: {
+          type: "string",
+          enum: ["obsidian-studio", "warm-paper", "biennale-yellow", "electric-cobalt"],
+          description:
+            "Optional official Brand Preset ID ('obsidian-studio' | 'warm-paper' | 'biennale-yellow' | 'electric-cobalt') to apply on creation (when brandKitId is not set).",
+        },
+        script: {
+          type: "string",
+          maxLength: 50000,
+          description: "Optional voiceover/storyboard script written to script.md on creation.",
+        },
+        prompt: {
+          type: "string",
+          maxLength: 20000,
+          description: "Optional creative direction prompt stored for initialPrompt (or dispatched immediately if autoDispatchPrompt=true).",
+        },
+        importLibraryItemIds: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 50,
+          description: "Optional Global Library item IDs to materialize into project assets/ right upon creation.",
+        },
+        referenceLibraryItemIds: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 20,
+          description: "Optional Global Library video item IDs to attach as project Reference Videos right upon creation.",
+        },
+        syncIndexHtml: {
+          type: "boolean",
+          description: "For action='update': also update #root data-width/data-height/data-duration in index.html when writable (default true).",
+        },
+        autoDispatchPrompt: {
+          type: "boolean",
+          description: "For action='create': immediately create a session and dispatch initialPrompt/prompt in the background (default false).",
+        },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "project_list_resources",
+    title: "List and filter a project's files, media assets, compositions, and renders",
+    readOnly: true,
+    description:
+      "Inventory all files and assets inside a Cut project (filtered by category or search query), including file sizes, probed video/audio/image dimensions & durations, reference badges, writable status, and exported renders.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: {
+          type: "string",
+          description: "Project ID (defaults to active session CUT_MCP_PROJECT_ID).",
+        },
+        category: {
+          type: "string",
+          enum: [
+            "all",
+            "media",
+            "video",
+            "audio",
+            "image",
+            "svg",
+            "font",
+            "composition",
+            "code",
+            "render",
+          ],
+          description: "Resource category filter (default 'all').",
+        },
+        query: {
+          type: "string",
+          maxLength: 200,
+          description: "Optional substring filter on relative path or filename.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "project_configure",
+    title: "Configure project reference videos, Brand Kit binding, or script",
+    readOnly: false,
+    description:
+      "Manage a project's structured creative configuration safely without hand-editing internal JSON caches: attach/reorder/annotate/analyze/unlink multi-reference videos, bind/detach/sync Global Brand Kits, or read/write script.md.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: {
+          type: "string",
+          description: "Target project ID (defaults to active session CUT_MCP_PROJECT_ID).",
+        },
+        target: {
+          type: "string",
+          enum: ["references", "brand_kit", "script"],
+          description: "Creative configuration domain to manage.",
+        },
+        action: {
+          type: "string",
+          enum: [
+            // references actions
+            "list",
+            "add_from_library",
+            "link_asset",
+            "update",
+            "reorder",
+            "analyze_keyframes",
+            "unlink",
+            // brand_kit actions
+            "get",
+            "bind_global",
+            "apply_preset",
+            "detach",
+            "pull_from_global",
+            "push_to_global",
+            // script actions
+            "save_script",
+          ],
+          description: "Operation within the chosen target domain.",
+        },
+        // References fields
+        libraryItemId: {
+          type: "string",
+          description: "Global Library video item ID for references action='add_from_library'.",
+        },
+        assetPaths: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 20,
+          description: "Project-relative video paths (e.g. ['assets/sample.mp4']) for references action='link_asset'.",
+        },
+        referenceId: {
+          type: "string",
+          description: "Target reference ID for references action='update' | 'analyze_keyframes' | 'unlink'.",
+        },
+        orderedReferenceIds: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 30,
+          description: "Complete ordered reference ID list for references action='reorder'.",
+        },
+        label: {
+          type: "string",
+          maxLength: 160,
+          description: "Display label for references action='update'.",
+        },
+        roleTag: {
+          type: "string",
+          maxLength: 64,
+          description: "Reference role tag (e.g. '节奏', '转场', '配色', '构图', '人声/音频').",
+        },
+        notes: {
+          type: "string",
+          maxLength: 2000,
+          description: "Director notes on what to borrow from this reference video.",
+        },
+        syncOffsetSec: {
+          type: "number",
+          description: "Playhead sync offset in seconds for references action='update'.",
+        },
+        // Brand kit fields
+        brandKitId: {
+          type: "string",
+          description: "Global Brand Kit ID for brand_kit action='bind_global' (or target kit for 'push_to_global').",
+        },
+        brandPresetId: {
+          type: "string",
+          enum: ["obsidian-studio", "warm-paper", "biennale-yellow", "electric-cobalt"],
+          description:
+            "Official Brand Preset ID ('obsidian-studio' | 'warm-paper' | 'biennale-yellow' | 'electric-cobalt') for brand_kit action='apply_preset'.",
+        },
+        newGlobalKitName: {
+          type: "string",
+          maxLength: 120,
+          description: "Name when promoting a project's brand tokens into a new Global Brand Kit via 'push_to_global'.",
+        },
+        // Script fields
+        scriptContent: {
+          type: "string",
+          maxLength: 100000,
+          description: "Markdown script content written to script.md for script action='save_script'.",
+        },
+      },
+      required: ["target", "action"],
+      additionalProperties: false,
+    },
+  },
+
+  // ── Domain D: Project Agent Sessions & Task Dispatch (2 tools) ────────────
+  {
+    name: "project_list_sessions",
+    title: "List project Agent sessions and inspect turn history",
+    readOnly: true,
+    description:
+      "List Coding Agent chat sessions for a project, or pass sessionId with includeTurns=true to inspect turn prompts, assistant summaries, tool calls, file diff summaries, queue status, and pending permissions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: {
+          type: "string",
+          description: "Project ID (defaults to active session CUT_MCP_PROJECT_ID when sessionId is omitted).",
+        },
+        sessionId: {
+          type: "string",
+          description: "Optional specific session ID to inspect in detail.",
+        },
+        includeTurns: {
+          type: "boolean",
+          description: "Include recent turn history and diff summaries (default true when sessionId is provided).",
+        },
+        turnLimit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          description: "Maximum recent turns to return (default 10).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "project_dispatch_task",
+    title: "Dispatch or enqueue a background Agent task on a project",
+    readOnly: false,
+    description:
+      "Create or reuse a Coding Agent session on a target Cut project and asynchronously run or enqueue a creative/editing prompt. Protected by recursion guards (blocks self-session dispatch and nested sub-dispatches). Check progress via project_list_sessions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: {
+          type: "string",
+          description: "Target project ID (required unless called from a different session with explicit target).",
+        },
+        prompt: {
+          type: "string",
+          minLength: 1,
+          maxLength: 40000,
+          description: "Task instructions to send to the project's Coding Agent.",
+        },
+        sessionId: {
+          type: "string",
+          description: "Optional existing session ID on that project to reuse. Omit to create a dedicated session.",
+        },
+        title: {
+          type: "string",
+          maxLength: 120,
+          description: "Title when creating a new session (e.g. '自动套版与首版粗剪').",
+        },
+        agentId: {
+          type: "string",
+          enum: ["antigravity", "claude", "codex", "opencode", "sandbox"],
+          description: "Optional Coding Agent provider override (defaults to the server's active authenticated agent).",
+        },
+        model: {
+          type: "string",
+          maxLength: 120,
+          description: "Optional model identifier (defaults to 'default').",
+        },
+        permissionMode: {
+          type: "string",
+          enum: ["auto", "ask", "full_access"],
+          description: "Permission mode for the dispatched session (default 'auto').",
+        },
+        thinkingEffort: {
+          type: "string",
+          enum: ["low", "medium", "high"],
+          description: "Reasoning effort hint (default 'medium').",
+        },
+        activeSkills: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 12,
+          description: "Optional skill slugs (e.g. ['hyperframes', 'style-sampling']) to activate.",
+        },
+        mode: {
+          type: "string",
+          enum: ["enqueue", "steer"],
+          description: "Queue behind active turn ('enqueue', default) or interrupt/steer ('steer').",
+        },
+      },
+      required: ["projectId", "prompt"],
+      additionalProperties: false,
+    },
+  },
+];
+
+export const APP_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
+  ...LIBRARY_TOOL_DEFINITIONS,
+  ...APP_EXTRA_TOOL_DEFINITIONS,
+];
+
+export const EXTENDED_LIBRARY_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
+  ...LIBRARY_TOOL_DEFINITIONS,
+  ...APP_EXTRA_TOOL_DEFINITIONS.filter((d) => d.name.startsWith("library_")),
+];
+
+export interface AppMcpSnippetResponse {
+  serverName: "cut_app";
+  scope: "app";
+  toolCount: number;
+  mcpCliPath: string;
+  serverUrl: string;
+  tokenFilePath: string;
+  localAutoAuth: boolean;
+  snippets: {
+    claudeDesktopJson: Record<string, unknown>;
+    claudeCodeCli: string;
+    codexToml: string;
+    antigravityJson: Record<string, unknown>;
+  };
+}

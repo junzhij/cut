@@ -4,6 +4,7 @@ import {
   localizeModelDescription,
   localizeModelLabel,
   localizePermissionDescription,
+  localizeProjectSource,
   localizeServerError,
   localizeSkillLintMessage,
 } from "./i18n";
@@ -78,6 +79,24 @@ describe("@cut/web i18n localization helpers", () => {
     expect(localizePermissionDescription("删除文件：temp.mp4", "en")).toBe(
       "Delete file: temp.mp4",
     );
+    expect(
+      localizePermissionDescription(
+        "Allow Cut Sandbox to inspect Studio and apply composition edits to index.html",
+        "zh-CN",
+      ),
+    ).toBe("允许 Cut 内置沙盒检查工作台画布并将修改写入 index.html");
+    expect(
+      localizePermissionDescription("Confirm high-risk action (render) requested in prompt", "zh-CN"),
+    ).toBe("确认执行提示词请求的高风险操作（render）");
+    expect(localizePermissionDescription("Allow Claude Code to run Bash", "zh-CN")).toBe(
+      "允许 Claude Code 调用工具 Bash",
+    );
+    expect(localizePermissionDescription("Allow Codex file change", "zh-CN")).toBe(
+      "允许 Codex 修改工作区文件",
+    );
+    expect(localizePermissionDescription("Allow Antigravity tool 'run_command'", "zh-CN")).toBe(
+      "允许 Antigravity 调用工具 'run_command'",
+    );
   });
 
   it("localizes store/server errors and supports live zh-CN <-> en toggling on store fallbacks", () => {
@@ -95,7 +114,21 @@ describe("@cut/web i18n localization helpers", () => {
       ["Authentication failed", "身份验证失败"],
       ["Login failed", "登录失败，请稍后重试"],
       ["Turn failed", "本轮执行失败"],
+      ["Failed to rename project", "重命名项目失败"],
+      [
+        "Reference video exceeds the 512 MB limit. Please trim or compress it first.",
+        "参考视频超出 512 MB 大小上限，请先压缩或裁剪后再上传。",
+      ],
+      [
+        "Unsupported reference file type. Please choose an MP4, WebM, MOV, or MKV video.",
+        "不支持的参考文件格式，请选择 MP4、WebM、MOV 或 MKV 视频文件。",
+      ],
     ];
+
+    expect(localizeProjectSource("managed", "zh-CN")).toBe("托管项目");
+    expect(localizeProjectSource("imported", "zh-CN")).toBe("本地挂载");
+    expect(localizeProjectSource("managed", "en")).toBe("Managed");
+    expect(localizeProjectSource("imported", "en")).toBe("Imported");
 
     for (const [en, zh] of storeErrors) {
       expect(localizeServerError(en, "zh-CN")).toBe(zh);

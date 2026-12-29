@@ -1,12 +1,14 @@
 import { useRef, useCallback, useEffect, memo } from "react";
 import {
+  Decoration,
   EditorView,
   keymap,
   lineNumbers,
   highlightActiveLine,
   highlightActiveLineGutter,
+  type DecorationSet,
 } from "@codemirror/view";
-import { EditorState, Annotation } from "@codemirror/state";
+import { EditorState, Annotation, StateEffect, StateField } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
@@ -22,6 +24,31 @@ import { studioCodeTheme } from "./studioCodeTheme";
 // commit writing the source) so the update listener doesn't mistake it for a
 // user keystroke and trigger a re-save + preview reload.
 const ExternalSync = Annotation.define<boolean>();
+
+const SetRevealHighlight = StateEffect.define<{ fromLine: number; toLine: number } | null>();
+const revealLineMark = Decoration.line({ class: "bg-accent/15" });
+const revealHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    let next = deco.map(tr.changes);
+    for (const effect of tr.effects) {
+      if (effect.is(SetRevealHighlight)) {
+        if (!effect.value) return Decoration.none;
+        const { fromLine, toLine } = effect.value;
+        const maxLine = tr.state.doc.lines;
+        const start = Math.max(1, Math.min(fromLine, maxLine));
+        const end = Math.max(start, Math.min(toLine, maxLine));
+        const marks = [];
+        for (let ln = start; ln <= end; ln++) {
+          marks.push(revealLineMark.range(tr.state.doc.line(ln).from));
+        }
+        next = Decoration.set(marks);
+      }
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 const LANGUAGE_EXTENSIONS: Record<string, () => Extension> = {
   html: () => html(),
@@ -63,6 +90,7 @@ interface SourceEditorProps {
   onChange?: (content: string) => void;
   readOnly?: boolean;
   revealOffset?: number | null;
+  revealLineRange?: { line: number; endLine?: number; nonce: number } | null;
 }
 
 export const SourceEditor = memo(function SourceEditor({
@@ -72,6 +100,7 @@ export const SourceEditor = memo(function SourceEditor({
   onChange,
   readOnly = false,
   revealOffset,
+  revealLineRange,
 }: SourceEditorProps) {
   const editorRef = useRef<EditorView | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -115,6 +144,7 @@ export const SourceEditor = memo(function SourceEditor({
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap]),
           getLanguageExtension(lang),
           studioCodeTheme,
+          revealHighlightField,
           updateListener,
           EditorState.readOnly.of(readOnly),
         ],
@@ -155,6 +185,31 @@ export const SourceEditor = memo(function SourceEditor({
       effects: EditorView.scrollIntoView(pos, { y: "center" }),
     });
   }, [revealOffset]);
+
+  useEffect(() => {
+    const view = editorRef.current;
+    if (!view || !revealLineRange || revealLineRange.line < 1) return;
+    const totalLines = view.state.doc.lines;
+    const targetLine = Math.max(1, Math.min(revealLineRange.line, totalLines));
+    const endLine = Math.max(
+      targetLine,
+      Math.min(revealLineRange.endLine ?? targetLine, totalLines),
+    );
+    const lineInfo = view.state.doc.line(targetLine);
+    view.dispatch({
+      selection: { anchor: lineInfo.from },
+      effects: [
+        EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+        SetRevealHighlight.of({ fromLine: targetLine, toLine: endLine }),
+      ],
+    });
+    const timer = window.setTimeout(() => {
+      if (editorRef.current === view) {
+        view.dispatch({ effects: SetRevealHighlight.of(null) });
+      }
+    }, 1600);
+    return () => window.clearTimeout(timer);
+  }, [revealLineRange?.nonce, filePath]);
 
   return <div ref={mountEditor} className="h-full w-full overflow-hidden" />;
 });

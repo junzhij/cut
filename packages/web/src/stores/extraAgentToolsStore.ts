@@ -1,5 +1,6 @@
 import type { ExtraAgentToolsInput, ModelContextTool, StudioAgentToolsDeps } from "@cut/studio";
 import { create } from "zustand";
+import { createStudioPlaybackTool } from "../lib/studioPlaybackTool";
 
 type ExtraToolEntry =
   | { id: string; tool: ModelContextTool }
@@ -44,12 +45,20 @@ export const useExtraAgentToolsStore = create<ExtraAgentToolsState>((set) => ({
   clear: () => set({ entries: [] }),
 }));
 
+const BUILTIN_HOST_TOOLS: readonly ModelContextTool[] = [createStudioPlaybackTool()];
+
 export function buildExtraAgentToolsInput(
   entries: readonly ExtraToolEntry[],
-): ExtraAgentToolsInput | undefined {
-  if (entries.length === 0) return undefined;
-  return (deps: StudioAgentToolsDeps) =>
-    entries.map((entry) => ("tool" in entry ? entry.tool : entry.factory(deps)));
+): ExtraAgentToolsInput {
+  return (deps: StudioAgentToolsDeps) => {
+    const custom = entries.map((entry) => ("tool" in entry ? entry.tool : entry.factory(deps)));
+    const names = new Set(custom.map((t) => t.name));
+    const merged = [...custom];
+    for (const builtin of BUILTIN_HOST_TOOLS) {
+      if (!names.has(builtin.name)) merged.push(builtin);
+    }
+    return merged;
+  };
 }
 
 declare global {

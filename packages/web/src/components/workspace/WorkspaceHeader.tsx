@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ProjectRecord } from "@cut/shared";
 import {
   getPanelTitle,
+  PANEL_DEFINITIONS,
   useDockLayoutStore,
   type PanelId,
   type StudioHostHeaderState,
@@ -9,7 +10,9 @@ import {
 import {
   ArrowCounterClockwise,
   ArrowLeft,
+  Books,
   Camera,
+  CaretDown,
   Check,
   Command,
   Export,
@@ -22,11 +25,17 @@ import {
   SlidersHorizontal,
   SpinnerGap,
   Sun,
+  Swatches,
   TerminalWindow,
   TextAa,
 } from "@phosphor-icons/react";
+import { isBlockingModalOpen } from "../../hooks/useModalFocusTrap";
+import { useViewportMetrics } from "../../hooks/useViewportMetrics";
 import { localizeProjectSource, useI18n } from "../../lib/i18n";
+import { persistSettingsPreferences } from "../../lib/settingsSync";
 import { getWebMcpBridgeSnapshot, subscribeWebMcpBridge } from "../../lib/webmcpBridge";
+import { useAppAgentActivity } from "../../stores/appSessionStore";
+import { useAuthStore } from "../../stores/authStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore, type WorkspacePreset } from "../../stores/uiStore";
@@ -40,6 +49,47 @@ interface WorkspaceHeaderProps {
   onSelectProject: (projectId: string) => void;
 }
 
+function PresetSchematic({ id, active }: { id: WorkspacePreset; active: boolean }) {
+  const accent = active ? "var(--cut-accent-green)" : "var(--cut-text-tertiary)";
+  const muted = active ? "var(--cut-accent-green-border)" : "var(--cut-border-light)";
+  return (
+    <svg
+      width="22"
+      height="16"
+      viewBox="0 0 22 16"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0 mt-0.5"
+    >
+      <rect x="0.75" y="0.75" width="20.5" height="14.5" rx="2.25" stroke={muted} strokeWidth="1" />
+      {id === "studio" && (
+        <>
+          <rect x="2.5" y="2.5" width="4" height="11" rx="0.8" fill={accent} fillOpacity="0.6" />
+          <rect x="7.5" y="2.5" width="7" height="6.5" rx="0.8" fill={accent} />
+          <rect x="15.5" y="2.5" width="4" height="6.5" rx="0.8" fill={accent} fillOpacity="0.45" />
+          <rect x="7.5" y="10" width="12" height="3.5" rx="0.8" fill={accent} fillOpacity="0.45" />
+        </>
+      )}
+      {id === "agent_preview" && (
+        <>
+          <rect x="2.5" y="2.5" width="5" height="11" rx="0.8" fill={accent} fillOpacity="0.6" />
+          <rect x="8.5" y="2.5" width="11" height="7" rx="0.8" fill={accent} />
+          <rect x="8.5" y="10.5" width="11" height="3" rx="0.8" fill={accent} fillOpacity="0.45" />
+        </>
+      )}
+      {id === "canvas_focus" && (
+        <>
+          <rect x="2.5" y="2.5" width="17" height="7.5" rx="0.8" fill={accent} />
+          <rect x="2.5" y="11" width="17" height="2.5" rx="0.8" fill={accent} fillOpacity="0.45" />
+        </>
+      )}
+      {id === "clean_preview" && (
+        <rect x="2.5" y="2.5" width="17" height="11" rx="1" fill={accent} />
+      )}
+    </svg>
+  );
+}
+
 export function WorkspaceHeader({
   project,
   projectId,
@@ -48,8 +98,10 @@ export function WorkspaceHeader({
   onSelectProject,
 }: WorkspaceHeaderProps) {
   const { locale, l } = useI18n();
+  const authenticated = useAuthStore((s) => s.status?.authenticated ?? false);
   const { projects } = useProjectStore();
   const { sessions, activeSessionId, mcpStatus } = useSessionStore();
+  const appActivity = useAppAgentActivity();
   const {
     theme,
     toggleTheme,
@@ -63,6 +115,8 @@ export function WorkspaceHeader({
     toggleTerminal,
     setSettingsOpen,
     setCommandPaletteOpen,
+    openBrandKitStudio,
+    openLibraryStudio,
     timelineVisible,
     setTimelineVisible,
     studioLeftDockVisible,
@@ -122,9 +176,29 @@ export function WorkspaceHeader({
 
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const viewMenuRef = useRef<HTMLDivElement | null>(null);
+  const vp = useViewportMetrics();
   const dockPanels = useDockLayoutStore((s) => s.panels);
   const dockOpenPanels = useDockLayoutStore((s) => s.openPanels);
+  const dockVisiblePanels = useDockLayoutStore((s) => s.visiblePanels);
   const toggleDockPanel = useDockLayoutStore((s) => s.togglePanel);
+
+  const actualLeftDockVisible = [...dockVisiblePanels].some(
+    (id) => PANEL_DEFINITIONS[id]?.zone === "left",
+  );
+  const actualRightDockVisible = [...dockVisiblePanels].some(
+    (id) => PANEL_DEFINITIONS[id]?.zone === "right",
+  );
+  const mobileSideDockActive =
+    vp.isMobile &&
+    !dockVisiblePanels.has("preview") &&
+    (actualLeftDockVisible || actualRightDockVisible);
+
+  const restoreMobilePreview = () => {
+    const dockStore = useDockLayoutStore.getState();
+    dockStore.setZoneVisible("left", false);
+    dockStore.setZoneVisible("right", false);
+    dockStore.controller?.setGroupVisible("preview", true);
+  };
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
@@ -133,7 +207,7 @@ export function WorkspaceHeader({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setViewMenuOpen(false);
+      if (e.key === "Escape" && !isBlockingModalOpen()) setViewMenuOpen(false);
     };
     document.addEventListener("mousedown", onDocDown);
     document.addEventListener("keydown", onKey);
@@ -160,7 +234,7 @@ export function WorkspaceHeader({
       }}
     >
       {/* Left: Back + Sidebar Toggle + Project Switcher */}
-      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
         <button
           type="button"
           onClick={onBackHome}
@@ -175,45 +249,85 @@ export function WorkspaceHeader({
 
         <button
           type="button"
+          data-testid="workspace-toggle-sidebar-btn"
           onClick={() => setLeftSidebarCollapsed(!leftSidebarCollapsed)}
-          className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center shrink-0"
+          className="cut-btn-ghost relative h-7 w-7 inline-flex items-center justify-center shrink-0"
+          style={
+            !leftSidebarCollapsed
+              ? {
+                  background: "var(--cut-surface2)",
+                  color: "var(--cut-heading)",
+                }
+              : undefined
+          }
           title={
             leftSidebarCollapsed
-              ? l("展开 AI 智能体侧栏", "Show Agent Sidebar")
+              ? l("展开 AI 智能体侧栏 (⌘J 切换总制片)", "Show Agent Sidebar (⌘J for App Producer)")
               : l("收起 AI 智能体侧栏", "Collapse Agent Sidebar")
           }
           aria-label={l("切换智能体侧栏", "Toggle agent sidebar")}
         >
           <SidebarSimple size={14} weight={leftSidebarCollapsed ? "regular" : "fill"} />
+          {leftSidebarCollapsed && (appActivity.isBusy || appActivity.needsApproval) && (
+            <span
+              data-testid="workspace-collapsed-app-busy-dot"
+              className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full cut-pulse-dot"
+              style={{
+                background: appActivity.needsApproval
+                  ? "var(--cut-accent-amber)"
+                  : "var(--cut-accent-green)",
+              }}
+            />
+          )}
         </button>
 
-        <div className="flex items-center gap-2 min-w-0">
-          {projects.length > 1 ? (
-            <select
-              aria-label={l("切换项目", "Switch project")}
-              value={projectId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                if (nextId && nextId !== projectId) {
-                  onSelectProject(nextId);
-                }
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {mobileSideDockActive ? (
+            <button
+              type="button"
+              data-testid="mobile-back-to-preview"
+              onClick={restoreMobilePreview}
+              className="h-7 px-2 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+              style={{
+                background: "var(--cut-accent-green-light)",
+                border: "1px solid var(--cut-accent-green-border)",
+                color: "var(--cut-accent-green)",
               }}
-              className="cut-input h-7 px-2 text-[12px] font-semibold max-w-[130px] sm:max-w-[190px] truncate"
-              style={{ color: "var(--cut-heading)" }}
+              title={l("返回全宽画布预览", "Return to full-width canvas preview")}
             >
-              {!projects.some((p) => p.id === projectId) && (
-                <option value={projectId}>{project?.name ?? projectId}</option>
-              )}
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              <ArrowLeft size={12} />
+              <span>{l("返回预览", "Preview")}</span>
+            </button>
+          ) : projects.length > 1 ? (
+            <div className="cut-select-wrap max-w-[140px] sm:max-w-[210px] min-w-[76px]">
+              <select
+                aria-label={l("切换项目", "Switch project")}
+                value={projectId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  if (nextId && nextId !== projectId) {
+                    onSelectProject(nextId);
+                  }
+                }}
+                className="cut-input cut-select h-7 pl-2 text-[12px] font-semibold w-full truncate"
+                style={{ color: "var(--cut-heading)" }}
+              >
+                {!projects.some((p) => p.id === projectId) && (
+                  <option value={projectId}>{project?.name ?? projectId}</option>
+                )}
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <CaretDown size={10} className="cut-select-caret" />
+            </div>
           ) : (
             <span
-              className="text-[12px] sm:text-[12.5px] font-semibold truncate max-w-[100px] sm:max-w-none"
+              className="text-[12px] sm:text-[12.5px] font-semibold truncate min-w-0"
               style={{ color: "var(--cut-heading)" }}
+              title={project?.name ?? projectId}
             >
               {project?.name ?? projectId}
             </span>
@@ -313,13 +427,7 @@ export function WorkspaceHeader({
         </div>
 
         {/* Phase 4 Creative Panels Segmented Switcher */}
-        <div
-          className="inline-flex items-center rounded-md p-0.5 shrink-0"
-          style={{
-            background: "var(--cut-bg)",
-            border: "1px solid var(--cut-border)",
-          }}
-        >
+        <div className="cut-segmented inline-flex items-center shrink-0">
           {(
             [
               { id: "script", label: l("脚本", "Script"), icon: TextAa },
@@ -334,11 +442,11 @@ export function WorkspaceHeader({
                 key={item.id}
                 type="button"
                 data-creative-tab={item.id}
+                data-active={active ? "true" : "false"}
                 onClick={() => toggleRightCreativePanel(item.id)}
                 title={l(`${item.label}面板`, `${item.label} panel`)}
-                className="h-6 px-1.5 sm:px-2 rounded text-[11px] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                className="cut-segmented-item h-6 px-1.5 sm:px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
                 style={{
-                  background: active ? "var(--cut-surface2)" : "transparent",
                   color: active ? "var(--cut-heading)" : "var(--cut-text-secondary)",
                   fontWeight: active ? 600 : 400,
                 }}
@@ -358,13 +466,7 @@ export function WorkspaceHeader({
               style={{ background: "var(--cut-border)" }}
             />
 
-            <div
-              className="hidden sm:inline-flex items-center rounded-md p-0.5 shrink-0"
-              style={{
-                background: "var(--cut-bg)",
-                border: "1px solid var(--cut-border)",
-              }}
-            >
+            <div className="cut-segmented hidden sm:inline-flex items-center shrink-0">
               <a
                 href={studioHeaderState.captureFrameHref}
                 download={studioHeaderState.captureFrameFilename}
@@ -389,7 +491,7 @@ export function WorkspaceHeader({
                   }
                   studioHeaderState.triggerCaptureFrame(e);
                 }}
-                className="h-6 px-1.5 sm:px-2 rounded text-[11px] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                className="cut-segmented-item h-6 px-1.5 sm:px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap hover:opacity-90"
                 style={{
                   color: studioHeaderState.capturing
                     ? "var(--cut-text-tertiary)"
@@ -418,7 +520,7 @@ export function WorkspaceHeader({
                     : l("打开属性检查器", "Show Studio Inspector")
                 }
                 onClick={handleToggleInspector}
-                className="h-6 px-1.5 sm:px-2 rounded text-[11px] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                className="cut-segmented-item h-6 px-1.5 sm:px-2 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
                 style={{
                   background: studioHeaderState.inspectorActive
                     ? "var(--cut-accent-green-light)"
@@ -489,12 +591,7 @@ export function WorkspaceHeader({
 
           {viewMenuOpen && (
             <div
-              className="absolute right-0 top-9 z-50 w-[268px] rounded-xl p-2 space-y-2"
-              style={{
-                background: "var(--cut-surface)",
-                border: "1px solid var(--cut-border-light)",
-                boxShadow: "0 16px 40px rgba(0, 0, 0, 0.45)",
-              }}
+              className="cut-popover absolute right-0 top-9 z-50 w-[280px] max-h-[calc(100vh-52px)] overflow-y-auto cut-scroll rounded-xl p-2 space-y-2"
             >
               <div className="space-y-0.5">
                 <div
@@ -513,23 +610,26 @@ export function WorkspaceHeader({
                         applyWorkspacePreset(preset.id);
                         setViewMenuOpen(false);
                       }}
-                      className="w-full text-left px-2 py-1.5 rounded-md flex items-start justify-between gap-2 hover:opacity-90 transition-colors"
+                      className="w-full text-left px-2 py-1.5 rounded-lg flex items-start justify-between gap-2 transition-colors hover:opacity-95"
                       style={{
                         background: active ? "var(--cut-surface2)" : "transparent",
                       }}
                     >
-                      <div className="min-w-0">
-                        <div
-                          className="text-[11.5px] font-medium"
-                          style={{ color: active ? "var(--cut-heading)" : "var(--cut-text)" }}
-                        >
-                          {preset.label}
-                        </div>
-                        <div
-                          className="text-[10.5px] leading-snug"
-                          style={{ color: "var(--cut-text-tertiary)" }}
-                        >
-                          {preset.desc}
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <PresetSchematic id={preset.id} active={active} />
+                        <div className="min-w-0">
+                          <div
+                            className="text-[11.5px] font-medium"
+                            style={{ color: active ? "var(--cut-heading)" : "var(--cut-text)" }}
+                          >
+                            {preset.label}
+                          </div>
+                          <div
+                            className="text-[10.5px] leading-snug"
+                            style={{ color: "var(--cut-text-tertiary)" }}
+                          >
+                            {preset.desc}
+                          </div>
                         </div>
                       </div>
                       {active && (
@@ -567,13 +667,33 @@ export function WorkspaceHeader({
                     },
                     {
                       label: l("Studio 左侧栏（文件/素材）", "Studio Files (Left)"),
-                      checked: studioLeftDockVisible,
-                      toggle: () => setStudioLeftDockVisible(!studioLeftDockVisible),
+                      checked: vp.isNarrow ? actualLeftDockVisible : studioLeftDockVisible,
+                      toggle: () => {
+                        if (vp.isNarrow) {
+                          const next = !actualLeftDockVisible;
+                          const dockStore = useDockLayoutStore.getState();
+                          if (next && vp.isMobile) dockStore.setZoneVisible("right", false);
+                          dockStore.setZoneVisible("left", next);
+                          if (!next && vp.isMobile) dockStore.controller?.setGroupVisible("preview", true);
+                        } else {
+                          setStudioLeftDockVisible(!studioLeftDockVisible);
+                        }
+                      },
                     },
                     {
                       label: l("Studio 右侧栏（属性/图层）", "Studio Inspector (Right)"),
-                      checked: studioRightDockVisible,
-                      toggle: () => setStudioRightDockVisible(!studioRightDockVisible),
+                      checked: vp.isNarrow ? actualRightDockVisible : studioRightDockVisible,
+                      toggle: () => {
+                        if (vp.isNarrow) {
+                          const next = !actualRightDockVisible;
+                          const dockStore = useDockLayoutStore.getState();
+                          if (next && vp.isMobile) dockStore.setZoneVisible("left", false);
+                          dockStore.setZoneVisible("right", next);
+                          if (!next && vp.isMobile) dockStore.controller?.setGroupVisible("preview", true);
+                        } else {
+                          setStudioRightDockVisible(!studioRightDockVisible);
+                        }
+                      },
                     },
                   ] as const
                 ).map((item) => (
@@ -651,6 +771,58 @@ export function WorkspaceHeader({
 
               <div className="h-px" style={{ background: "var(--cut-border)" }} />
 
+              <div className="sm:hidden space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    openLibraryStudio();
+                    setViewMenuOpen(false);
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-md flex items-center gap-1.5 text-[11.5px] hover:opacity-90"
+                  style={{ color: "var(--cut-text)" }}
+                >
+                  <Books size={13} style={{ color: "var(--cut-accent-amber)" }} />
+                  {l("全局资源库", "Global Library")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openBrandKitStudio();
+                    setViewMenuOpen(false);
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-md flex items-center gap-1.5 text-[11.5px] hover:opacity-90"
+                  style={{ color: "var(--cut-text)" }}
+                >
+                  <Swatches size={13} style={{ color: "var(--cut-accent-purple)" }} />
+                  {l("全局品牌库", "Brand Library")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleTerminal();
+                    setViewMenuOpen(false);
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-md flex items-center gap-1.5 text-[11.5px] hover:opacity-90"
+                  style={{ color: "var(--cut-text)" }}
+                >
+                  <TerminalWindow size={13} />
+                  {l("内置终端", "Web Terminal")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(true);
+                    setViewMenuOpen(false);
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-md flex items-center gap-1.5 text-[11.5px] hover:opacity-90"
+                  style={{ color: "var(--cut-text)" }}
+                >
+                  <Gear size={13} />
+                  {l("工作台设置", "Studio Settings")}
+                </button>
+                <div className="h-px my-1" style={{ background: "var(--cut-border)" }} />
+              </div>
+
               <button
                 type="button"
                 onClick={() => {
@@ -670,6 +842,30 @@ export function WorkspaceHeader({
 
         <button
           type="button"
+          data-testid="workspace-global-library-btn"
+          onClick={() => openLibraryStudio()}
+          className="cut-btn-ghost h-7 px-1.5 sm:px-2 text-[11.5px] hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          title={l("全局资源库管理台", "Global Asset Library Studio")}
+          aria-label={l("打开全局资源库管理台", "Open Global Asset Library Studio")}
+        >
+          <Books size={14} style={{ color: "var(--cut-accent-amber)" }} />
+          <span className="hidden 2xl:inline">{l("资源库", "Library")}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="workspace-brand-library-btn"
+          onClick={() => openBrandKitStudio()}
+          className="cut-btn-ghost h-7 px-1.5 sm:px-2 text-[11.5px] hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          title={l("全局品牌库工作坊", "Global Brand Kit Studio")}
+          aria-label={l("打开全局品牌库工作坊", "Open Global Brand Kit Studio")}
+        >
+          <Swatches size={14} style={{ color: "var(--cut-accent-purple)" }} />
+          <span className="hidden 2xl:inline">{l("品牌库", "Brands")}</span>
+        </button>
+
+        <button
+          type="button"
           data-testid="command-palette-trigger"
           onClick={() => setCommandPaletteOpen(true)}
           className="cut-btn-ghost h-7 w-7 hidden md:inline-flex items-center justify-center shrink-0"
@@ -682,7 +878,7 @@ export function WorkspaceHeader({
         <button
           type="button"
           onClick={toggleTerminal}
-          className="h-7 px-1.5 sm:px-2 rounded-md text-[11.5px] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          className="h-7 px-1.5 sm:px-2 rounded-md text-[11.5px] hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           title={l("切换内置 Web 终端 (Ctrl+`)", "Toggle Web PTY Terminal (Ctrl+`)")}
           style={{
             background: terminalOpen ? "var(--cut-surface2)" : "transparent",
@@ -697,7 +893,7 @@ export function WorkspaceHeader({
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="cut-btn-ghost h-7 px-1.5 sm:px-2 text-[11.5px] inline-flex items-center gap-1.5 whitespace-nowrap"
+          className="cut-btn-ghost h-7 px-1.5 sm:px-2 text-[11.5px] hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap"
           title={l("工作台设置", "Settings")}
         >
           <Gear size={14} />
@@ -708,7 +904,13 @@ export function WorkspaceHeader({
 
         <button
           type="button"
-          onClick={toggleTheme}
+          onClick={() => {
+            const nextTheme = theme === "dark" ? "paper" : "dark";
+            toggleTheme();
+            if (authenticated) {
+              void persistSettingsPreferences({ theme: nextTheme });
+            }
+          }}
           className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center shrink-0"
           title={
             theme === "dark"

@@ -1,10 +1,17 @@
 #!/usr/bin/env bun
-import { createHttpToolInvoker, createHttpToolLister, createMcpStudioServer } from "./server.js";
+import {
+  createHttpToolInvoker,
+  createHttpToolLister,
+  createMcpStudioServer,
+  parseMcpScope,
+} from "./server.js";
 
 function main(): void {
-  const invokeTool = createHttpToolInvoker(process.env);
-  const listTools = createHttpToolLister(process.env);
+  const scope = parseMcpScope(process.argv.slice(2), process.env);
+  const invokeTool = createHttpToolInvoker(process.env, scope);
+  const listTools = createHttpToolLister(process.env, scope);
   const server = createMcpStudioServer({
+    scope,
     invokeTool,
     listTools,
     writeLine: (line) => {

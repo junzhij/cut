@@ -1,9 +1,11 @@
-import { useState, useCallback, memo } from "react";
+import { useState, memo } from "react";
 import { trackStudioEvent } from "../../utils/studioTelemetry";
-import { Tooltip } from "../../components/ui";
-import { useContextMenuDismiss } from "../../hooks/useContextMenuDismiss";
+import { Popover, Tooltip } from "../../components/ui";
 
 const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const;
+
+/** Stays above its trigger rather than flipping down over the timeline. */
+const STAY_ABOVE = { side: "none", align: "shift", fallbackAxisSide: "none" } as const;
 
 interface SpeedMenuProps {
   playbackRate: number;
@@ -17,33 +19,31 @@ export const SpeedMenu = memo(function SpeedMenu({
   disabled,
 }: SpeedMenuProps) {
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
-  const closeMenu = useCallback(() => setShowSpeedMenu(false), []);
-  // Ref on the container (trigger + menu) so trigger clicks toggle instead of
-  // close-then-reopen; Escape also dismisses.
-  const speedMenuContainerRef = useContextMenuDismiss(closeMenu);
 
   return (
-    <div ref={speedMenuContainerRef} className="relative shrink-0">
-      <Tooltip label="Playback speed">
-        <button
-          type="button"
-          onClick={() => setShowSpeedMenu((v) => !v)}
-          disabled={disabled}
-          aria-haspopup="menu"
-          aria-expanded={showSpeedMenu}
-          aria-label="Playback speed"
-          className="h-7 w-8 rounded-md font-mono text-[10px] tabular-nums text-neutral-500 transition-colors hover:text-neutral-200 disabled:opacity-30"
-        >
-          {playbackRate === 1 ? "1x" : `${playbackRate}x`}
-        </button>
-      </Tooltip>
-      {showSpeedMenu && (
-        <div
-          role="menu"
-          aria-label="Playback speed options"
-          className="absolute bottom-full right-0 mb-1.5 rounded-lg shadow-xl z-50 min-w-[56px] overflow-hidden"
-          style={{ background: "#161618", border: "1px solid rgba(255,255,255,0.08)" }}
-        >
+    <Tooltip label="Playback speed" disabled={showSpeedMenu}>
+      <Popover
+        open={showSpeedMenu}
+        onOpenChange={setShowSpeedMenu}
+        side="top"
+        align="end"
+        collisionAvoidance={STAY_ABOVE}
+        aria-label="Playback speed options"
+        className="min-w-[60px] overflow-hidden border-border bg-raised p-0"
+        trigger={
+          <button
+            type="button"
+            disabled={disabled}
+            aria-haspopup="menu"
+            aria-expanded={showSpeedMenu}
+            aria-label="Playback speed"
+            className="hf-scrubber-speed h-7 min-w-[28px] shrink-0 rounded-md px-1 font-mono text-[10px] tabular-nums text-neutral-500 transition-colors hover:text-neutral-200 disabled:opacity-30"
+          >
+            {playbackRate === 1 ? "1x" : `${playbackRate}x`}
+          </button>
+        }
+      >
+        <div role="menu" aria-label="Playback speed options" className="flex flex-col py-0.5">
           {SPEED_OPTIONS.map((rate) => {
             const isCurrent = rate === playbackRate;
             return (
@@ -57,8 +57,8 @@ export const SpeedMenu = memo(function SpeedMenu({
                   setPlaybackRate(rate);
                   setShowSpeedMenu(false);
                 }}
-                className={`block w-full px-3 py-1.5 text-[11px] text-left font-mono tabular-nums transition-colors outline-hidden focus-visible:bg-white/4 ${
-                  isCurrent ? "text-neutral-50 bg-white/6" : "text-neutral-500 hover:bg-white/4"
+                className={`block w-full px-3 py-1.5 text-[11px] text-left font-mono tabular-nums transition-colors outline-hidden focus-visible:bg-hover ${
+                  isCurrent ? "text-text-0 bg-hover font-medium" : "text-text-muted hover:bg-hover hover:text-text-0"
                 }`}
               >
                 {rate}x
@@ -66,7 +66,7 @@ export const SpeedMenu = memo(function SpeedMenu({
             );
           })}
         </div>
-      )}
-    </div>
+      </Popover>
+    </Tooltip>
   );
 });

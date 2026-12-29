@@ -372,7 +372,9 @@ describe("Full Chinese Interface & Boost E2E (Real Chromium)", () => {
       await page.screenshot({ path: join(SCREENSHOT_DIR, "05_script_panel_zh.png") });
 
       await page.click('button[data-creative-tab="brand_kit"]');
+      await waitForText(page, "当前项目未绑定品牌");
       await waitForText(page, "黑曜石工作室");
+      await page.click('[data-mount-preset="obsidian-studio"]');
       await waitForText(page, "应用到视频");
       await page.screenshot({ path: join(SCREENSHOT_DIR, "06_brand_kit_zh.png") });
 
@@ -549,42 +551,34 @@ describe("Full Chinese Interface & Boost E2E (Real Chromium)", () => {
       const h1 = elements.find((e) => e.tag.toLowerCase() === "h1") ?? elements[0]!;
       expect(h1).toBeDefined();
 
-      const selPromise = invokeMcp("studio_select", { handle: h1.handle });
-      await page.waitForSelector('[data-rehearsal-hud="true"]', { timeout: 8_000 });
-      const selectHudText = await page.$eval(
-        '[data-rehearsal-hud="true"]',
-        (el) => (el.textContent ?? "").trim(),
-      );
-      const selectCardText = await page.$eval(
-        '[data-thread-rehearsal-card="true"]',
-        (el) => (el.textContent ?? "").trim(),
-      );
-      expect(selectHudText).toContain("待审批");
-      expect(selectHudText).toContain("选中");
-      expect(selectHudText).not.toContain("Select ");
-      expect(selectCardText).toContain("目标");
-      expect(selectCardText).not.toContain("target");
-      await page.click('[data-rehearsal-accept="true"]');
-      await selPromise;
+      // Navigation tools (studio_select, studio_seek) execute instantly without blocking Rehearsal
+      const selRes = await invokeMcp("studio_select", { handle: h1.handle });
+      expect(selRes.result.ok).toBe(true);
+      const seekRes = await invokeMcp("studio_seek", { time: 2.5 });
+      expect(seekRes.result.ok).toBe(true);
 
-      const seekPromise = invokeMcp("studio_seek", { time: 2.5 });
+      // Mutating tools enter live AI Rehearsal HUD & Inline Card in zh-CN (zero English leaks!)
+      const textPromise = invokeMcp("studio_set_text", {
+        handle: h1.handle,
+        text: "中文预演标题",
+      });
       await page.waitForSelector('[data-rehearsal-hud="true"]', { timeout: 8_000 });
-      const seekHudText = await page.$eval(
+      const textHudText = await page.$eval(
         '[data-rehearsal-hud="true"]',
         (el) => (el.textContent ?? "").trim(),
       );
-      const seekCardText = await page.$eval(
+      const textCardText = await page.$eval(
         '[data-thread-rehearsal-card="true"]',
         (el) => (el.textContent ?? "").trim(),
       );
-      expect(seekHudText).toContain("播放头");
-      expect(seekHudText).not.toContain("Playhead");
-      expect(seekCardText).toContain("时间轴");
-      expect(seekCardText).toContain("时间");
-      expect(seekCardText).not.toContain("Timeline");
-      await page.click('[data-rehearsal-accept="true"]');
-      await seekPromise;
-      await new Promise((r) => setTimeout(r, 500));
+      expect(textHudText).toContain("待审批");
+      expect(textHudText).not.toContain("Set Text");
+      expect(textCardText).toContain("修改文字");
+      expect(textCardText).toContain("文本");
+      expect(textCardText).not.toContain("Set Text");
+      await page.click('[data-rehearsal-decline="true"]');
+      await textPromise;
+      await new Promise((r) => setTimeout(r, 400));
 
       // 2. Selected #title Deep Design Inspector (Text, Layout/3D Transform, Motion/AnimationCard)
       await waitForText(page, "◇ 变量");
@@ -686,6 +680,14 @@ describe("Full Chinese Interface & Boost E2E (Real Chromium)", () => {
 
       // 5. BrandKit unsaved-edit preservation across live locale toggle (regression test!)
       await page.click('button[data-creative-tab="brand_kit"]');
+      await page.waitForSelector(
+        '[data-testid="brandkit-create-custom"], input[placeholder*="添加规则"]',
+        { timeout: 5_000 },
+      );
+      const unboundCreateBtn = await page.$('[data-testid="brandkit-create-custom"]');
+      if (unboundCreateBtn) {
+        await unboundCreateBtn.click();
+      }
       await page.waitForSelector('input[placeholder*="添加规则"]', { timeout: 5_000 });
       await page.type('input[placeholder*="添加规则"]', "保留未保存规则-回归验证");
       await clickButtonByText(page, "添加", true);

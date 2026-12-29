@@ -200,9 +200,11 @@ describe("Phase 4 Browser E2E & Visual Aesthetic Verification", () => {
     await page.screenshot({ path: join(SCREENSHOT_DIR, "p4-01-settings-media.png") });
     await page.keyboard.press("Escape");
 
-    // 2. Home -> Create project with Biennale preset
+    // 2. Home -> Select Biennale template from compact Brand Mount dropdown & create Blank Project
     await page.screenshot({ path: join(SCREENSHOT_DIR, "p4-00-home-presets.png") });
-    await clickButtonByText(page, "Biennale");
+    await page.click('[data-testid="home-brand-dropdown-trigger"]');
+    await page.waitForSelector('[data-brand-option="preset:biennale-yellow"]', { timeout: 10_000 });
+    await page.click('[data-brand-option="preset:biennale-yellow"]');
     await clickButtonByText(page, "Blank Project");
     await waitForText(page, "MCP: Browser", 20_000);
 
@@ -217,10 +219,13 @@ describe("Phase 4 Browser E2E & Visual Aesthetic Verification", () => {
     await waitForText(page, "Script Cut");
     await page.screenshot({ path: join(SCREENSHOT_DIR, "p4-02-script-panel-dark.png") });
 
-    // 4. Open Brand Kit panel -> switch to Electric Cobalt -> save & apply to video
+    // 4. Open Brand Kit panel -> switch to Electric Cobalt -> upload logo & apply to video
     await clickButtonByText(page, "Brand", true);
-    await waitForText(page, "Quick Presets");
-    await clickButtonByText(page, "Electric Cobalt");
+    await page.waitForSelector('[data-testid="brandkit-switch-btn"]', { timeout: 15_000 });
+    await page.click('[data-testid="brandkit-switch-btn"]');
+    await page.waitForSelector('[data-mount-preset="electric-cobalt"]', { timeout: 10_000 });
+    await page.click('[data-mount-preset="electric-cobalt"]');
+    await waitForText(page, "Electric Cobalt");
     const logoInput = await page.$('input[type="file"][accept*="image/png"]');
     if (logoInput) {
       await logoInput.uploadFile(sampleLogoPath);

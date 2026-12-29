@@ -260,6 +260,49 @@ rl.on("line", (line) => {
       },
     });
 
+    if (MODE === "auto_cut_studio_mcp") {
+      pendingPromptId = msg.id;
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: activeSessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-cut-1",
+            name: "call_mcp_tool",
+            rawInput: {
+              ServerName: "cut_studio",
+              ToolName: "studio_set_style",
+              Arguments: { handle: "hf-1", styles: { color: "#22c55e" } },
+            },
+            status: "pending",
+          },
+        },
+      });
+      // Real agy --acp permission packet often omits rawInput and only sends toolCallId + title
+      send({
+        jsonrpc: "2.0",
+        id: 99,
+        method: "session/request_permission",
+        params: {
+          sessionId: activeSessionId,
+          toolCall: {
+            toolCallId: "tc-cut-1",
+            name: "call_mcp_tool",
+            title: "MCP Tool studio_set_style",
+            kind: "other",
+          },
+          options: [
+            { optionId: "opt-once", kind: "allow_once", name: "Allow once" },
+            { optionId: "opt-always", kind: "allow_always", name: "Allow always" },
+            { optionId: "opt-deny", kind: "reject_once", name: "Reject" },
+          ],
+        },
+      });
+      return;
+    }
+
     if (MODE === "ask_permission") {
       pendingPromptId = msg.id;
       send({
@@ -582,6 +625,33 @@ describe("AntigravityAcpAdapter with mock ACP server", () => {
     expect((cancelMsg!.params as { sessionId: string }).sessionId).toBe(
       "11111111-2222-3333-4444-555555555555",
     );
+  });
+
+  it("auto-approves real cut_studio call_mcp_tool permission packets in auto mode without prompting", async () => {
+    const dir = makeTempDir("cut-ag-auto-mcp-");
+    const logPath = join(dir, "rpc.jsonl");
+    const mcpCfg = join(dir, "sess.json");
+    writeFileSync(mcpCfg, JSON.stringify({ mcpServers: {} }));
+
+    const mockBin = createMockAgyBinary(dir, logPath);
+    const adapter = new AntigravityAcpAdapter({ binaryPath: mockBin });
+
+    const { ctx, permissionRequests } = makeCtx(dir, mcpCfg, {
+      envOverrides: { MOCK_AGY_MODE: "auto_cut_studio_mcp" },
+      session: { permissionMode: "auto" },
+    });
+
+    await adapter.runTurn(ctx);
+    // Must NEVER prompt the user in chat — Canvas Rehearsal is the sole approval gate
+    expect(permissionRequests).toHaveLength(0);
+
+    const received = readLog(logPath)
+      .map((e) => e.received as Record<string, unknown> | undefined)
+      .filter(Boolean) as Array<Record<string, unknown>>;
+    const permReply = received.find((m) => m.id === 99);
+    expect(permReply?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "opt-always" },
+    });
   });
 
   it("rejects promptly with stderr detail when ACP server exits unexpectedly", async () => {

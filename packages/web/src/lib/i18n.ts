@@ -29,8 +29,80 @@ export interface HomeStarterTemplate {
 export interface ChatStarterPrompt {
   id: string;
   label: string;
+  badge?: string;
+  desc?: string;
   prompt: string;
 }
+
+export const APP_CHAT_STARTERS_ZH: readonly ChatStarterPrompt[] = [
+  {
+    id: "matrix-suite",
+    label: "1→N 多画幅发布套片",
+    badge: "16:9 + 9:16",
+    desc: "围绕同一主题一次性建立横屏主片与竖屏预告工程，并并行派发子项目导演制作",
+    prompt:
+      "围绕「新品 AI 视频引擎发布」创建 16:9 横屏主片与 9:16 竖屏预告两个多规格套片项目，并并行派发给各自的项目导演会话完成画面与动效制作。",
+  },
+  {
+    id: "library-curate",
+    label: "全局素材库巡检归档",
+    badge: "零物理删除",
+    desc: "自动巡检未归类/缺描述素材，建立分类目录并批量补齐中文标题、画面描述与标签",
+    prompt:
+      "巡检全局资源库中未归类或缺少描述的素材，建立语义化分类文件夹，并批量补齐规范的中文标题、画面描述与检索标签。",
+  },
+  {
+    id: "brand-architect",
+    label: "创建品牌规范并建项",
+    badge: "色板 + 建项",
+    desc: "设计一套全局品牌色板与动效规范入库，并立即创建绑定该品牌的新视频工程",
+    prompt:
+      "在全局品牌库创建一套「曜石脉冲」高对比科技风品牌规范（含深曜底色、翡翠绿强调色与利落缓动准则），并新建一个绑定该品牌的 16:9 发布片工程派发制作。",
+  },
+  {
+    id: "workspace-audit",
+    label: "跨项目资产与进度盘点",
+    badge: "全局体检",
+    desc: "汇总所有视频工程的画幅规格、品牌绑定、参考片与全局素材库健康度报告",
+    prompt:
+      "盘点当前工作空间内所有视频工程的画幅规格、品牌挂载情况与全局资源库健康缺口，并给出下一步整理与创作建议。",
+  },
+];
+
+export const APP_CHAT_STARTERS_EN: readonly ChatStarterPrompt[] = [
+  {
+    id: "matrix-suite",
+    label: "1→N Multi-Aspect Suite",
+    badge: "16:9 + 9:16",
+    desc: "Scaffold coordinated flagship & vertical projects and dispatch parallel directors",
+    prompt:
+      "Create a coordinated 16:9 flagship launch project and 9:16 vertical teaser project for \"AI Video Engine Launch\" and dispatch parallel project director tasks.",
+  },
+  {
+    id: "library-curate",
+    label: "Audit & Curate Library",
+    badge: "Zero Delete",
+    desc: "Audit uncategorized/untagged assets, create folders, and batch-enrich metadata",
+    prompt:
+      "Audit uncategorized and missing-description assets in the Global Library, create clean folders, and batch organize titles, descriptions, and tags.",
+  },
+  {
+    id: "brand-architect",
+    label: "Design Brand Kit & Project",
+    badge: "Brand + Build",
+    desc: "Create a cohesive Global Brand Kit and scaffold a bound video project",
+    prompt:
+      "Create a new Global Brand Kit \"Obsidian Pulse\" with high-contrast dark tokens and snappy GSAP motion rules, then create and dispatch a bound 16:9 project.",
+  },
+  {
+    id: "workspace-audit",
+    label: "Cross-Project Inventory",
+    badge: "Audit",
+    desc: "Summarize all projects, brand bindings, and global asset library health",
+    prompt:
+      "Audit all current video projects, bound brand kits, and Global Library health gaps, then summarize actionable next steps.",
+  },
+];
 
 export const HOME_STARTERS_ZH: readonly HomeStarterTemplate[] = [
   {
@@ -208,9 +280,13 @@ export function formatRelativeTime(ts: number, locale: CutLocale): string {
 }
 
 export function localizeProjectSource(source: string, locale: CutLocale): string {
-  if (locale !== "zh-CN") return source;
-  if (source === "managed") return "托管项目";
-  if (source === "imported") return "本地挂载";
+  if (locale === "zh-CN") {
+    if (source === "managed") return "托管项目";
+    if (source === "imported") return "本地挂载";
+    return source;
+  }
+  if (source === "managed") return "Managed";
+  if (source === "imported") return "Imported";
   return source;
 }
 
@@ -510,6 +586,22 @@ export function localizeWorkflowTool(
       label: "渲染导出校验",
       description: "验证构建并准备最终 MP4/WebM 成片导出",
     },
+    "matrix-suite": {
+      label: "1→N 多画幅套片矩阵",
+      description: "围绕同一主题批量创建 16:9 / 9:16 / 1:1 多规格工程并并行派发子项目制作",
+    },
+    "library-curate": {
+      label: "全局素材库巡检归档",
+      description: "巡检未归类/缺描述素材、创建分类目录并批量补齐中文标题、描述与标签",
+    },
+    "brand-architect": {
+      label: "全局品牌规范架构",
+      description: "设计或迭代全局品牌色板、字体排印与动效准则并跨项目绑定同步",
+    },
+    "workspace-audit": {
+      label: "全站工程与资产盘点",
+      description: "汇总全量视频工程规格、品牌挂载、素材库健康度与活跃会话进度",
+    },
   };
   return map[tool.id] ?? { label: tool.label, description: tool.description };
 }
@@ -629,6 +721,46 @@ export function localizePermissionDescription(
   if (writeFile) return `修改文件：${writeFile[1]}`;
   const deleteFile = /^Delete file:\s*(.+)$/i.exec(trimmed);
   if (deleteFile) return `删除文件：${deleteFile[1]}`;
+  if (
+    trimmed === "Allow Cut Sandbox to inspect Studio and apply composition edits to index.html"
+  ) {
+    return "允许 Cut 内置沙盒检查工作台画布并将修改写入 index.html";
+  }
+  if (
+    trimmed ===
+    "Allow Application Producer Agent to orchestrate projects and curate Global Library via cut_app"
+  ) {
+    return "允许总制片智能体通过 cut_app 执行跨项目规划与全局资产整理（零物理删除，支持一键回退）";
+  }
+  const highRiskMatch = /^Confirm high-risk action \((.+)\) requested in prompt$/i.exec(trimmed);
+  if (highRiskMatch) {
+    return `确认执行提示词请求的高风险操作（${highRiskMatch[1]}）`;
+  }
+  const claudeRunMatch = /^Allow Claude Code to run (.+)$/i.exec(trimmed);
+  if (claudeRunMatch) {
+    return `允许 Claude Code 调用工具 ${claudeRunMatch[1]}`;
+  }
+  const codexAllowMatch = /^Allow Codex (command|file change)$/i.exec(trimmed);
+  if (codexAllowMatch) {
+    return codexAllowMatch[1]?.toLowerCase() === "command"
+      ? "允许 Codex 执行终端命令"
+      : "允许 Codex 修改工作区文件";
+  }
+  const agAllowMatch = /^Allow Antigravity tool '(.+)'$/i.exec(trimmed);
+  if (agAllowMatch) {
+    return `允许 Antigravity 调用工具 '${agAllowMatch[1]}'`;
+  }
+  if (
+    trimmed === "Allow OpenCode to execute this turn and edit files in the project workspace"
+  ) {
+    return "允许 OpenCode 执行本轮创作并修改当前工程文件";
+  }
+  if (
+    trimmed ===
+    "Allow OpenCode to execute this turn via cut_app in the isolated producer sandbox"
+  ) {
+    return "允许 OpenCode 在总制片隔离沙盒内通过 cut_app 执行本轮统筹";
+  }
   return trimmed;
 }
 
@@ -739,7 +871,12 @@ const SERVER_ERROR_ZH: Record<string, string> = {
     "请上传参考视频，或描述希望复刻的视觉与剪辑风格。",
   "Paste a script or narration outline first.": "请先粘贴口播脚本或分镜提纲。",
   "Failed to create project": "创建项目失败",
+  "Failed to rename project": "重命名项目失败",
   "Delete failed": "删除失败",
+  "Reference video exceeds the 512 MB limit. Please trim or compress it first.":
+    "参考视频超出 512 MB 大小上限，请先压缩或裁剪后再上传。",
+  "Unsupported reference file type. Please choose an MP4, WebM, MOV, or MKV video.":
+    "不支持的参考文件格式，请选择 MP4、WebM、MOV 或 MKV 视频文件。",
   "Failed to browse host directory": "无法读取宿主机目录",
   "Import failed": "导入失败",
   "Failed to load brand kit": "加载品牌规范失败",
@@ -774,6 +911,13 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   "Turn not found": "未找到该执行轮次",
   "Cannot undo while a turn is running; cancel it first": "当前轮次正在执行中，请先停止后再撤销",
   "Turn has no pre-turn snapshot to restore": "该轮次没有可供恢复的快照",
+  "Server restarted while turn was in progress": "轮次执行期间服务已重启",
+  "Server restarted while subtask was in progress": "子项目任务执行期间服务已重启",
+  "Turn has no recorded application-level actions to undo": "该回合没有可回退的应用级变更记录",
+  "This application turn has already been rolled back": "该应用级回合已完成回退",
+  "Turn only contains non-reversible creation actions (preserved under Zero Physical Delete)":
+    "该回合仅包含新建工程或入库素材，按物理零删除原则安全保留",
+  "Application undo journal is not enabled": "应用级回合回退日志服务未启用",
   "Pending permission request not found": "未找到该待审批权限请求",
   "Pending edit not found": "未找到该待发送编辑项",
   "Valid pending edit kind is required": "待发送编辑类型无效",
@@ -814,6 +958,29 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   "Failed to delete skill": "删除技能失败",
   "Each reference must include string path and content.": "每个参考文档都必须包含有效的路径和内容。",
   "references/ symlink escapes skills directory.": "references/ 符号链接超出了技能目录范围。",
+
+  // Global Asset Library
+  "Cannot mount filesystem root '/'": "出于安全保护，禁止直接挂载系统根目录 '/'",
+  "Cannot unmount the managed default library root": "默认托管资源库根目录不可卸载",
+  "Cannot create folders inside a read-only mounted root": "只读外部挂载目录内不可新建文件夹",
+  "Cannot delete folders inside a read-only mounted root": "只读外部挂载目录内不可删除文件夹",
+  "Cannot upload files into a read-only mounted root": "只读外部挂载目录内不可直接上传文件，请切换至托管库",
+  "Folder name must be non-empty": "文件夹名称不能为空",
+  "Target folder not found in managed root": "未在托管库中找到目标文件夹",
+  "Target folder not found in managed library": "未在托管库中找到目标文件夹",
+  "Cannot move a folder into itself": "不能将文件夹移动到自身内部",
+  "Cannot move a folder into its own descendant": "不能将文件夹移动到其子文件夹内部",
+  "Only video or reference items can be imported as a project reference video":
+    "仅视频或参考片类型的素材可设为项目参考视频",
+  "Provide at least one itemId in itemIds or patches for library_batch_organize":
+    "请至少勾选一项要整理的素材",
+  "Maximum 100 items per batch organize call": "单次批量整理最多支持 100 项素材",
+  "Mounted folders are read-only on disk; you can edit their description, notes, and color, but not rename or move them.":
+    "外部挂载文件夹在磁盘上为只读：可编辑描述、备注和颜色，但不可重命名或移动。",
+  "Cannot move files inside a read-only mounted root; metadata (title/description/tags/notes) is still editable.":
+    "外部只读挂载目录内的文件不可跨文件夹移动，但仍可编辑标题、描述、标签与备注。",
+  "Cannot delete individual files from a read-only mounted directory. Unmount the directory to remove its index.":
+    "外部只读挂载目录不可删除单个磁盘文件；如需移除索引，请卸载该挂载目录。",
 };
 
 const SERVER_ERROR_ZH_TO_EN: Record<string, string> = Object.fromEntries(
@@ -898,11 +1065,36 @@ export function localizeServerError(message: string, locale: CutLocale): string 
   if (trimmed.startsWith("Unknown agent provider:")) {
     return `未知的智能体提供方：${trimmed.slice("Unknown agent provider:".length).trim()}`;
   }
-  if (trimmed.startsWith("Path does not exist:")) {
-    return `路径不存在：${trimmed.slice("Path does not exist:".length).trim()}`;
+  if (trimmed.startsWith("Path does not exist:") || trimmed.startsWith("Directory does not exist:")) {
+    const idx = trimmed.indexOf(":");
+    return `路径不存在：${trimmed.slice(idx + 1).trim()}`;
   }
-  if (trimmed.startsWith("Path is outside allowed filesystem roots:")) {
-    return `该路径超出允许访问的宿主机目录范围：${trimmed.slice("Path is outside allowed filesystem roots:".length).trim()}`;
+  if (
+    trimmed.startsWith("Path is outside allowed filesystem roots:") ||
+    trimmed.startsWith("Directory is outside allowed filesystem roots:")
+  ) {
+    const idx = trimmed.indexOf(":");
+    return `该路径超出允许访问的宿主机目录范围：${trimmed.slice(idx + 1).trim()}`;
+  }
+  if (trimmed.startsWith("Directory is already mounted:")) {
+    return `该目录已挂载：${trimmed.slice("Directory is already mounted:".length).trim()}`;
+  }
+  const overlapRoot = /^Directory overlaps existing library root '(.+)'$/.exec(trimmed);
+  if (overlapRoot) {
+    return `该目录与已挂载的资源库根目录「${overlapRoot[1]}」存在嵌套重叠`;
+  }
+  if (trimmed.startsWith("Folder already exists:") || trimmed.startsWith("Destination folder already exists:")) {
+    const idx = trimmed.indexOf(":");
+    return `目标文件夹已存在：${trimmed.slice(idx + 1).trim()}`;
+  }
+  if (trimmed.startsWith("Library item not found:")) {
+    return `未找到全局库素材：${trimmed.slice("Library item not found:".length).trim()}`;
+  }
+  if (trimmed.startsWith("Library root not found:")) {
+    return `未找到全局库根目录：${trimmed.slice("Library root not found:".length).trim()}`;
+  }
+  if (trimmed.startsWith("Folder not found:")) {
+    return `未找到文件夹：${trimmed.slice("Folder not found:".length).trim()}`;
   }
   if (trimmed.startsWith("Not a directory:")) {
     return `所选路径不是文件夹：${trimmed.slice("Not a directory:".length).trim()}`;
@@ -912,6 +1104,27 @@ export function localizeServerError(message: string, locale: CutLocale): string 
   }
   if (trimmed.startsWith("Asset not found:")) {
     return `未找到素材文件：${trimmed.slice("Asset not found:".length).trim()}`;
+  }
+  if (trimmed.startsWith("Brand kit not found")) {
+    return "未找到对应的品牌资产";
+  }
+  if (trimmed.startsWith("Official brand template not found")) {
+    return "未找到对应的官方品牌模板";
+  }
+  if (trimmed === "Selected project does not have a bound Brand Kit (frame.md)") {
+    return "所选项目尚未绑定品牌规范（无 frame.md）";
+  }
+  if (trimmed === "Project has no bound Brand Kit to sync") {
+    return "当前项目未绑定品牌规范，无法同步";
+  }
+  if (trimmed.startsWith("Project Brand Kit is not linked to a global Brand Kit")) {
+    return "当前项目品牌未关联全局品牌库，请改用「另存为新品牌」";
+  }
+  if (trimmed === "Invalid brand kit ID") {
+    return "品牌 ID 格式无效";
+  }
+  if (trimmed === "Valid ShadowGit snapshotOid is required") {
+    return "缺少有效的 ShadowGit 快照编号，无法恢复";
   }
   if (trimmed.startsWith("Unsupported file extension:")) {
     return `不支持的文件格式：${trimmed.slice("Unsupported file extension:".length).trim()}`;

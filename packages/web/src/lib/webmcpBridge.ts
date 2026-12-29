@@ -1,6 +1,7 @@
 import {
   isKnownStudioTool,
   isStudioReadOnlyTool,
+  isStudioRehearsalRequiredTool,
   type StudioMcpClientWsMessage,
   type StudioMcpServerWsMessage,
   type StudioMcpToolDefinition,
@@ -191,6 +192,18 @@ async function connectSocket(projectId: string, expectedNonce: number): Promise<
 
       if (msg.type === "tool_invoke") {
         void handleToolInvoke(msg.callId, msg.toolName, msg.args ?? {});
+      } else if (msg.type === "server_telemetry_pulse") {
+        useRehearsalStore.getState().pushTelemetryPulse({
+          toolName: msg.toolName,
+          kind: msg.kind,
+          label: msg.label,
+          time: msg.time,
+          box: msg.box,
+        });
+      } else if (msg.type === "server_mutation_gate") {
+        void handleServerMutationGate(msg.callId, msg.toolName, msg.args ?? {});
+      } else if (msg.type === "server_mutation_finished") {
+        useRehearsalStore.getState().finishActive(msg.callId, msg.outcome);
       } else if (msg.type === "tool_cancel") {
         if (msg.callId) {
           cancelledCallIds.add(msg.callId);
@@ -266,6 +279,60 @@ async function buildLiveDescriptor(
   });
 }
 
+async function handleServerMutationGate(
+  callId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<void> {
+  lastToolCallAt = Date.now();
+  lastToolName = toolName;
+  emitChange();
+
+  const rehearsalStore = useRehearsalStore.getState();
+  sendMessage({
+    type: "tool_rehearsing",
+    callId,
+    mode: rehearsalStore.mode,
+    delayMs:
+      rehearsalStore.mode === "turbo"
+        ? Math.round(rehearsalStore.turboDelaySec * 1000)
+        : undefined,
+  });
+
+  const myCancelGen = cancelGeneration;
+  const descriptor = await buildLiveDescriptor(toolName, args);
+
+  if (cancelledCallIds.has(callId) || cancelGeneration !== myCancelGen) {
+    cancelledCallIds.delete(callId);
+    sendMessage({ type: "server_mutation_decision", callId, decision: "cancel" });
+    return;
+  }
+
+  const decision = await useRehearsalStore.getState().enqueueRehearsal({
+    callId,
+    toolName,
+    args,
+    descriptor,
+    refreshDescriptor: async () => {
+      if (cancelGeneration !== myCancelGen) return null;
+      return buildLiveDescriptor(toolName, args);
+    },
+  });
+
+  if (decision === "cancel") {
+    sendMessage({ type: "server_mutation_decision", callId, decision: "cancel" });
+    return;
+  }
+  if (decision === "decline") {
+    useRehearsalStore.getState().finishActive(callId, "declined");
+    sendMessage({ type: "server_mutation_decision", callId, decision: "decline" });
+    return;
+  }
+
+  useRehearsalStore.getState().markActiveApplying(callId);
+  sendMessage({ type: "server_mutation_decision", callId, decision: "accept" });
+}
+
 async function handleToolInvoke(
   callId: string,
   toolName: string,
@@ -286,9 +353,14 @@ async function handleToolInvoke(
   lastToolName = toolName;
   emitChange();
 
-  // Read-only inspection tools (built-in or custom readOnlyHint tools) execute
-  // immediately with a non-blocking AI cursor telemetry trace
-  if (isStudioReadOnlyTool(toolName) || tool.annotations?.readOnlyHint === true) {
+  // Read-only inspection tools AND zero-write navigation/playback tools (studio_seek,
+  // studio_select, studio_playback) execute at 0ms immediately with a non-blocking AI cursor pulse.
+  const bypassRehearsal =
+    isStudioReadOnlyTool(toolName) ||
+    !isStudioRehearsalRequiredTool(toolName, args) ||
+    tool.annotations?.readOnlyHint === true;
+
+  if (bypassRehearsal) {
     const ac = new AbortController();
     try {
       const result = await tool.execute(args, { signal: ac.signal });
@@ -318,6 +390,51 @@ async function handleToolInvoke(
           kind: "capture",
           label: `Capturing frame @ ${t.toFixed(2)}s`,
           time: t,
+        });
+      } else if (toolName === "studio_seek") {
+        const t =
+          typeof args.time === "number" && Number.isFinite(args.time)
+            ? args.time
+            : usePlayerStore.getState().currentTime;
+        rehearsal.pushTelemetryPulse({
+          toolName,
+          kind: "scan",
+          label: `Seeking to ${t.toFixed(2)}s`,
+          time: t,
+        });
+      } else if (toolName === "studio_select") {
+        const rec =
+          result && typeof result === "object" && !Array.isArray(result)
+            ? (result as Record<string, unknown>)
+            : null;
+        const rawBox = rec && typeof rec.box === "object" && rec.box !== null
+          ? (rec.box as { x?: number; y?: number; width?: number; height?: number })
+          : null;
+        const box =
+          rawBox &&
+          typeof rawBox.x === "number" &&
+          typeof rawBox.y === "number" &&
+          typeof rawBox.width === "number" &&
+          typeof rawBox.height === "number"
+            ? { x: rawBox.x, y: rawBox.y, width: rawBox.width, height: rawBox.height }
+            : undefined;
+        const label = typeof rec?.label === "string" ? rec.label : "element";
+        rehearsal.pushTelemetryPulse({
+          toolName,
+          kind: "inspect",
+          label: `Selected ${label}`,
+          box,
+        });
+      } else if (toolName === "studio_playback") {
+        const action = typeof args.action === "string" ? args.action : "play";
+        rehearsal.pushTelemetryPulse({
+          toolName,
+          kind: "scan",
+          label:
+            action === "loop_range" && typeof args.inPoint === "number" && typeof args.outPoint === "number"
+              ? `Playback: loop ${args.inPoint.toFixed(1)}s–${args.outPoint.toFixed(1)}s`
+              : `Playback: ${action}`,
+          time: typeof args.inPoint === "number" ? args.inPoint : usePlayerStore.getState().currentTime,
         });
       }
       sendMessage({

@@ -56,6 +56,11 @@ export interface PendingVideoEdit {
 
 export type ContextMentionKind =
   | "asset"
+  | "file"
+  | "composition"
+  | "reference"
+  | "library"
+  | "library_folder"
   | "layer"
   | "playhead"
   | "project"
@@ -78,7 +83,7 @@ export interface WorkflowToolDefinition {
   id: string;
   label: string;
   description: string;
-  category: "media" | "composition" | "qa";
+  category: "media" | "composition" | "qa" | "matrix" | "library" | "brand" | "workspace";
   promptDirective: string;
 }
 
@@ -121,15 +126,50 @@ export const WORKFLOW_TOOLS: readonly WorkflowToolDefinition[] = [
   {
     id: "lint",
     label: "Lint & Validate",
-    description: "Run HyperFrames composition lint and visual frame inspection",
+    description: "Run runtime diagnosis, layout geometry audit, and visual frame review",
     category: "qa",
-    promptDirective: "Run `npx hyperframes lint` and `studio_frame` across key timestamps to verify contrast, layout, and motion quality.",
+    promptDirective: "Run `studio_diagnose`, `studio_layout_snapshot`, and `studio_contact_sheet` (or `studio_frames`) across key timestamps to verify lint rules, zero console/tofu errors, layout bounds, contrast, and motion quality.",
   },
   {
     id: "render",
     label: "Render Export",
-    description: "Verify build and prepare final MP4/WebM render output",
+    description: "Fast-check motion with studio_render_preview and export final video via studio_export",
     category: "qa",
-    promptDirective: "Verify the composition passes validation and trigger or guide a clean deterministic MP4 render.",
+    promptDirective: "Verify critical motion/audio beats with `studio_render_preview` and trigger final delivery via `studio_export` once verified.",
+  },
+];
+
+export const APP_WORKFLOW_TOOLS: readonly WorkflowToolDefinition[] = [
+  {
+    id: "matrix-suite",
+    label: "1→N Matrix Suite",
+    description: "Create coordinated multi-aspect projects (16:9 + 9:16 + 1:1) and dispatch parallel project directors",
+    category: "matrix",
+    promptDirective:
+      "Plan and create a coordinated 1→N multi-aspect video deliverable suite via `project_manage(action='create')` (binding shared Brand Kit and Global Library assets/references), then dispatch concrete HTML/CSS/GSAP composition tasks in parallel via `project_dispatch_task`.",
+  },
+  {
+    id: "library-curate",
+    label: "Library Audit & Curate",
+    description: "Audit global library gaps, create folders, inspect previews, and batch-enrich descriptions & tags",
+    category: "library",
+    promptDirective:
+      "Inspect the Global Asset Library using `library_audit` and `library_list_folders` (and `library_preview` for visual assets), create clean semantic folders via `library_manage_folder`, and batch-organize titles, descriptions, role tags, and folder placements via `library_batch_organize` under strict Zero Physical Delete.",
+  },
+  {
+    id: "brand-architect",
+    label: "Brand Kit Architect",
+    description: "Design or refine global brand palettes, typography & motion tokens and bind across projects",
+    category: "brand",
+    promptDirective:
+      "Inspect existing brand kits with `brand_list_kits` / `brand_get_kit`, create or update cohesive color tokens, typography, and GSAP motion rules via `brand_upsert_kit`, and bind or sync target projects via `project_configure(target='brand_kit')` when requested.",
+  },
+  {
+    id: "workspace-audit",
+    label: "Workspace Audit",
+    description: "Inventory all projects, aspect ratios, brand bindings, assets, and active session progress",
+    category: "workspace",
+    promptDirective:
+      "Call `project_list`, `library_audit`, and `brand_list_kits` (plus `project_get` / `project_list_sessions` as needed) to deliver a structured cross-project inventory and actionable production recommendations.",
   },
 ];

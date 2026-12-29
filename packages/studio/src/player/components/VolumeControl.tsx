@@ -52,8 +52,8 @@ export const VolumeControl = memo(function VolumeControl({
   const muteLabel = silent ? "Unmute audio" : "Mute audio";
 
   return (
-    <div className="group flex shrink-0 items-center">
-      <div className="w-0 overflow-hidden opacity-0 transition-[width,opacity] duration-150 ease-out group-hover:w-14 group-hover:opacity-100 group-focus-within:w-14 group-focus-within:opacity-100">
+    <div className="hf-scrubber-volume group flex shrink-0 items-center">
+      <div className="hf-scrubber-volume-slider w-0 overflow-hidden opacity-0 transition-[width,opacity] duration-150 ease-out group-hover:w-14 group-hover:opacity-100 group-focus-within:w-14 group-focus-within:opacity-100">
         <div className="relative mx-1 flex h-6 w-12 items-center">
           <div className="absolute inset-x-0 h-0.5 overflow-hidden rounded-full bg-neutral-700">
             <div

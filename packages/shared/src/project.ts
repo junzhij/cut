@@ -29,6 +29,9 @@ export interface CreateProjectRequest {
   script?: string;
   referenceFilename?: string;
   referenceStrategy?: "copy_style" | "motion_brief";
+  /** Optional global Brand Kit ID from ~/.cut/brand-kits/ to mount on creation. */
+  brandKitId?: string;
+  /** Optional official template preset ID to materialize on creation. */
   brandPresetId?: string;
   aspectRatio?: AspectRatioPreset;
   fps?: number;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePlayerStore } from "../player/store/playerStore";
 import { fitsBeatAnalysis, resolveBeatSourceTrack } from "../utils/timelineInspector";
 import { analyzeMusicFromSignal, type MusicBeatAnalysis } from "@cut/core/beats";
@@ -8,6 +8,8 @@ import { useFileManagerContextOptional } from "../contexts/FileManagerContext";
 import { mergeUserBeats } from "../utils/beatEditing";
 import { getTimelineElementIndexes } from "../player/lib/timelineElementIndexes";
 import { remapBeatAnalysisToComposition } from "../utils/beatEditActions";
+import { onExternalFileChange } from "./fileChangeFanout";
+import { readStudioFileChangePath } from "../components/editor/manualEdits";
 import {
   audioRelPathForSrc,
   beatFilePathForSrc,
@@ -143,6 +145,23 @@ export function useMusicBeatAnalysis(): void {
   const decodableRef = useRef(decodable);
   decodableRef.current = decodable;
 
+  const [externalBeatReloadTick, setExternalBeatReloadTick] = useState(0);
+
+  // Hot-refresh beat markers when an external tool (e.g. studio_timeline_markers sync_beats)
+  // writes `beats/<audio>.json` over SSE.
+  useEffect(() => {
+    const beatPath = beatFilePathForSrc(musicSrc);
+    if (!musicSrc || !beatPath) return;
+    return onExternalFileChange((payload) => {
+      const changed = readStudioFileChangePath(payload);
+      if (!changed) return;
+      const norm = changed.replace(/\\/g, "/").replace(/^\/+/, "");
+      if (norm === "." || norm === beatPath || norm.startsWith("beats/")) {
+        setExternalBeatReloadTick((t) => t + 1);
+      }
+    });
+  }, [musicSrc]);
+
   // ── Load: the track's beats (loadTrack). Resets edits + history on track change. ──
   useEffect(() => {
     if (!musicSrc) {
@@ -182,7 +201,7 @@ export function useMusicBeatAnalysis(): void {
     return () => {
       cancelled = true;
     };
-  }, [musicSrc, isFallbackTrack, setBeatAnalysis, setBeatEdits, resetBeatHistory]);
+  }, [musicSrc, isFallbackTrack, externalBeatReloadTick, setBeatAnalysis, setBeatEdits, resetBeatHistory]);
 
   // ── Persist: register a debounced writer fired by every beat edit/undo/redo.
   //    Flushes any pending write on cleanup so the last edit is never lost. ──

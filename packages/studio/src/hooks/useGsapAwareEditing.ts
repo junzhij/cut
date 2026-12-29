@@ -157,7 +157,19 @@ export function useGsapAwareEditing({
         return writes.finish(result?.changed === true);
       }
       const writer = writes.commit;
-      if (!writer) return;
+      if (!writer || modifiers?.fallbackToElementOffset) {
+        // Multi-timeline / unsupported GSAP pattern fallback: write incremental manual offsets
+        // instead of silently no-oping or throwing GsapEditBlockedError.
+        // In opaque sandboxed previews (where selection.element is a detached stand-in with
+        // defaultView === null), use composable CSS `translate` (`plainTranslate = true`).
+        const usePlainTranslate = !selection.element.ownerDocument?.defaultView;
+        const staged = writes.drawKeepingUndone(() =>
+          stageElementPositionOffset(selection, next, usePlainTranslate),
+        );
+        const result = await staged.save();
+        writes.recordDomResult(result);
+        return writes.finish(result?.changed === true);
+      }
       return whileScriptWrites(async () => {
         const stamp = freezeDragStamp(selection.element);
         try {
@@ -402,7 +414,11 @@ export function useGsapAwareEditing({
         return writes.finish(result?.changed === true);
       }
       const writer = writes.commit;
-      if (!writer) return;
+      if (!writer) {
+        const result = await handleDomRotationCommit(selection, next);
+        writes.recordDomResult(result);
+        return writes.finish(result?.changed === true);
+      }
       return whileScriptWrites(async () => {
         const stamp = freezeDragStamp(selection.element);
         try {

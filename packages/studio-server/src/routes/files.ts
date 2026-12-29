@@ -108,6 +108,10 @@ import {
   trimTrailingKeyframeSpans,
 } from "@cut/parsers/gsap-writer-acorn";
 import {
+  applyCssRuleStyleMutation,
+  type CssStyleWriteTarget,
+} from "../helpers/cssRuleMutation.js";
+import {
   removeElementFromHtml,
   removeElementsFromHtml,
   patchElementInHtml,
@@ -2932,6 +2936,12 @@ export function registerFileRoutes(api: Hono, adapter: StudioApiAdapter): void {
       unlinkSync(res.absPath);
     }
 
+    await adapter.onFileDeleted?.({
+      project: res.project,
+      path: res.filePath,
+      isDirectory: stat.isDirectory(),
+    });
+
     return c.json({
       ok: true,
       backupPath: backupPathForResponse(res.project.dir, backup.backupPath),
@@ -3672,6 +3682,13 @@ export function registerFileRoutes(api: Hono, adapter: StudioApiAdapter): void {
     // Update references to the old path across all project files
     const references = await updateReferences(res.project.dir, res.filePath, newPath, isDirectory);
 
+    await adapter.onFileRenamed?.({
+      project: res.project,
+      oldPath: res.filePath,
+      newPath,
+      isDirectory,
+    });
+
     return c.json({
       ok: true,
       path: newPath,
@@ -3862,5 +3879,65 @@ export function registerFileRoutes(api: Hono, adapter: StudioApiAdapter): void {
     }
     replaceFileAtomically(res.absPath, body.restore, statSync(res.absPath).mode);
     return c.json({ ok: true, restored: true, conflict: false });
+  });
+
+  api.post("/projects/:id/css-rule-style", async (c) => {
+    const project = await adapter.resolveProject(c.req.param("id"));
+    if (!project) return c.json({ ok: false, error: "Project not found" }, 404);
+
+    const body = (await c.req.json().catch(() => null)) as {
+      compositionFile?: unknown;
+      element?: {
+        hfId?: unknown;
+        id?: unknown;
+        selector?: unknown;
+        selectorIndex?: unknown;
+      };
+      styles?: unknown;
+      target?: unknown;
+      ruleSelector?: unknown;
+      allowSharedRule?: unknown;
+    } | null;
+
+    if (!body || typeof body.styles !== "object" || body.styles === null || Array.isArray(body.styles)) {
+      return c.json({ ok: false, kind: "invalid", reason: "styles object required" }, 400);
+    }
+
+    const compositionFile =
+      typeof body.compositionFile === "string" && body.compositionFile.trim()
+        ? body.compositionFile.trim()
+        : "index.html";
+    const target: CssStyleWriteTarget =
+      body.target === "rule" || body.target === "auto" || body.target === "inline"
+        ? body.target
+        : "rule";
+    const styles: Record<string, string> = {};
+    for (const [k, v] of Object.entries(body.styles as Record<string, unknown>)) {
+      if (typeof v === "string") styles[k] = v;
+    }
+
+    const result = applyCssRuleStyleMutation({
+      projectDir: project.dir,
+      compositionFile,
+      element: {
+        hfId: typeof body.element?.hfId === "string" ? body.element.hfId : null,
+        id: typeof body.element?.id === "string" ? body.element.id : null,
+        selector: typeof body.element?.selector === "string" ? body.element.selector : null,
+        selectorIndex:
+          typeof body.element?.selectorIndex === "number" ? body.element.selectorIndex : undefined,
+      },
+      styles,
+      target,
+      ruleSelector:
+        typeof body.ruleSelector === "string" && body.ruleSelector.trim()
+          ? body.ruleSelector.trim()
+          : undefined,
+      allowSharedRule: body.allowSharedRule === true,
+    });
+
+    if (result.ok) {
+      adapter.invalidateProjectSignature?.(project.dir);
+    }
+    return c.json(result, 200);
   });
 }

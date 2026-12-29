@@ -1,3 +1,4 @@
+import { isBlockingModalOpen } from "../hooks/useModalFocusTrap";
 import { useRehearsalStore } from "../stores/rehearsalStore";
 
 const NON_TEXT_INPUT_TYPES = new Set([
@@ -102,6 +103,7 @@ export function handleRehearsalKeyDown(e: RehearsalShortcutEvent): boolean {
   if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.repeat) {
     return false;
   }
+  if (isBlockingModalOpen()) return false;
   if (isTypingTarget(e.target)) return false;
 
   const state = useRehearsalStore.getState();

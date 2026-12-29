@@ -290,4 +290,19 @@ export interface StudioApiAdapter {
     project: ResolvedProject;
     blockName: string;
   }): Promise<{ written: string[]; block: RegistryItem }>;
+
+  /** Optional: invoked after Studio renames or moves a project file or directory. */
+  onFileRenamed?(opts: {
+    project: ResolvedProject;
+    oldPath: string;
+    newPath: string;
+    isDirectory: boolean;
+  }): void | Promise<void>;
+
+  /** Optional: invoked after Studio deletes a project file or directory. */
+  onFileDeleted?(opts: {
+    project: ResolvedProject;
+    path: string;
+    isDirectory: boolean;
+  }): void | Promise<void>;
 }

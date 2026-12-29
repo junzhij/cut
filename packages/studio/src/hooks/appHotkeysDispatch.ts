@@ -171,6 +171,12 @@ export function dispatchModifierKey(
  *  be asserted without standing up the whole hook. */
 export function dispatchPlainKey(event: KeyboardEvent, _key: string, cb: HotkeyCallbacks): void {
   if (ownsPlainKeys(event.target)) return;
+  if (
+    event.target instanceof Element &&
+    event.target.closest("[data-studio-resource-explorer]")
+  ) {
+    return;
+  }
   const keys = getStudioKeys();
   if (matchesKey(event, "zoomSelection")) {
     if (!zoomTimelineToSelectedClips()) return;

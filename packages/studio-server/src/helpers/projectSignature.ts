@@ -54,6 +54,8 @@ export function affectsProjectSignature(projectDir: string, changedPath: string)
   );
 }
 
+const NON_PREVIEW_METADATA_FILES = new Set(["markers.json"]);
+
 export function affectsProjectSignatureByName(projectDir: string, changedPath: string): boolean {
   const relativePath = relative(resolve(projectDir), resolve(changedPath));
   if (
@@ -65,7 +67,15 @@ export function affectsProjectSignatureByName(projectDir: string, changedPath: s
     return false;
   }
   const segments = relativePath.split(sep);
-  if (STUDIO_SIGNATURE_MANIFEST_PATHS.includes(segments.join("/") as never)) return true;
+  const relPosix = segments.join("/");
+  if (
+    NON_PREVIEW_METADATA_FILES.has(relPosix) ||
+    segments[0] === "beats" ||
+    (segments[0] === "assets" && segments[1] === "references")
+  ) {
+    return false;
+  }
+  if (STUDIO_SIGNATURE_MANIFEST_PATHS.includes(relPosix as never)) return true;
   return !segments.some(isProjectIgnoredDir);
 }
 
@@ -107,7 +117,15 @@ function isTextContentEligible(file: string, size: number): boolean {
   );
 }
 
-const isSkippedEntry = (entry: string) => isProjectIgnoredDir(entry) || isAtomicTempPath(entry);
+const isRootSkippedMetadataPath = (projectDir: string, file: string): boolean => {
+  const rel = relative(projectDir, file).split("\\").join("/");
+  return rel === "markers.json" || rel === "beats" || rel === "assets/references" || rel.startsWith("assets/references/");
+};
+
+const isSkippedEntry = (projectDir: string, entry: string, file: string) =>
+  isProjectIgnoredDir(entry) ||
+  isAtomicTempPath(entry) ||
+  isRootSkippedMetadataPath(projectDir, file);
 
 function signatureEntryStat(
   projectDir: string,
@@ -116,7 +134,7 @@ function signatureEntryStat(
   file: string,
   outputs: readonly string[],
 ): Stats | null {
-  if (isSkippedEntry(entry) || !isPathWithinPrefix(projectDir, projectPrefix, file)) return null;
+  if (isSkippedEntry(projectDir, entry, file) || !isPathWithinPrefix(projectDir, projectPrefix, file)) return null;
   if (outputs.length > 0 && isRenderOutput(projectDir, file, outputs)) return null;
   try {
     const stat = lstatSync(file);
@@ -211,7 +229,7 @@ async function signatureEntryStatAsync(
   outputs: readonly string[],
   throwUnlessAbsent = false,
 ): Promise<Stats | null> {
-  if (isSkippedEntry(entry) || !isPathWithinPrefix(projectDir, projectPrefix, file)) return null;
+  if (isSkippedEntry(projectDir, entry, file) || !isPathWithinPrefix(projectDir, projectPrefix, file)) return null;
   if (outputs.length > 0 && isRenderOutput(projectDir, file, outputs)) return null;
   try {
     const stat = await lstat(file);

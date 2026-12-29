@@ -8,9 +8,19 @@ import type {
   TranscriptWord,
 } from "@cut/shared";
 import { findFfBinary } from "@cut/parsers/ff-binaries";
+import {
+  inCredentialFolder,
+  isCredentialOrToolStatePath,
+  isVcsOrSecretPath,
+} from "@cut/parsers/private-path";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
+import {
+  getProjectCacheFilePaths,
+  readJsonWithProjectFallback,
+  writeWithProjectFallback,
+} from "../projects/projectStatePaths.js";
 import { LocalAsrError, runLocalAsrTranscription } from "./localAsrRunner.js";
 import { isLocalParakeetReady, isLocalWhisperReady } from "./mediaProbe.js";
 
@@ -154,11 +164,36 @@ export function buildMediaStreamUrl(projectId: string, relativePath: string): st
   return `/api/cut/projects/${encodeURIComponent(projectId)}/media-stream/${encodedPath}`;
 }
 
+const ALLOWED_HIDDEN_MEDIA_PREFIXES = [
+  ".cut-cache/frames/",
+  ".cut-cache/previews/",
+  ".cut-cache/reference-frames/",
+  ".cut-cache/annotations/",
+  ".media/",
+];
+
+function isBlockedPrivateMediaPath(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!norm) return true;
+  if (isVcsOrSecretPath(norm) || isCredentialOrToolStatePath(norm) || inCredentialFolder(norm)) {
+    return true;
+  }
+  const segments = norm.split("/");
+  if (segments.some((s) => s === "..")) return true;
+  if (segments.some((s) => s.startsWith("."))) {
+    return !ALLOWED_HIDDEN_MEDIA_PREFIXES.some((prefix) => norm.startsWith(prefix));
+  }
+  return false;
+}
+
 export function resolveContainedProjectFile(projectDir: string, relPath: string): string {
   if (!relPath || relPath.includes("\0")) {
     throw new MediaRouteError(400, "INVALID_PATH", "Invalid asset path");
   }
   const cleanRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (isBlockedPrivateMediaPath(cleanRel)) {
+    throw new MediaRouteError(403, "PATH_FORBIDDEN", "Access to private or secret project files is forbidden");
+  }
   const realRoot = realpathSync(projectDir);
   const candidate = resolve(realRoot, cleanRel);
   if (!candidate.startsWith(realRoot + sep)) {
@@ -170,6 +205,10 @@ export function resolveContainedProjectFile(projectDir: string, relPath: string)
   const realTarget = realpathSync(candidate);
   if (!realTarget.startsWith(realRoot + sep)) {
     throw new MediaRouteError(403, "SYMLINK_ESCAPE", "Asset symlink escapes project directory");
+  }
+  const realRel = relative(realRoot, realTarget).split("\\").join("/");
+  if (isBlockedPrivateMediaPath(realRel)) {
+    throw new MediaRouteError(403, "PATH_FORBIDDEN", "Symlink resolves to a private or secret file");
   }
   return realTarget;
 }
@@ -251,9 +290,12 @@ function transcriptMetaPath(projectDir: string): string {
   return join(projectDir, ".cut-cache", "transcript-meta.json");
 }
 
-function readMeta(projectDir: string): TranscriptMeta {
-  const path = transcriptMetaPath(projectDir);
-  if (!existsSync(path)) {
+function readMeta(projectDir: string, projectId?: string): TranscriptMeta {
+  const paths = projectId
+    ? getProjectCacheFilePaths(projectId, projectDir, "transcript-meta.json")
+    : { primary: transcriptMetaPath(projectDir), fallback: transcriptMetaPath(projectDir) };
+  const loaded = readJsonWithProjectFallback<Partial<TranscriptMeta>>(paths.primary, paths.fallback);
+  if (!loaded?.data) {
     return {
       sourceAsset: null,
       engine: null,
@@ -262,31 +304,26 @@ function readMeta(projectDir: string): TranscriptMeta {
       updatedAt: 0,
     };
   }
-  try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<TranscriptMeta>;
-    return {
-      sourceAsset: typeof raw.sourceAsset === "string" ? raw.sourceAsset : null,
-      engine: typeof raw.engine === "string" ? raw.engine : null,
-      cutWordIds: Array.isArray(raw.cutWordIds) ? raw.cutWordIds.filter((x) => typeof x === "string") : [],
-      correctedFrom:
-        raw.correctedFrom && typeof raw.correctedFrom === "object" ? raw.correctedFrom : {},
-      updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : 0,
-    };
-  } catch {
-    return {
-      sourceAsset: null,
-      engine: null,
-      cutWordIds: [],
-      correctedFrom: {},
-      updatedAt: 0,
-    };
-  }
+  const raw = loaded.data;
+  return {
+    sourceAsset: typeof raw.sourceAsset === "string" ? raw.sourceAsset : null,
+    engine: typeof raw.engine === "string" ? raw.engine : null,
+    cutWordIds: Array.isArray(raw.cutWordIds) ? raw.cutWordIds.filter((x) => typeof x === "string") : [],
+    correctedFrom:
+      raw.correctedFrom && typeof raw.correctedFrom === "object" ? raw.correctedFrom : {},
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : 0,
+  };
 }
 
-function writeMeta(projectDir: string, meta: TranscriptMeta): void {
-  const dir = join(projectDir, ".cut-cache");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(transcriptMetaPath(projectDir), JSON.stringify(meta, null, 2) + "\n", "utf8");
+function writeMeta(projectDir: string, meta: TranscriptMeta, projectId?: string): void {
+  const paths = projectId
+    ? getProjectCacheFilePaths(projectId, projectDir, "transcript-meta.json")
+    : { primary: transcriptMetaPath(projectDir), fallback: transcriptMetaPath(projectDir) };
+  try {
+    writeWithProjectFallback(paths.primary, paths.fallback, JSON.stringify(meta, null, 2) + "\n");
+  } catch {
+    // Non-fatal on RO projects without fallback id
+  }
 }
 
 function normalizeTokenText(text: string): string {

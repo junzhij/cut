@@ -19,8 +19,25 @@ import type {
 import { create } from "zustand";
 import { api, type CreatePendingEditInput } from "../lib/api";
 import { getLocale, L, localizePermissionDescription, localizeServerError } from "../lib/i18n";
-import { buildAuthenticatedWsUrl } from "../lib/ws";
+import { SessionSocketConnection } from "../lib/sessionSocket";
 import { useProjectStore } from "./projectStore";
+
+const pendingNoteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function cancelPendingNoteTimer(editId: string): void {
+  const timer = pendingNoteTimers.get(editId);
+  if (timer) {
+    clearTimeout(timer);
+    pendingNoteTimers.delete(editId);
+  }
+}
+
+function clearAllPendingNoteTimers(): void {
+  for (const timer of pendingNoteTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingNoteTimers.clear();
+}
 
 interface SessionState {
   projectId: string | null;
@@ -43,6 +60,7 @@ interface SessionState {
   // Actions
   loadAgentsStatus: (refresh?: boolean) => Promise<AgentStatusInfo[]>;
   openProjectWorkspace: (projectId: string) => Promise<void>;
+  refreshProjectSessions: (targetProjectId?: string) => Promise<void>;
   closeProjectWorkspace: () => void;
   selectSession: (sessionId: string) => Promise<void>;
   createNewSession: () => Promise<ChatSession | null>;
@@ -72,6 +90,7 @@ interface SessionState {
   loadPendingEdits: (projectId: string) => Promise<void>;
   addPendingEdit: (input: CreatePendingEditInput) => Promise<PendingVideoEdit | null>;
   updatePendingEditNote: (editId: string, note: string) => Promise<void>;
+  flushPendingEditNote: (editId: string) => Promise<void>;
   removePendingEdit: (editId: string) => Promise<void>;
   clearPendingEdits: () => Promise<void>;
 
@@ -80,35 +99,7 @@ interface SessionState {
   clearError: () => void;
 }
 
-// Module-level WS connection tracking for the active session
-let sessionWs: WebSocket | null = null;
-let sessionWsSessionId: string | null = null;
-let sessionWsNonce = 0;
-let sessionWsReconnectTimer: number | null = null;
-let sessionWsPingTimer: number | null = null;
-
-function teardownSessionSocket(): void {
-  sessionWsNonce += 1;
-  if (sessionWsReconnectTimer !== null) {
-    window.clearTimeout(sessionWsReconnectTimer);
-    sessionWsReconnectTimer = null;
-  }
-  if (sessionWsPingTimer !== null) {
-    window.clearInterval(sessionWsPingTimer);
-    sessionWsPingTimer = null;
-  }
-  if (sessionWs) {
-    try {
-      sessionWs.close(1000);
-    } catch {
-      // ignore
-    }
-    sessionWs = null;
-  }
-  sessionWsSessionId = null;
-}
-
-function mergeEvents(
+export function mergeStreamEvents(
   existing: AgentStreamEvent[],
   incoming: AgentStreamEvent[],
 ): { events: AgentStreamEvent[]; lastSeq: number } {
@@ -125,7 +116,7 @@ function mergeEvents(
 }
 
 function applyStreamEventToState(state: SessionState, event: AgentStreamEvent): Partial<SessionState> {
-  const { events, lastSeq } = mergeEvents(state.events, [event]);
+  const { events, lastSeq } = mergeStreamEvents(state.events, [event]);
   let turns = state.turns;
   let sessions = state.sessions;
   let queue = state.queue;
@@ -303,102 +294,47 @@ function applyStreamEventToState(state: SessionState, event: AgentStreamEvent): 
   return { events, lastSeq, turns, sessions, queue, pendingPermissions };
 }
 
-async function connectSessionWs(sessionId: string, afterSeq: number, expectedNonce: number) {
-  try {
-    const url = await buildAuthenticatedWsUrl(`/ws/session/${encodeURIComponent(sessionId)}`, {
-      afterSeq,
-    });
-    if (sessionWsNonce !== expectedNonce || sessionWsSessionId !== sessionId) return;
-
-    const ws = new WebSocket(url);
-    sessionWs = ws;
-
-    ws.onopen = () => {
-      if (sessionWsNonce !== expectedNonce || sessionWsSessionId !== sessionId) {
-        ws.close(1000);
-        return;
+const projectSessionSocket = new SessionSocketConnection({
+  getLastSeq: () => useSessionStore.getState().lastSeq,
+  onConnectionChange: (wsConnected) => useSessionStore.setState({ wsConnected }),
+  onMessage: (sessionId, msg) => {
+    if (msg.type === "event") {
+      useSessionStore.setState((s) => applyStreamEventToState(s, msg.event));
+      if (
+        msg.event.type === "turn_completed" ||
+        msg.event.type === "turn_failed" ||
+        msg.event.type === "turn_cancelled"
+      ) {
+        void useProjectStore.getState().loadSkills();
+        void api
+          .getSessionHistory(sessionId, Math.max(0, useSessionStore.getState().lastSeq - 20))
+          .then((hist) => {
+            if (useSessionStore.getState().activeSessionId !== sessionId) return;
+            useSessionStore.setState((s) => ({
+              turns: hist.turns,
+              queue: hist.queue,
+              sessions: s.sessions.map((sess) =>
+                sess.id === hist.session.id ? hist.session : sess,
+              ),
+            }));
+          })
+          .catch(() => undefined);
       }
-      useSessionStore.setState({ wsConnected: true });
-
-      sessionWsPingTimer = window.setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
-        }
-      }, 20_000);
-    };
-
-    ws.onmessage = (raw) => {
-      if (sessionWsNonce !== expectedNonce) return;
-      let msg: SessionServerWsMessage | null = null;
-      try {
-        msg = JSON.parse(String(raw.data)) as SessionServerWsMessage;
-      } catch {
-        return;
-      }
-      if (!msg) return;
-
-      if (msg.type === "event") {
-        useSessionStore.setState((s) => applyStreamEventToState(s, msg.event));
-        if (
-          msg.event.type === "turn_completed" ||
-          msg.event.type === "turn_failed" ||
-          msg.event.type === "turn_cancelled"
-        ) {
-          // Auto-refresh skills so newly authored skills (e.g. via /skill-creator)
-          // immediately appear in slash autocomplete and the Skills selector.
-          void useProjectStore.getState().loadSkills();
-          // Refresh authoritative history snapshot for OIDs & diffs
-          void api
-            .getSessionHistory(sessionId, Math.max(0, useSessionStore.getState().lastSeq - 20))
-            .then((hist) => {
-              if (useSessionStore.getState().activeSessionId !== sessionId) return;
-              useSessionStore.setState((s) => ({
-                turns: hist.turns,
-                queue: hist.queue,
-                sessions: s.sessions.map((sess) => (sess.id === hist.session.id ? hist.session : sess)),
-              }));
-            })
-            .catch(() => undefined);
-        }
-      } else if (msg.type === "replay_end") {
-        useSessionStore.setState((s) => ({
-          queue: msg.queue,
-          sessions: s.sessions.map((sess) =>
-            sess.id === sessionId ? { ...sess, isRunning: msg.isRunning } : sess,
-          ),
-        }));
-      } else if (msg.type === "mcp_status") {
-        useSessionStore.setState({ mcpStatus: msg.status });
-      }
-    };
-
-    ws.onclose = () => {
-      if (sessionWs === ws) sessionWs = null;
-      if (sessionWsPingTimer !== null) {
-        window.clearInterval(sessionWsPingTimer);
-        sessionWsPingTimer = null;
-      }
-      useSessionStore.setState({ wsConnected: false });
-
-      if (sessionWsNonce === expectedNonce && sessionWsSessionId === sessionId) {
-        sessionWsReconnectTimer = window.setTimeout(() => {
-          if (sessionWsNonce === expectedNonce && sessionWsSessionId === sessionId) {
-            const seq = useSessionStore.getState().lastSeq;
-            void connectSessionWs(sessionId, seq, expectedNonce);
-          }
-        }, 1500);
-      }
-    };
-  } catch {
-    if (sessionWsNonce === expectedNonce && sessionWsSessionId === sessionId) {
-      sessionWsReconnectTimer = window.setTimeout(() => {
-        if (sessionWsNonce === expectedNonce && sessionWsSessionId === sessionId) {
-          const seq = useSessionStore.getState().lastSeq;
-          void connectSessionWs(sessionId, seq, expectedNonce);
-        }
-      }, 2500);
+    } else if (msg.type === "replay_end") {
+      useSessionStore.setState((s) => ({
+        queue: msg.queue,
+        sessions: s.sessions.map((sess) =>
+          sess.id === sessionId ? { ...sess, isRunning: msg.isRunning } : sess,
+        ),
+      }));
+    } else if (msg.type === "mcp_status") {
+      useSessionStore.setState({ mcpStatus: msg.status });
     }
-  }
+  },
+});
+
+function teardownSessionSocket(): void {
+  projectSessionSocket.teardown();
 }
 
 export const useSessionStore = create<SessionState>((set, get) => ({
@@ -488,7 +424,20 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
+  refreshProjectSessions: async (targetProjectId?: string) => {
+    const pid = targetProjectId ?? get().projectId;
+    if (!pid || get().projectId !== pid) return;
+    try {
+      const { sessions } = await api.listProjectSessions(pid);
+      if (get().projectId !== pid) return;
+      set({ sessions });
+    } catch {
+      // ignore transient network errors
+    }
+  },
+
   closeProjectWorkspace: () => {
+    clearAllPendingNoteTimers();
     teardownSessionSocket();
     set({
       projectId: null,
@@ -523,7 +472,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const hist = await api.getSessionHistory(sessionId, 0);
       if (get().activeSessionId !== sessionId) return;
 
-      const { events, lastSeq } = mergeEvents([], hist.events);
+      const { events, lastSeq } = mergeStreamEvents([], hist.events);
       set((s) => ({
         turns: hist.turns,
         events,
@@ -534,9 +483,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         loadingHistory: false,
       }));
 
-      sessionWsSessionId = sessionId;
-      const nonce = ++sessionWsNonce;
-      void connectSessionWs(sessionId, lastSeq, nonce);
+      projectSessionSocket.connect(sessionId, lastSeq);
     } catch (err) {
       if (get().activeSessionId === sessionId) {
         const loc = getLocale();
@@ -599,6 +546,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const activeSess = get().sessions.find((s) => s.id === sessionId);
     const pendingEdits = options?.includePendingEdits !== false ? get().pendingEdits : [];
     const pendingEditIds = pendingEdits.map((e) => e.id);
+    const cancelledDirtyIds: string[] = [];
+    if (pendingEditIds.length > 0) {
+      for (const id of pendingEditIds) {
+        if (pendingNoteTimers.has(id)) {
+          cancelledDirtyIds.push(id);
+          cancelPendingNoteTimer(id);
+        }
+      }
+    }
     const mode = options?.mode ?? (activeSess?.isRunning ? "steer" : "send");
 
     set({ sending: true, error: null });
@@ -646,6 +602,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
       set({ sending: false });
     } catch (err) {
+      // If send failed after cancelling debounced PATCH timers, persist edited notes so nothing is lost on refresh
+      for (const id of cancelledDirtyIds) {
+        const latest = get().pendingEdits.find((e) => e.id === id);
+        if (latest) {
+          void api.updatePendingEdit(id, { note: latest.note }).catch(() => {});
+        }
+      }
       const loc = getLocale();
       set({
         sending: false,
@@ -758,14 +721,32 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set((s) => ({
       pendingEdits: s.pendingEdits.map((e) => (e.id === editId ? { ...e, note } : e)),
     }));
+    cancelPendingNoteTimer(editId);
+    const timer = setTimeout(() => {
+      pendingNoteTimers.delete(editId);
+      const latest = get().pendingEdits.find((e) => e.id === editId);
+      if (!latest) return;
+      void api.updatePendingEdit(editId, { note: latest.note }).catch(() => {
+        // ignore transient persistence failure
+      });
+    }, 220);
+    pendingNoteTimers.set(editId, timer);
+  },
+
+  flushPendingEditNote: async (editId: string) => {
+    if (!pendingNoteTimers.has(editId)) return;
+    cancelPendingNoteTimer(editId);
+    const latest = get().pendingEdits.find((e) => e.id === editId);
+    if (!latest) return;
     try {
-      await api.updatePendingEdit(editId, { note });
+      await api.updatePendingEdit(editId, { note: latest.note });
     } catch {
-      // ignore
+      // ignore transient persistence failure
     }
   },
 
   removePendingEdit: async (editId: string) => {
+    cancelPendingNoteTimer(editId);
     set((s) => ({
       pendingEdits: s.pendingEdits.filter((e) => e.id !== editId),
     }));
@@ -779,6 +760,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   clearPendingEdits: async () => {
     const projectId = get().projectId;
     if (!projectId) return;
+    clearAllPendingNoteTimers();
     set({ pendingEdits: [] });
     try {
       await api.clearPendingEdits(projectId);
