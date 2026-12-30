@@ -10,6 +10,7 @@
 画布上的改动可以先预演，再由你决定是否落地。
 
 [![Desktop build](https://img.shields.io/github/actions/workflow/status/junzhij/cut/desktop-mac.yml?branch=main&style=flat-square&label=desktop%20build&logo=githubactions&logoColor=white)](https://github.com/junzhij/cut/actions/workflows/desktop-mac.yml)
+[![Release](https://img.shields.io/github/v/release/junzhij/cut?include_prereleases&style=flat-square&label=release&logo=apple&logoColor=white)](https://github.com/junzhij/cut/releases)
 [![Last commit](https://img.shields.io/github/last-commit/junzhij/cut?style=flat-square&logo=git&logoColor=white)](https://github.com/junzhij/cut/commits/main)
 [![Stars](https://img.shields.io/github/stars/junzhij/cut?style=flat-square&logo=github)](https://github.com/junzhij/cut/stargazers)
 [![Issues](https://img.shields.io/github/issues/junzhij/cut?style=flat-square)](https://github.com/junzhij/cut/issues)
@@ -23,7 +24,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
 [![Hono](https://img.shields.io/badge/Hono-4-E36002?style=flat-square&logo=hono&logoColor=white)](https://hono.dev)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5-003B57?style=flat-square&logo=sqlite&logoColor=white)](https://sqlite.org)
-[![Electron](https://img.shields.io/badge/Electron-35-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org)
+[![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org)
 
 [![GSAP](https://img.shields.io/badge/GSAP-3.15-0AE448?style=flat-square&logo=greensock&logoColor=white)](https://gsap.com)
 [![WebGL](https://img.shields.io/badge/WebGL-13_shader_transitions-990000?style=flat-square&logo=webgl&logoColor=white)](packages/shader-transitions)
@@ -346,7 +347,7 @@ cut/
 | 远程地址 | 连接已经部署好的 Cut 服务 |
 | SSH 工作站 | 自动建立 SSH 隧道，连接远程 Linux 主机 |
 
-目前提供 macOS 安装包的构建流程（Apple Silicon 与 Intel），产物可在 [Actions](https://github.com/junzhij/cut/actions/workflows/desktop-mac.yml) 中下载，保留 30 天。
+macOS 安装包（Apple 芯片与 Intel，需要 macOS 13 或更高版本）在 [Releases](https://github.com/junzhij/cut/releases) 下载。目前的安装包没有经过 Apple 公证，首次打开需要到「系统设置 → 隐私与安全性」点「仍要打开」。
 
 本地开发运行：
 
@@ -379,10 +380,24 @@ bun run dev:web
 
 - 浏览器端到端测试使用构建后的 `packages/web/dist`，修改前端后先执行 `bun run build:web`。
 - 部分服务端测试写死了 `/usr/bin/chromium` 和作者本机的仓库路径，在其他环境需要先建立对应的链接。
+- 桌面端端到端测试需要 Electron 程序本体，先在 `packages/desktop` 下执行一次 `bunx install-electron`。
 - 端到端测试比较吃资源，同时运行多个文件时可能超时。
 - Studio 与引擎包使用 Vitest，需要先执行 `bun run build:engine`，再到对应包目录下运行。
 
 </details>
+
+### 发布桌面版
+
+[发布工作流](.github/workflows/desktop-mac.yml)会构建两种架构的安装包，实际启动一次确认可用，再创建 GitHub Release。
+
+| 触发方式 | 结果 |
+| :-- | :-- |
+| 修改 `packages/desktop/package.json` 的 `version` 并合入 `main` | 自动发布正式版 |
+| 推送与版本号一致的标签，例如 `desktop-v0.2.0` | 发布该标签对应的版本 |
+| 在 Actions 页面手动运行并勾选 `publish` | `main` 发布正式版，其他分支发布 beta 预发布版 |
+| Pull Request | 只构建和测试，不发布 |
+
+同一个版本号只会发布一次。配置 `CSC_LINK` 和 `APPLE_*` 仓库密钥后，会改用 Apple 证书签名并公证。
 
 ## 致谢与许可
 

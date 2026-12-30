@@ -27,7 +27,7 @@ notes="$(mktemp)"
 | Apple 芯片（M 系列） | \`Cut-$VERSION-mac-arm64.dmg\` |
 | Intel 芯片 | \`Cut-$VERSION-mac-x64.dmg\` |
 
-打开 DMG，把 Cut 拖进「应用程序」。渲染视频还需要本机装有 Chrome 或 Chromium、FFmpeg 和 Git。
+需要 macOS 13 或更高版本。打开 DMG，把 Cut 拖进「应用程序」。渲染视频还需要本机装有 Chrome 或 Chromium、FFmpeg 和 Git。
 NOTES
   if [ "$SIGNING" != certificate ]; then
     cat <<'NOTES'
