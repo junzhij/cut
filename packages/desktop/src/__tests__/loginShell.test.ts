@@ -95,7 +95,7 @@ describe("loginShell", () => {
       shellPath: "/bin/sh",
       homeDir: tmp,
       timeoutMs: 120,
-      baseEnv: { PATH: "/usr/bin", HOME: tmp },
+      baseEnv: { PATH: "/usr/bin:/bin", HOME: tmp },
       shellCommandOverride: ["-c", "sleep 2"],
     });
 
