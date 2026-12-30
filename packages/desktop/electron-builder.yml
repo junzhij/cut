@@ -42,6 +42,7 @@ extraResources:
 mac:
   icon: build/icon.icns
   category: public.app-category.video
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
   target:
     - target: dmg
       arch:
@@ -55,9 +56,12 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # The app seal already covers these; signing hundreds of media files one by one is slow
+  signIgnore:
+    - '/Contents/Resources/.+\.(png|jpe?g|webp|gif|ico|icns|woff2?|ttf|otf|mp[34]|wav|m4a|glb|hdr|bin|wasm|gz)$'
 
 dmg:
-  artifactName: "${productName}-${version}-${arch}.${ext}"
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
   title: "${productName} ${version}"
 
 linux:

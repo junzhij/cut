@@ -1,48 +1,90 @@
 name: Cut Desktop macOS Release
 
+# When a release is published:
+#   - main:             the version in packages/desktop/package.json has no release yet
+#   - tag desktop-v*:   the tag matches the version in packages/desktop/package.json
+#   - manual run:       "publish" is ticked; branches other than main get a beta pre-release
+# Pull requests only build and test.
+
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub release (pre-release unless run on main)"
+        type: boolean
+        default: false
   push:
+    branches:
+      - main
+    paths:
+      - "packages/desktop/package.json"
+      - ".github/workflows/desktop-mac.yml"
     tags:
       - "desktop-v*"
   pull_request:
     paths:
-      - "packages/desktop/**"
-      - "packages/shared/**"
-      - "packages/web/**"
-      - "packages/server/**"
+      - "packages/**"
+      - "registry/**"
+      - ".agents/skills/**"
+      - "package.json"
+      - "bun.lock"
       - ".github/workflows/desktop-mac.yml"
+
+permissions:
+  contents: read
 
 concurrency:
   group: desktop-mac-${{ github.ref }}
-  cancel-in-progress: true
+  # Never interrupt a run that may be publishing
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The macOS app ships this exact Bun binary
+  BUN_VERSION: "1.5.0"
+  NODE_VERSION: "22"
 
 jobs:
-  build-mac:
-    name: macOS (${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            arch: arm64
-            dist_script: dist:mac:arm64
-          - os: macos-15-intel
-            arch: x64
-            dist_script: dist:mac:x64
-
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Plan build and release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PUBLISH_INPUT: ${{ inputs.publish }}
+        run: bash packages/desktop/scripts/plan-release.sh
+
+  checks:
+    name: Typecheck & tests
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: "22"
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -57,10 +99,52 @@ jobs:
           bun run typecheck
           bun run --cwd packages/desktop typecheck
 
-      - name: Run shared & desktop unit tests
+      - name: Run shared, web & agent-bridge unit tests
+        run: bun test packages/shared packages/web packages/agent-bridge
+
+  build-mac:
+    name: macOS (${{ matrix.arch }})
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    outputs:
+      signing: ${{ steps.package.outputs.signing }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build core runtime & engine packages
+        run: |
+          bun run build:runtime
+          bun run build:engine
+
+      - name: Run desktop unit tests
         env:
           CUT_DESKTOP_SKIP_ELECTRON_E2E: "1"
-        run: bun test packages/shared packages/desktop
+        run: bun test packages/desktop
 
       - name: Build MCP & web frontend
         run: bun run build
@@ -74,38 +158,83 @@ jobs:
         run: bun run --cwd packages/desktop stage:engine
 
       - name: Build macOS installers (${{ matrix.arch }})
+        id: package
         env:
-          RAW_CSC_LINK: ${{ secrets.CSC_LINK }}
-          RAW_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          RAW_APPLE_ID: ${{ secrets.APPLE_ID }}
-          RAW_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          RAW_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          RAW_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          RAW_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          RAW_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          # Pull requests never see the signing secrets; they are ad-hoc signed
+          CSC_FOR_PULL_REQUEST: "true"
+          RAW_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.CSC_LINK || '' }}
+          RAW_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.CSC_KEY_PASSWORD || '' }}
+          RAW_APPLE_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_ID || '' }}
+          RAW_APPLE_APP_SPECIFIC_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          RAW_APPLE_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_TEAM_ID || '' }}
+          RAW_APPLE_API_KEY: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY || '' }}
+          RAW_APPLE_API_KEY_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY_ID || '' }}
+          RAW_APPLE_API_ISSUER: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_ISSUER || '' }}
         run: |
+          args=(--publish never "-c.extraMetadata.version=$VERSION")
           if [ -n "$RAW_CSC_LINK" ]; then
-            export CSC_IDENTITY_AUTO_DISCOVERY=true
+            signing=certificate
             export CSC_LINK="$RAW_CSC_LINK"
             if [ -n "$RAW_CSC_KEY_PASSWORD" ]; then export CSC_KEY_PASSWORD="$RAW_CSC_KEY_PASSWORD"; fi
+            if [ -n "$RAW_APPLE_ID" ]; then export APPLE_ID="$RAW_APPLE_ID"; fi
+            if [ -n "$RAW_APPLE_APP_SPECIFIC_PASSWORD" ]; then export APPLE_APP_SPECIFIC_PASSWORD="$RAW_APPLE_APP_SPECIFIC_PASSWORD"; fi
+            if [ -n "$RAW_APPLE_TEAM_ID" ]; then export APPLE_TEAM_ID="$RAW_APPLE_TEAM_ID"; fi
+            if [ -n "$RAW_APPLE_API_KEY" ]; then export APPLE_API_KEY="$RAW_APPLE_API_KEY"; fi
+            if [ -n "$RAW_APPLE_API_KEY_ID" ]; then export APPLE_API_KEY_ID="$RAW_APPLE_API_KEY_ID"; fi
+            if [ -n "$RAW_APPLE_API_ISSUER" ]; then export APPLE_API_ISSUER="$RAW_APPLE_API_ISSUER"; fi
+            args+=(-c.forceCodeSigning=true)
           else
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-            unset CSC_LINK CSC_KEY_PASSWORD
+            # Apple Silicon reports unsigned downloads as damaged, so sign ad hoc
+            signing=adhoc
+            args+=(-c.mac.identity=-)
           fi
-          if [ -n "$RAW_APPLE_ID" ]; then export APPLE_ID="$RAW_APPLE_ID"; fi
-          if [ -n "$RAW_APPLE_APP_SPECIFIC_PASSWORD" ]; then export APPLE_APP_SPECIFIC_PASSWORD="$RAW_APPLE_APP_SPECIFIC_PASSWORD"; fi
-          if [ -n "$RAW_APPLE_TEAM_ID" ]; then export APPLE_TEAM_ID="$RAW_APPLE_TEAM_ID"; fi
-          if [ -n "$RAW_APPLE_API_KEY" ]; then export APPLE_API_KEY="$RAW_APPLE_API_KEY"; fi
-          if [ -n "$RAW_APPLE_API_KEY_ID" ]; then export APPLE_API_KEY_ID="$RAW_APPLE_API_KEY_ID"; fi
-          if [ -n "$RAW_APPLE_API_ISSUER" ]; then export APPLE_API_ISSUER="$RAW_APPLE_API_ISSUER"; fi
-          bun run --cwd packages/desktop ${{ matrix.dist_script }} --publish never
+          echo "signing=$signing" >> "$GITHUB_OUTPUT"
+          bun run --cwd packages/desktop "dist:mac:$ARCH" "${args[@]}"
+
+      - name: Verify the packaged app starts
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: bash packages/desktop/scripts/verify-mac-app.sh "packages/desktop/release/Cut-$VERSION-mac-$ARCH.zip" "$VERSION"
 
       - name: Upload macOS DMG & ZIP artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cut-desktop-macos-${{ matrix.arch }}
           path: |
             packages/desktop/release/*.dmg
             packages/desktop/release/*.zip
           if-no-files-found: error
-          retention-days: 30
+          # Installers are already compressed
+          compression-level: 0
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
+
+  release:
+    name: Publish release
+    needs: [prepare, checks, build-mac]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cut-desktop-macos-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          SIGNING: ${{ needs.build-mac.outputs.signing }}
+        run: bash packages/desktop/scripts/publish-release.sh release-assets
