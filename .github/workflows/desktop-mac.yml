@@ -75,16 +75,30 @@ jobs:
 
       - name: Build macOS installers (${{ matrix.arch }})
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' && 'true' || 'false' }}
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: bun run --cwd packages/desktop ${{ matrix.dist_script }}
+          RAW_CSC_LINK: ${{ secrets.CSC_LINK }}
+          RAW_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          RAW_APPLE_ID: ${{ secrets.APPLE_ID }}
+          RAW_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          RAW_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RAW_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          RAW_APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          RAW_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -n "$RAW_CSC_LINK" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=true
+            export CSC_LINK="$RAW_CSC_LINK"
+            if [ -n "$RAW_CSC_KEY_PASSWORD" ]; then export CSC_KEY_PASSWORD="$RAW_CSC_KEY_PASSWORD"; fi
+          else
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            unset CSC_LINK CSC_KEY_PASSWORD
+          fi
+          if [ -n "$RAW_APPLE_ID" ]; then export APPLE_ID="$RAW_APPLE_ID"; fi
+          if [ -n "$RAW_APPLE_APP_SPECIFIC_PASSWORD" ]; then export APPLE_APP_SPECIFIC_PASSWORD="$RAW_APPLE_APP_SPECIFIC_PASSWORD"; fi
+          if [ -n "$RAW_APPLE_TEAM_ID" ]; then export APPLE_TEAM_ID="$RAW_APPLE_TEAM_ID"; fi
+          if [ -n "$RAW_APPLE_API_KEY" ]; then export APPLE_API_KEY="$RAW_APPLE_API_KEY"; fi
+          if [ -n "$RAW_APPLE_API_KEY_ID" ]; then export APPLE_API_KEY_ID="$RAW_APPLE_API_KEY_ID"; fi
+          if [ -n "$RAW_APPLE_API_ISSUER" ]; then export APPLE_API_ISSUER="$RAW_APPLE_API_ISSUER"; fi
+          bun run --cwd packages/desktop ${{ matrix.dist_script }} --publish never
 
       - name: Upload macOS DMG & ZIP artifacts
         uses: actions/upload-artifact@v4
