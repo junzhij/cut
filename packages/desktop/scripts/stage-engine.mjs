@@ -397,8 +397,9 @@ function runRootBuilds(bunPath) {
     console.log("[stage-engine] CUT_STAGE_SKIP_BUILD=1; skipping root build:engine & build.");
     return;
   }
-  console.log("[stage-engine] Building engine packages and web frontend...");
+  console.log("[stage-engine] Building core runtime, engine packages, and web frontend...");
   for (const args of [
+    ["run", "build:runtime"],
     ["run", "build:engine"],
     ["run", "build"],
   ]) {
