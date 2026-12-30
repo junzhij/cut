@@ -56,9 +56,7 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  # The app seal already covers these; signing hundreds of media files one by one is slow
-  signIgnore:
-    - '/Contents/Resources/.+\.(png|jpe?g|webp|gif|ico|icns|woff2?|ttf|otf|mp[34]|wav|m4a|glb|hdr|bin|wasm|gz)$'
+  sign: scripts/sign-mac-app.mjs
 
 dmg:
   artifactName: "${productName}-${version}-mac-${arch}.${ext}"
