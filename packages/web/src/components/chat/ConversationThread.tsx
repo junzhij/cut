@@ -1727,7 +1727,13 @@ function TurnItem({
 
   const isRunning = turn.status === "running";
   const isRolledBack = turn.status === "rolled_back";
-  const canUndoProject = !isRunning && !isRolledBack && Boolean(turn.preSnapshotOid);
+  const isCancelledAutoRolledBack =
+    turn.status === "cancelled" &&
+    Boolean(turn.preSnapshotOid) &&
+    turn.postSnapshotOid === turn.preSnapshotOid &&
+    Boolean(turn.diffSummary && turn.diffSummary.files.length > 0);
+  const canUndoProject =
+    !isRunning && !isRolledBack && !isCancelledAutoRolledBack && Boolean(turn.preSnapshotOid);
   const canUndoApp =
     scope === "app" &&
     !isRunning &&
@@ -2135,9 +2141,13 @@ function TurnItem({
             >
               <span className="inline-flex items-center gap-1.5" style={{ color: "var(--cut-text)" }}>
                 <GitDiff size={12} style={{ color: "var(--cut-text-secondary)" }} />
-                {isZh
-                  ? `已修改 ${turn.diffSummary.files.length} 个文件`
-                  : `${turn.diffSummary.files.length} file${turn.diffSummary.files.length === 1 ? "" : "s"} changed`}
+                {isCancelledAutoRolledBack
+                  ? isZh
+                    ? `已自动回滚 ${turn.diffSummary.files.length} 个未完成改动文件`
+                    : `Auto-reverted ${turn.diffSummary.files.length} temporary file${turn.diffSummary.files.length === 1 ? "" : "s"}`
+                  : isZh
+                    ? `已修改 ${turn.diffSummary.files.length} 个文件`
+                    : `${turn.diffSummary.files.length} file${turn.diffSummary.files.length === 1 ? "" : "s"} changed`}
               </span>
               <span className="flex items-center gap-2">
                 <span style={{ color: "var(--cut-accent-green)" }}>
@@ -2200,7 +2210,9 @@ function TurnItem({
                       : "var(--cut-text-secondary)",
                 }}
               >
-                {localizeTurnStatus(turn.status, locale)}
+                {isCancelledAutoRolledBack
+                  ? l("已取消 · 已自动回滚", "Cancelled · Auto-reverted")
+                  : localizeTurnStatus(turn.status, locale)}
               </span>
               {turn.usage?.inputTokens !== undefined && (
                 <span className="whitespace-nowrap">

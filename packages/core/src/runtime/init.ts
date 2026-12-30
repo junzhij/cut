@@ -27,7 +27,12 @@ import { refreshSvgSelectorAliases } from "../compiler/svgSelectorAliases";
 import { RUNTIME_FILLER } from "./protocol";
 import {
   comesBackWhenDue,
+  enforcePreviewVideoBudget,
+  getMaxActivePreviewVideos,
   giveBackWhenDue,
+  hydrateDeferredVideo,
+  isPreviewVideoCapActive,
+  parkVideoElement,
   preloadMedia,
   prefetchMedia,
   hidingNotPainted,
@@ -2918,6 +2923,7 @@ export function initSandboxRuntimeModular(): void {
   const hasMeasuredLength = (el: HTMLMediaElement) =>
     Number.isFinite(el.duration) && el.duration > 0;
   const armLength = (el: HTMLMediaElement) => {
+    if (isVideoElement(el) && comesBackWhenDue(el)) return;
     if (learnsLength(el) && preloadStart(el) > state.currentTime + LOOKAHEAD_SECONDS) {
       setRuntimePreload(el, "metadata");
       el.load();
@@ -3004,9 +3010,47 @@ export function initSandboxRuntimeModular(): void {
     return Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed)) : null;
   };
 
+  const enforceVideoDecoderCapAt = (
+    time: number,
+    prioritized: readonly HTMLMediaElement[] = [],
+  ): boolean => {
+    if (!isPreviewVideoCapActive()) return false;
+    const allVideos = Array.from(document.querySelectorAll("video"));
+    if (allVideos.length <= getMaxActivePreviewVideos()) return false;
+    const visibleAt = timedVisibilityAt();
+    const preferred: HTMLVideoElement[] = [];
+    const seen = new Set<HTMLVideoElement>();
+    const add = (el: HTMLMediaElement) => {
+      if (isVideoElement(el) && el.isConnected && !seen.has(el)) {
+        seen.add(el);
+        preferred.push(el);
+      }
+    };
+    for (const el of prioritized) add(el);
+    for (const v of allVideos) {
+      if (visibleForLoad(v, time, visibleAt)) add(v);
+    }
+    const nearOrUpcoming = allVideos
+      .filter((v) => !seen.has(v))
+      .map((v, idx) => ({
+        v,
+        near: mediaNearPlayhead.get(v) === true ? 0 : 1,
+        dist: Math.abs(preloadStart(v) - time),
+        idx,
+      }))
+      .sort((a, b) => a.near - b.near || a.dist - b.dist || a.idx - b.idx);
+    for (const item of nearOrUpcoming) add(item.v);
+    enforcePreviewVideoBudget(preferred, { restoreAllowed: true });
+    return true;
+  };
+
   const bindMediaMetadataListeners = () => {
     if (state.tornDown) return;
     const mediaEls = Array.from(document.querySelectorAll("video, audio")) as HTMLMediaElement[];
+    for (const m of mediaEls) {
+      if (isVideoElement(m)) hydrateDeferredVideo(m);
+    }
+    enforceVideoDecoderCapAt(state.currentTime);
     const nearPlayheadPending: HTMLMediaElement[] = [];
     const bindMovers = passMovers();
     for (const mediaEl of mediaEls) {
@@ -3056,7 +3100,7 @@ export function initSandboxRuntimeModular(): void {
 
       // Studio's preview loads a timed clip only near the playhead; the visibility pass decides.
       if (inPreloadWindow(mediaEl)) nearPlayheadPending.push(mediaEl);
-      else armLength(mediaEl);
+      else if (!isVideoElement(mediaEl) || !comesBackWhenDue(mediaEl)) armLength(mediaEl);
 
       // Probe volume automation from the GSAP timeline — same approach as the
       // renderer (see discoverAudioVolumeAutomationFromTimeline / audioMixer).
@@ -3765,7 +3809,12 @@ export function initSandboxRuntimeModular(): void {
       passed && (decided !== true || (el.networkState === 2 && browserReadyState(el) < 4));
     const near = visible || armed || (upcoming && !unslotted && !spent);
     decideFileTurn(el, visible);
-    if (near) giveBackWhenDue(el);
+    if (near) {
+      const cappedByBudget = isVideoElement(el) && enforceVideoDecoderCapAt(time);
+      if (!cappedByBudget) {
+        giveBackWhenDue(el);
+      }
+    }
     const slotIsFree = (visible || !near) && endPrefetch(el);
     const lineIsFree = !near && giveUpTheLine(el);
     if (slotIsFree || lineIsFree) queueMicrotask(fillPrefetchSlots);
@@ -3774,7 +3823,7 @@ export function initSandboxRuntimeModular(): void {
     if (approaching) approachingMedia.add(el);
     else approachingMedia.delete(el);
     if (decided === near) {
-      if (approaching && !wasApproaching) prepareInWindow(el);
+      if (approaching && !wasApproaching && !comesBackWhenDue(el)) prepareInWindow(el);
       return;
     }
     mediaNearPlayhead.set(el, near);
@@ -3788,6 +3837,7 @@ export function initSandboxRuntimeModular(): void {
       if (holdsPipeline) withoutOwnTimingRecords(el, () => releaseMedia(el, video || !loadsAhead));
     } else if (!visible || decided === undefined) {
       // Not a clip a jump lands on: the media sync arms that one, and load() would undo its seek.
+      if (isVideoElement(el) && comesBackWhenDue(el)) return;
       if (visible) preloadMedia(el);
       else startPrefetch(el);
     }
@@ -3827,9 +3877,13 @@ export function initSandboxRuntimeModular(): void {
           continue;
         preloadNearPlayhead(el, false, false, time, false);
       }
+      const cappedByBudget = enforceVideoDecoderCapAt(
+        time,
+        clips.map((c) => c.el),
+      );
       for (const { el } of clips) {
         if (mediaNearPlayhead.get(el) === false) mediaNearPlayhead.set(el, true);
-        giveBackWhenDue(el);
+        if (!cappedByBudget || !isVideoElement(el)) giveBackWhenDue(el);
       }
     });
   // Held past the look-ahead so a scrub across its edge does not refetch, and while playing when
@@ -8006,6 +8060,18 @@ export function initSandboxRuntimeModular(): void {
         swallow("runtime.init.site13", err);
       }
     }
+    if (isPreviewVideoCapActive()) {
+      const videos = Array.from(document.querySelectorAll("video"));
+      if (videos.length > getMaxActivePreviewVideos()) {
+        for (const video of videos) {
+          try {
+            parkVideoElement(video);
+          } catch {
+            // ignore teardown video park failures
+          }
+        }
+      }
+    }
     for (const styleEl of state.injectedCompStyles) {
       try {
         styleEl.remove();
@@ -8040,6 +8106,17 @@ export function initSandboxRuntimeModular(): void {
     }
   };
   window.__hfRuntimeTeardown = teardown;
-  state.beforeUnloadHandler = teardown;
+  state.beforeUnloadHandler = () => {
+    if (isPreviewVideoCapActive()) {
+      for (const video of Array.from(document.querySelectorAll("video"))) {
+        try {
+          parkVideoElement(video);
+        } catch {
+          // ignore unload video park failures
+        }
+      }
+    }
+    teardown();
+  };
   window.addEventListener("beforeunload", state.beforeUnloadHandler);
 }

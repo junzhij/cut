@@ -8,6 +8,7 @@ import {
 import {
   PREVIEW_ONLY_ATTRS,
   PREVIEW_VIDEO_CANVAS_ATTR,
+  STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR,
   STUDIO_PREVIEW_LAZY_ATTR,
 } from "@cut/core/studio-preview-mark";
 import { querySelectorAllSafely } from "../components/editor/domEditingDom";
@@ -161,6 +162,10 @@ export function liveMarkupWithoutPreviewMarks(live: Element): string {
   for (const canvas of copy.querySelectorAll(`[${PREVIEW_VIDEO_CANVAS_ATTR}]`)) canvas.remove();
   for (const el of [copy, ...Array.from(copy.querySelectorAll("*"))]) {
     if (el.hasAttribute(STUDIO_PREVIEW_LAZY_ATTR)) el.removeAttribute("loading");
+    const deferredSrc = el.getAttribute(STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR);
+    if (deferredSrc !== null && !el.hasAttribute("src")) {
+      el.setAttribute("src", deferredSrc);
+    }
     for (const attr of PREVIEW_ONLY_ATTRS) el.removeAttribute(attr);
   }
   return copy.outerHTML;

@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mediaElementTime } from "./mediaClock";
 import { unproxiedSrc } from "./proxySrc";
-import { STUDIO_PREVIEW_MARK_META } from "../studioPreviewMark";
 import {
+  STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR,
+  STUDIO_PREVIEW_MARK_META,
+} from "../studioPreviewMark";
+import {
+  DEFAULT_MAX_ACTIVE_PREVIEW_VIDEOS,
   deferMediaUntilDue,
+  enforcePreviewVideoBudget,
   giveBackWhenDue,
+  hasActiveVideoSource,
   isRenderFrameVideo,
+  parkVideoElement,
   prefetchMedia,
   preloadMedia,
   prepareUpcomingMedia,
@@ -639,5 +646,144 @@ describe("a clip of a long file opening at its in-point on Safari", () => {
     const v = await added(clip());
     await new Promise((r) => setTimeout(r, 10));
     expect(opened(v)).toBe(false);
+  });
+});
+
+describe("concurrent preview video decoder cap (OOM protection)", () => {
+  const CHROME = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36";
+  let meta: HTMLMetaElement;
+  const stopWatching = () =>
+    (window as Window & { __hfMediaDeferral?: MutationObserver }).__hfMediaDeferral?.disconnect();
+
+  beforeEach(() => {
+    meta = document.createElement("meta");
+    meta.name = STUDIO_PREVIEW_MARK_META;
+    document.head.appendChild(meta);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(CHROME);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    stopWatching();
+    vi.restoreAllMocks();
+    meta.remove();
+    document.body.replaceChildren();
+    delete (window as Window & { __HF_MAX_PREVIEW_VIDEOS?: number }).__HF_MAX_PREVIEW_VIDEOS;
+  });
+
+  it("caps 36 simultaneous <video> elements to DEFAULT_MAX_ACTIVE_PREVIEW_VIDEOS and preserves authored src", () => {
+    const videos: HTMLVideoElement[] = [];
+    for (let i = 0; i < 36; i++) {
+      const v = document.createElement("video");
+      v.id = `clip-${i}`;
+      v.load = vi.fn();
+      v.pause = vi.fn();
+      if (i < DEFAULT_MAX_ACTIVE_PREVIEW_VIDEOS) {
+        v.setAttribute("src", `assets/4k-${i}.mp4`);
+      } else {
+        v.setAttribute(STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR, `assets/4k-${i}.mp4`);
+        v.setAttribute("preload", "none");
+      }
+      document.body.appendChild(v);
+      videos.push(v);
+    }
+
+    deferMediaUntilDue();
+
+    const active = videos.filter((v) => hasActiveVideoSource(v));
+    const parked = videos.filter((v) => !hasActiveVideoSource(v));
+    expect(active).toHaveLength(DEFAULT_MAX_ACTIVE_PREVIEW_VIDEOS);
+    expect(parked).toHaveLength(30);
+    // Authored src must remain readable for Studio serialization and timeline matching
+    for (let i = 0; i < 36; i++) {
+      expect(unproxiedSrc(videos[i])).toBe(`assets/4k-${i}.mp4`);
+      expect(videos[i].hasAttribute(STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR)).toBe(false);
+    }
+
+    // preloadMedia / prefetchMedia must NOT re-arm parked videos
+    const parkedClip = videos[20];
+    preloadMedia(parkedClip);
+    prefetchMedia(parkedClip);
+    expect(hasActiveVideoSource(parkedClip)).toBe(false);
+    expect(parkedClip.load).not.toHaveBeenCalled();
+
+    // Scrubbing to clips 20..25 evicts 0..5 FIRST (without re-setting src) and restores 20..25
+    const scrubTargets = videos.slice(20, 26);
+    const evictedLoadSrcStates: (string | null)[] = [];
+    videos[0].load = vi.fn(() => {
+      evictedLoadSrcStates.push(videos[0].getAttribute("src"));
+    });
+
+    const stats = enforcePreviewVideoBudget(scrubTargets);
+    expect(stats.activeCount).toBe(DEFAULT_MAX_ACTIVE_PREVIEW_VIDEOS);
+    expect(stats.parkedCount).toBe(30);
+    expect(evictedLoadSrcStates).toEqual([null]);
+    expect(videos[0].getAttribute("src")).toBeNull();
+    expect(videos[0].preload).toBe("none");
+    expect(unproxiedSrc(videos[0])).toBe("assets/4k-0.mp4");
+    for (const v of scrubTargets) {
+      expect(v.getAttribute("src")).toBe(`assets/4k-${v.id.replace("clip-", "")}.mp4`);
+    }
+  });
+
+  it("evicts dynamically appended 12-video batch down to cap and supports <source> children", async () => {
+    deferMediaUntilDue();
+    for (let i = 0; i < 12; i++) {
+      const v = document.createElement("video");
+      v.load = vi.fn();
+      v.pause = vi.fn();
+      v.innerHTML = `<source src="assets/s-${i}.mp4" type="video/mp4">`;
+      document.body.appendChild(v);
+    }
+    await Promise.resolve();
+    const videos = Array.from(document.querySelectorAll("video"));
+    expect(videos.filter((v) => hasActiveVideoSource(v))).toHaveLength(
+      DEFAULT_MAX_ACTIVE_PREVIEW_VIDEOS,
+    );
+    // Restoring a parked <source>-based video puts its <source> child back
+    const last = videos[11];
+    expect(last.querySelectorAll("source")).toHaveLength(0);
+    enforcePreviewVideoBudget([last]);
+    expect(last.querySelectorAll("source")).toHaveLength(1);
+    expect(last.querySelector("source")?.getAttribute("src")).toBe("assets/s-11.mp4");
+    expect(videos.filter((v) => hasActiveVideoSource(v))).toHaveLength(
+      DEFAULT_MAX_ACTIVE_PREVIEW_VIDEOS,
+    );
+  });
+
+  it("releaseMedia(video, true) truly parks a video when document exceeds cap instead of re-attaching src", () => {
+    const videos: HTMLVideoElement[] = [];
+    for (let i = 0; i < 8; i++) {
+      const v = document.createElement("video");
+      v.setAttribute("src", `assets/v-${i}.mp4`);
+      v.load = vi.fn();
+      v.pause = vi.fn();
+      document.body.appendChild(v);
+      videos.push(v);
+    }
+
+    releaseMedia(videos[0], true);
+    expect(videos[0].getAttribute("src")).toBeNull();
+    expect(videos[0].preload).toBe("none");
+    expect(videos[0].load).toHaveBeenCalled();
+    expect(unproxiedSrc(videos[0])).toBe("assets/v-0.mp4");
+
+    // parkVideoElement directly is idempotent
+    expect(parkVideoElement(videos[0])).toBe(false);
+  });
+
+  it("does NOT cap videos during final render capture (content=capture)", () => {
+    meta.setAttribute("content", "capture");
+    const videos: HTMLVideoElement[] = [];
+    for (let i = 0; i < 12; i++) {
+      const v = document.createElement("video");
+      v.setAttribute("src", `assets/cap-${i}.mp4`);
+      v.load = vi.fn();
+      document.body.appendChild(v);
+      videos.push(v);
+    }
+    deferMediaUntilDue();
+    enforcePreviewVideoBudget(videos.slice(0, 2));
+    expect(videos.filter((v) => hasActiveVideoSource(v))).toHaveLength(12);
   });
 });

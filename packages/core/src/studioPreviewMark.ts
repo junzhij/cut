@@ -67,6 +67,8 @@ export function captureStillsIn(doc: Document): boolean {
 }
 export const STUDIO_PREVIEW_UPCOMING_ATTR = "data-hf-upcoming";
 export const STUDIO_PREVIEW_LAZY_ATTR = "data-hf-preview-lazy";
+export const STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR = "data-hf-deferred-src";
+export const STUDIO_PREVIEW_VIDEO_CAP_MESSAGE = "video-decoder-cap";
 export const STUDIO_PREVIEW_ERRORS = "__hfPreviewErrors";
 export const STUDIO_PREVIEW_ERROR_MESSAGE = "preview-error";
 export const STUDIO_PREVIEW_ERROR_KINDS = "__hfPreviewErrorKinds";
@@ -99,6 +101,7 @@ export const PREVIEW_ONLY_ATTRS = [
   STUDIO_PREVIEW_FAR_SCENE_ATTR,
   STUDIO_PREVIEW_PARKED_SCENE_ATTR,
   STUDIO_PREVIEW_LAZY_ATTR,
+  STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR,
   PREVIEW_RASTER_ATTR,
   RUNTIME_STAMPED_ATTR,
   PREVIEW_FILE_SIZE_ATTR,

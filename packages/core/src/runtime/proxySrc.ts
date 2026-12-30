@@ -1,5 +1,6 @@
 import { HF_HELD_POSTER_ATTR } from "../compiler/mediaRenderIds.js";
 import { withoutAssetRevision } from "../previewProxyBox";
+import { STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR } from "../studioPreviewMark";
 
 /** Media elements swapped to their proxy, each with the src attribute it had before the swap. */
 export const swappedElements = new WeakMap<Element, string | null>();
@@ -10,6 +11,8 @@ type InPointRecord = { authored: string; written: string | null; holdsWhenIdle: 
 const openedAtInPoint = new WeakMap<Element, InPointRecord>();
 export const inPointOf = (el: Element) => openedAtInPoint.get(el);
 export const heldForCopy = new WeakMap<Element, InPointRecord | undefined>();
+/** Parked `<source>` child attribute lists for `<video><source ...></video>` evicted by the decoder cap. */
+export const parkedSourceChildren = new WeakMap<Element, Array<Array<[string, string]>>>();
 
 export function recordOpenedAtInPoint(
   el: Element,
@@ -32,12 +35,20 @@ function isOpenedAtInPoint(el: Element): boolean {
 }
 
 export function isHeldUntilDue(el: Element): boolean {
-  return isOpenedAtInPoint(el) && openedAtInPoint.get(el)!.written === null;
+  return (
+    (isOpenedAtInPoint(el) && openedAtInPoint.get(el)!.written === null) ||
+    parkedSourceChildren.has(el) ||
+    el.getAttribute(STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR) !== null
+  );
 }
 
 /** The src the author wrote for a clip the runtime opened or holds. */
 export function authoredSrcOf(el: Element): string | null {
-  return openedAtInPoint.get(el)?.authored ?? null;
+  return (
+    openedAtInPoint.get(el)?.authored ??
+    el.getAttribute(STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR) ??
+    null
+  );
 }
 
 export function unproxiedSrc(el: Element): string | null {
@@ -45,7 +56,7 @@ export function unproxiedSrc(el: Element): string | null {
     ? (swappedElements.get(el) ?? null)
     : isOpenedAtInPoint(el)
       ? openedAtInPoint.get(el)!.authored
-      : el.getAttribute("src");
+      : (el.getAttribute("src") ?? el.getAttribute(STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR));
   // The preview stamps a changed asset's URL; every reader of the authored address compares it to a project path.
   return src === null ? null : withoutAssetRevision(src);
 }

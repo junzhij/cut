@@ -41,6 +41,7 @@ Studio edits the tags you write.
 ## Work loop
 
 - Inspect the open composition first with `studio_look` (and `studio_inspect` for any handle, plus `studio_media_info` / `studio_audio_markers` for footage, BGM beats, and narration timings) so you build on the user's latest Studio edits.
+- **Never overwrite `index.html` with a temporary footage review wall**: To review multiple raw video clips, extract static JPEG contact sheets with `ffmpeg` into `.cut-cache/` (or use `library_preview` / `studio_media_info`) and inspect the images directly. Do not mount dozens of concurrent `<video>` elements at the same timestamp (hard preview decoder cap is 6 simultaneous videos to prevent macOS VideoToolbox OOM).
 - Check `frame.md` / `DESIGN.md` for brand tokens (when bound) and `transcript.json` for spoken beat timings before restructuring scenes.
 - For a new film over ~15 s that tells a story: read its type's reference below, then `references/story.md` and `references/spec.md` to establish concrete numbers, shot list, and timing.
 - Author HTML/CSS layouts and GSAP timelines directly in source files (`Edit`/`Write`); reserve `studio_set_text`, `studio_set_style` (`target: "auto" | "rule"`), and `studio_transform` for fast surgical adjustments.

@@ -796,19 +796,42 @@ export class AgentOrchestrator {
 
         if (isAborted) {
           const reason = this.activeRuns.get(session.id)?.cancelReason ?? "cancelled";
+          let autoRolledBack = false;
+          if (
+            reason === "cancelled" &&
+            scope === "project" &&
+            session.projectId &&
+            projectCtx &&
+            preSnapshotOid &&
+            diffSummary &&
+            diffSummary.files.length > 0 &&
+            this.options.snapshots?.rollbackToSnapshot
+          ) {
+            try {
+              await this.options.snapshots.rollbackToSnapshot(
+                session.projectId,
+                projectCtx.projectDir,
+                preSnapshotOid,
+              );
+              autoRolledBack = true;
+            } catch {
+              // ignore rollback error so cancellation still settles cleanly
+            }
+          }
           const cancelEv = await this.emitEvent(session.id, turnId, "turn_cancelled", {
             turnId,
             reason,
-            postSnapshotOid,
+            postSnapshotOid: autoRolledBack ? preSnapshotOid : postSnapshotOid,
             diffSummary,
             appSummary,
+            autoRolledBack,
           });
           finalSeq = cancelEv.seq;
 
           await this.options.store.updateTurn(turnId, {
             status: "cancelled",
             seqEnd: finalSeq,
-            postSnapshotOid,
+            postSnapshotOid: autoRolledBack ? preSnapshotOid : postSnapshotOid,
             diffSummary,
             appSummary,
             completedAt: Date.now(),

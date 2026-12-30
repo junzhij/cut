@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   PREVIEW_RASTER_ATTR,
   RUNTIME_STAMPED_ATTR,
+  STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR,
   STUDIO_PREVIEW_LAZY_ATTR,
   PREVIEW_VIDEO_CANVAS_ATTR,
   PREVIEW_VIDEO_FRAME_ATTR,
@@ -41,6 +42,14 @@ describe("liveMarkupWithoutPreviewMarks", () => {
     live.setAttribute(RUNTIME_STAMPED_ATTR, "1");
     expect(liveMarkupWithoutPreviewMarks(live)).toBe(
       '<div><div id="title" data-start="0" data-duration="10"></div></div>',
+    );
+  });
+
+  it("restores authored src from preview-deferred video attributes before stripping preview marks", () => {
+    const live = document.createElement("div");
+    live.innerHTML = `<video ${STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR}="assets/clip-7.mp4" preload="none"></video><video><source ${STUDIO_PREVIEW_DEFERRED_VIDEO_SRC_ATTR}="assets/clip-8.mp4" type="video/mp4"></video>`;
+    expect(liveMarkupWithoutPreviewMarks(live)).toBe(
+      '<div><video preload="none" src="assets/clip-7.mp4"></video><video><source type="video/mp4" src="assets/clip-8.mp4"></video></div>',
     );
   });
 });

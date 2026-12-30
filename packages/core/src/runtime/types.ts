@@ -463,11 +463,20 @@ export type RuntimePreviewFactsMessage = {
   };
 };
 
+export type RuntimeVideoDecoderCapMessage = {
+  source: "hf-preview";
+  type: "video-decoder-cap";
+  totalVideos: number;
+  activeCap: number;
+  parkedCount: number;
+};
+
 export type RuntimeOutboundMessage =
   | RuntimeStateMessage
   | RuntimePreviewCopiesMessage
   | RuntimePreviewHealthMessage
   | RuntimePreviewFactsMessage
+  | RuntimeVideoDecoderCapMessage
   | RuntimePreviewTroubleMessage
   | RuntimePreviewTimingMessage
   | RuntimeTimelineMessage

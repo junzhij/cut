@@ -136,6 +136,11 @@ export interface SnapshotAdapter {
     postOid: string | null;
     diffSummary: SnapshotDiffSummary | null;
   }>;
+  rollbackToSnapshot?(
+    projectId: string,
+    projectDir: string,
+    targetOid: string,
+  ): Promise<{ restoredOid?: string | null } | void>;
 }
 
 export interface McpInvoker {

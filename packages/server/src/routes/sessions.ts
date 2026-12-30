@@ -490,6 +490,12 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
       shadowGit.capturePreTurnSnapshot(projectId, projectDir),
     capturePostTurnSnapshot: (projectId, projectDir, preOid) =>
       shadowGit.capturePostTurnSnapshot(projectId, projectDir, preOid ?? ""),
+    rollbackToSnapshot: async (projectId, projectDir, targetOid) => {
+      const res = await shadowGit.rollbackToSnapshot(projectId, projectDir, targetOid);
+      ctx.studioHandle.invalidateProjectSignature(projectDir);
+      ctx.studioHandle.emitFileChange(projectId, ".");
+      return res;
+    },
   };
 
   let orchestrator: AgentOrchestrator | null = null;

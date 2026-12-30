@@ -143,6 +143,7 @@ import {
 } from "../helpers/previewDocumentTickets.js";
 import { isCompositionTooLargeError } from "@cut/core/compiler/composition-size-limit";
 import { lazyPreviewImages } from "../helpers/lazyPreviewImages.js";
+import { capPreviewVideos } from "../helpers/capPreviewVideos.js";
 import { streamPreviewResponse } from "../helpers/streamPreviewShell.js";
 import { corsProjectVideos } from "../helpers/captureVideos.js";
 import { createJobSlots, JobAbandonedError, JobQueueFullError } from "../helpers/jobSlots.js";
@@ -564,7 +565,7 @@ export function injectStudioPreviewAugmentations(
         `<meta name="${STUDIO_PREVIEW_MARK_META}" content="${STUDIO_PREVIEW_CAPTURE_MODE}">${noTimelineToCome}`,
       )
     : injectTagsAtHeadStart(
-        lazyPreviewImages(html),
+        capPreviewVideos(lazyPreviewImages(html)),
         `<meta name="${STUDIO_PREVIEW_MARK_META}">${earlyErrorsScript(runtimeUrl)}`,
       );
   const withFallback = injectGsapCdnFallback(

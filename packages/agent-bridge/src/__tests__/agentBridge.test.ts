@@ -267,6 +267,10 @@ describe("promptBuilder", () => {
     const matches = explicitMentionPrompt.match(/frame\.md/g) ?? [];
     expect(matches.length).toBe(2); // once in label, once in value — no duplicate pointer line
     expect(explicitMentionPrompt).not.toContain("- Brand Kit (Acme Motion):");
+    // Guardrail forbidding temporary multi-<video> review walls in index.html
+    expect(unboundPrompt).toContain(
+      "NEVER overwrite `index.html` or any composition HTML with a temporary footage review/contact-sheet grid",
+    );
   });
 });
 
@@ -967,5 +971,109 @@ describe("AgentOrchestrator + SandboxAdapter end-to-end", () => {
     expect(html).toContain('@font-face {');
     expect(html).toContain('url("assets/brand-kit/AcmeDisplay-Bold.woff2")');
     expect(html).not.toContain("#111111");
+  });
+
+  it("auto-rolls back temporary project edits on explicit cancel, but NOT on steer", async () => {
+    const projectDir = makeTempDir("cut-cancel-rb-");
+    const mcpConfigsDir = makeTempDir("cut-cancel-rb-mcp-");
+    const originalHtml = "<html><body>Original Composition</body></html>";
+    const tempWallHtml = "<html><body><video src='a.mp4'></video>TEMP WALL</body></html>";
+    writeFileSync(join(projectDir, "index.html"), originalHtml, "utf8");
+
+    const session = makeSession();
+    const { store, turns, events } = createInMemoryStore(session);
+
+    const rollbacks: Array<{ projectId: string; snapshotOid: string }> = [];
+    const snapshots: SnapshotAdapter = {
+      async capturePreTurnSnapshot() {
+        return "tree-pre-clean";
+      },
+      async capturePostTurnSnapshot() {
+        const current = readFileSync(join(projectDir, "index.html"), "utf8");
+        const changed = current !== originalHtml;
+        return {
+          postOid: changed ? "tree-dirty-temp" : "tree-pre-clean",
+          diffSummary: changed
+            ? {
+                fromOid: "tree-pre-clean",
+                toOid: "tree-dirty-temp",
+                files: [{ path: "index.html", status: "modified", additions: 1, deletions: 1 }],
+                totalAdditions: 1,
+                totalDeletions: 1,
+              }
+            : null,
+        };
+      },
+      async rollbackToSnapshot(projectId, dir, snapshotOid) {
+        rollbacks.push({ projectId, snapshotOid });
+        writeFileSync(join(dir, "index.html"), originalHtml, "utf8");
+      },
+    };
+
+    const slowMutatingAdapter: CodingAgentAdapter = {
+      id: "sandbox",
+      probeStatus: async () => ({
+        id: "sandbox",
+        name: "Mock Sandbox",
+        tagline: "Test",
+        installed: true,
+        authenticated: true,
+        authDetail: "ok",
+        models: [],
+        installCommand: "",
+        loginCommand: "",
+      }),
+      async runTurn(ctx) {
+        writeFileSync(join(projectDir, "index.html"), tempWallHtml, "utf8");
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 150);
+          ctx.abortSignal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+        return {};
+      },
+    };
+
+    const orchestrator = new AgentOrchestrator({
+      store,
+      snapshots,
+      mcpConfigsDir,
+      adapters: { sandbox: slowMutatingAdapter },
+      getProjectContext: () => ({ projectDir }),
+    });
+
+    // 1. Explicit cancel rolls back index.html to preSnapshotOid
+    const tCancel = await orchestrator.send(session.id, { prompt: "Inspect footage" });
+    await Bun.sleep(25);
+    expect(readFileSync(join(projectDir, "index.html"), "utf8")).toBe(tempWallHtml);
+    await orchestrator.cancel(session.id);
+
+    expect(rollbacks).toEqual([{ projectId: "proj-1", snapshotOid: "tree-pre-clean" }]);
+    expect(readFileSync(join(projectDir, "index.html"), "utf8")).toBe(originalHtml);
+    expect(turns.get(tCancel.turnId!)?.status).toBe("cancelled");
+    expect(turns.get(tCancel.turnId!)?.postSnapshotOid).toBe("tree-pre-clean");
+    const cancelEv = events.find(
+      (e) => e.turnId === tCancel.turnId && e.type === "turn_cancelled",
+    );
+    expect(cancelEv?.payload.autoRolledBack).toBe(true);
+
+    // 2. Steer keeps the in-progress edit instead of rolling back
+    const tSteerBase = await orchestrator.send(session.id, { prompt: "First draft" });
+    await Bun.sleep(25);
+    await orchestrator.send(session.id, { prompt: "Continue with steering", mode: "steer" });
+    await orchestrator.waitForSessionIdle(session.id);
+
+    expect(rollbacks).toHaveLength(1); // still only from the explicit cancel
+    expect(turns.get(tSteerBase.turnId!)?.status).toBe("cancelled");
+    const steerCancelEv = events.find(
+      (e) => e.turnId === tSteerBase.turnId && e.type === "turn_cancelled",
+    );
+    expect(steerCancelEv?.payload.autoRolledBack).toBe(false);
   });
 });
