@@ -62,6 +62,10 @@ function defaultMcpConfigsDir(): string {
   return join(homedir(), ".cut", "mcp-configs");
 }
 
+function normalizeDispatchDepth(depth: number | undefined): number {
+  return typeof depth === "number" && Number.isFinite(depth) ? Math.max(0, Math.floor(depth)) : 0;
+}
+
 export class AgentOrchestrator {
   private readonly adapters: Map<AgentProviderId, CodingAgentAdapter>;
   private readonly activeRuns = new Map<string, ActiveRun>();
@@ -69,7 +73,8 @@ export class AgentOrchestrator {
   private readonly pendingPermissions = new Map<string, PendingPermissionEntry>();
   private readonly sessionLocks = new Map<string, Promise<unknown>>();
   private readonly pendingDrains = new Map<string, Promise<void>>();
-  private readonly sessionDispatchDepths = new Map<string, number>();
+  /** Dispatch depth belongs to one turn; queued turns keep theirs here until they start. */
+  private readonly queuedDispatchDepths = new Map<string, number>();
   private readonly options: AgentOrchestratorOptions;
 
   constructor(options: AgentOrchestratorOptions) {
@@ -284,10 +289,6 @@ export class AgentOrchestrator {
         throw new Error(`Session not found: ${sessionId}`);
       }
 
-      if (typeof input.dispatchDepth === "number" && Number.isFinite(input.dispatchDepth)) {
-        this.sessionDispatchDepths.set(sessionId, Math.max(0, Math.floor(input.dispatchDepth)));
-      }
-
       // Apply optional session configuration overrides
       const targetAgentId = input.agentId ?? session.agentId;
       if (targetAgentId === "sandbox" && !this.isSandboxAllowed()) {
@@ -337,6 +338,8 @@ export class AgentOrchestrator {
           };
           const list = this.queues.get(sessionId) ?? [];
           list.push(queuedItem);
+          const queuedDepth = normalizeDispatchDepth(input.dispatchDepth);
+          if (queuedDepth > 0) this.queuedDispatchDepths.set(queuedItem.id, queuedDepth);
           this.queues.set(sessionId, list);
           await this.emitEvent(sessionId, null, "queue_updated", {
             queue: [...list],
@@ -483,7 +486,7 @@ export class AgentOrchestrator {
         const { mcpConfigPath, mcpEnv } = this.writeSessionMcpConfigs(
           session.id,
           scope === "app" ? null : session.projectId,
-          scope === "app" ? 0 : (this.sessionDispatchDepths.get(session.id) ?? 0),
+          scope === "app" ? 0 : normalizeDispatchDepth(input.dispatchDepth),
           scope,
         );
         const pendingEdits: PendingVideoEdit[] = scope === "app" ? [] : (input.pendingEdits ?? []);
@@ -907,7 +910,10 @@ export class AgentOrchestrator {
           });
           const latestSession = await this.options.store.getSession(session.id);
           if (latestSession) {
+            const dispatchDepth = this.queuedDispatchDepths.get(nextItem.id);
+            this.queuedDispatchDepths.delete(nextItem.id);
             await this.startTurn(latestSession, {
+              dispatchDepth,
               prompt: nextItem.prompt,
               pendingEdits: nextItem.pendingEdits,
               mentions: nextItem.mentions,

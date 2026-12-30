@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -12,6 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { defaultCutHomeDir } from "../db/client.js";
+import { FsAccessDeniedError } from "./fsBrowse.js";
 
 const READ_ONLY_ERRNO_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
 
@@ -170,6 +172,15 @@ export function getProjectCacheFilePaths(
   };
 }
 
+function isInsideRealDir(realRoot: string, realTarget: string): boolean {
+  return realTarget.startsWith(realRoot.endsWith(sep) ? realRoot : realRoot + sep);
+}
+
+/**
+ * Finds a cached artifact by bare filename. Imported projects are untrusted input, so both the
+ * bucket directory and the file are resolved through symlinks before being served: a link that
+ * leaves the project throws `FsAccessDeniedError` instead of exposing an arbitrary host file.
+ */
 export function resolveContainedCacheBucketFile(
   projectId: string,
   projectDir: string,
@@ -177,21 +188,30 @@ export function resolveContainedCacheBucketFile(
   filename: string,
 ): string | null {
   if (!/^[a-zA-Z0-9._-]+$/.test(filename)) return null;
+  const fallbackRoot = getProjectStateFallbackRoot(projectId);
   const candidates = [
-    join(projectDir, ".cut-cache", bucket, filename),
-    join(getProjectStateFallbackRoot(projectId), "cache", bucket, filename),
+    { root: projectDir, file: join(projectDir, ".cut-cache", bucket, filename) },
+    { root: fallbackRoot, file: join(fallbackRoot, "cache", bucket, filename) },
   ];
-  for (const candidate of candidates) {
-    const baseDir = dirname(candidate);
-    const resolved = resolve(candidate);
+  for (const { root, file } of candidates) {
+    const baseDir = dirname(file);
+    const resolved = resolve(file);
     if (!resolved.startsWith(resolve(baseDir) + sep)) continue;
-    if (existsSync(resolved)) {
-      try {
-        if (statSync(resolved).isFile()) return resolved;
-      } catch {
-        // ignore
-      }
+    let realRoot: string;
+    let realBase: string;
+    let realFile: string;
+    try {
+      if (!statSync(resolved).isFile()) continue;
+      realRoot = realpathSync(root);
+      realBase = realpathSync(baseDir);
+      realFile = realpathSync(resolved);
+    } catch {
+      continue; // missing or unreadable: try the next location
     }
+    if (!isInsideRealDir(realRoot, realBase) || !isInsideRealDir(realBase, realFile)) {
+      throw new FsAccessDeniedError("Cache artifact is a link that leaves its cache directory");
+    }
+    return realFile;
   }
   return null;
 }

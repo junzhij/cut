@@ -53,6 +53,7 @@ import {
   uploadProjectBrandAsset,
   uploadProjectReferences,
 } from "../media/index.js";
+import { FsAccessDeniedError } from "../projects/fsBrowse.js";
 import { resolveContainedCacheBucketFile } from "../projects/projectStatePaths.js";
 import { MAX_REFERENCE_UPLOAD_BYTES, type ProjectService } from "../projects/projectService.js";
 
@@ -739,7 +740,13 @@ export function createMediaRoutes(deps: MediaRoutesDeps): Hono {
       return c.json({ error: "Invalid cache bucket" }, 400);
     }
     const filename = decodeURIComponent(c.req.param("filename"));
-    const targetFile = resolveContainedCacheBucketFile(project.id, project.dir, bucket, filename);
+    let targetFile: string | null;
+    try {
+      targetFile = resolveContainedCacheBucketFile(project.id, project.dir, bucket, filename);
+    } catch (err) {
+      if (err instanceof FsAccessDeniedError) return c.json({ error: err.message }, 403);
+      throw err;
+    }
     if (!targetFile) return c.json({ error: "Cache artifact not found" }, 404);
     const body = readFileSync(targetFile);
     return new Response(new Uint8Array(body), {

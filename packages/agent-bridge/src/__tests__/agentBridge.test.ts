@@ -720,6 +720,47 @@ describe("AgentOrchestrator + SandboxAdapter end-to-end", () => {
     expect(readFileSync(join(projectDir, "index.html"), "utf8")).toBe(htmlBeforeDeny);
   });
 
+  it("applies a dispatch depth to its own turn only, including when that turn was queued", async () => {
+    const session = makeSession();
+    const { store } = createInMemoryStore(session);
+    const depths: Array<string | undefined> = [];
+    const recorder: CodingAgentAdapter = {
+      id: "sandbox",
+      probeStatus: async () => ({
+        id: "sandbox",
+        name: "Recorder",
+        tagline: "Test",
+        installed: true,
+        authenticated: true,
+        authDetail: "ok",
+        models: [],
+        installCommand: "",
+        loginCommand: "",
+      }),
+      async runTurn(ctx) {
+        const config = JSON.parse(readFileSync(ctx.mcpConfigPath!, "utf8")) as {
+          mcpServers: Record<string, { env?: Record<string, string> }>;
+        };
+        depths.push(Object.values(config.mcpServers)[0]?.env?.CUT_MCP_DISPATCH_DEPTH);
+        await Bun.sleep(30);
+        return { usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    };
+    const projectDir = makeTempDir("cut-depth-");
+    const orchestrator = new AgentOrchestrator({
+      store,
+      mcpConfigsDir: makeTempDir("cut-depth-mcp-"),
+      adapters: { sandbox: recorder },
+      getProjectContext: () => ({ projectDir }),
+    });
+
+    await orchestrator.send(session.id, { prompt: "user turn" });
+    await orchestrator.send(session.id, { prompt: "dispatched", mode: "queue", dispatchDepth: 1 });
+    await orchestrator.send(session.id, { prompt: "user follow-up", mode: "queue" });
+    await orchestrator.waitForSessionIdle(session.id);
+    expect(depths).toEqual(["0", "1", "0"]);
+  });
+
   it("supports queue auto-drain (FIFO), steer cancellation, and explicit cancel", async () => {
     const projectDir = makeTempDir("cut-steer-");
     const mcpConfigsDir = makeTempDir("cut-steer-mcp-");

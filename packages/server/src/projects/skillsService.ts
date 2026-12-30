@@ -68,9 +68,7 @@ export class SkillProtectedError extends Error {
 export function resolveWorkspaceSkillsDir(overrideDir?: string): string {
   if (overrideDir) return resolve(overrideDir);
   if (process.env.CUT_SKILLS_DIR) return resolve(process.env.CUT_SKILLS_DIR);
-  const repoSkills = resolve(__dirname, "..", "..", "..", "..", ".agents", "skills");
-  if (existsSync(repoSkills)) return repoSkills;
-  return "/mnt/data/home/junzhi/cut/.agents/skills";
+  return resolve(__dirname, "..", "..", "..", "..", ".agents", "skills");
 }
 
 function writeFileAtomically(targetPath: string, content: string): void {
