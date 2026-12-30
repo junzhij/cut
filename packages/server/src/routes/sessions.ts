@@ -1111,12 +1111,33 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     const project = session.projectId ? projectsRepo.getById(session.projectId) : null;
     if (!project) return c.json({ error: "Project not found" }, 404);
 
+    // The snapshot covers the whole project, so a turn running in any sibling session would have
+    // its files rewritten underneath it.
+    const busySibling = sessionsRepo
+      .listByProject(project.id)
+      .some((s) => s.id !== sessionId && orch.isRunning(s.id));
+    if (busySibling) {
+      return c.json(
+        { error: "Cannot undo while another session in this project is running; cancel it first" },
+        409,
+      );
+    }
+
     const rollback = await shadowGit.rollbackToSnapshot(
       project.id,
       project.dir,
       turn.preSnapshotOid,
     );
+    const alreadyRolledBack = new Set(
+      sessionsRepo
+        .listTurns(sessionId)
+        .filter((t) => t.status === "rolled_back")
+        .map((t) => t.id),
+    );
     const turns = sessionsRepo.markTurnsRolledBackFrom(sessionId, turnId);
+    const rolledBackTurnIds = turns
+      .filter((t) => t.status === "rolled_back" && !alreadyRolledBack.has(t.id))
+      .map((t) => t.id);
 
     // Ensure studio signature & SSE are notified
     ctx.studioHandle.invalidateProjectSignature(project.dir);
@@ -1124,6 +1145,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
 
     const ev = sessionsRepo.appendStreamEvent(sessionId, turnId, "turn_rolled_back", {
       turnId,
+      rolledBackTurnIds,
       restoredOid: rollback.restoredOid,
       removedFiles: rollback.removedFiles,
     });
@@ -1132,6 +1154,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     return c.json({
       ok: true,
       turnId,
+      rolledBackTurnIds,
       restoredOid: rollback.restoredOid,
       removedFiles: rollback.removedFiles,
       turns,

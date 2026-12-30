@@ -496,7 +496,7 @@ export function BrandKitPanel({
   const handleApplyToVideo = async () => {
     const saved = await handleSaveLocal();
     if (!saved) return;
-    await sendMessage(
+    const sent = await sendMessage(
       isZh
         ? `请将 \`frame.md\` 中的品牌规范（${saved.name}）应用到当前视频合成：统一背景色、容器面、文字色、强调色、字体排版与动效节奏。`
         : `Apply our Brand Kit from \`frame.md\` (${saved.name}) to the active composition: update ground, surface, ink, accent colors, typography, and motion pacing to match.`,
@@ -521,6 +521,15 @@ export function BrandKitPanel({
         ],
       },
     );
+    if (!sent) {
+      setError(
+        l(
+          "品牌规范已保存，但未能发送给智能体，请重试",
+          "Brand Kit saved, but it could not be sent to the agent. Please retry.",
+        ),
+      );
+      return;
+    }
     setSavedToast(l("已下发应用", "Applied"));
   };
 

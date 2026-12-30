@@ -8,7 +8,8 @@ import type {
   LibrarySearchQuery,
 } from "@cut/shared";
 import { create } from "zustand";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
+import { getLocale, L, localizeServerError } from "../lib/i18n";
 import { broadcastLibrarySync } from "../lib/windowSync";
 
 export interface LibraryState {
@@ -68,6 +69,17 @@ const EMPTY_COUNTS: Record<LibraryAssetKind, number> = {
   reference: 0,
 };
 
+function describeLoadError(err: unknown): string {
+  const loc = getLocale();
+  return err instanceof Error
+    ? localizeServerError(err.message, loc)
+    : L(loc, "加载全局资源库失败", "Failed to load the global library");
+}
+
+// Only the newest request may write results: a slower response for an older query or filter is dropped.
+let itemsRequestSeq = 0;
+let foldersRequestSeq = 0;
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   roots: [],
   folders: [],
@@ -99,12 +111,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   revision: 0,
 
   loadFolders: async () => {
+    const seq = ++foldersRequestSeq;
     set({ loadingFolders: true, error: null });
     try {
       const [res, audit] = await Promise.all([
         api.listLibraryFolders({ includeEmpty: true }),
         api.auditLibrary({ sampleLimit: 20 }).catch(() => null),
       ]);
+      if (seq !== foldersRequestSeq) return;
       set({
         roots: res.roots,
         folders: res.folders,
@@ -113,15 +127,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         loadingFolders: false,
       });
     } catch (err) {
-      set({
-        loadingFolders: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (seq !== foldersRequestSeq) return;
+      set({ loadingFolders: false, error: describeLoadError(err) });
     }
   },
 
   loadItems: async () => {
     const s = get();
+    const seq = ++itemsRequestSeq;
     set({ loadingItems: true, error: null });
     try {
       const isUncategorizedRoot = s.selectedFolderId === "__root__";
@@ -135,6 +148,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         sortBy: s.query.trim() ? "relevance" : s.sortBy,
         limit: 100,
       });
+      if (seq !== itemsRequestSeq) return;
       set((prev) => {
         const stillExists =
           prev.selectedItemId && res.items.some((i) => i.id === prev.selectedItemId);
@@ -155,10 +169,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         };
       });
     } catch (err) {
-      set({
-        loadingItems: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      if (seq !== itemsRequestSeq) return;
+      set({ loadingItems: false, error: describeLoadError(err) });
     }
   },
 
@@ -168,20 +180,32 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (selectedId) {
       try {
         const { item } = await api.getLibraryItem(selectedId);
-        set({ selectedItemDetail: item });
-      } catch {
-        set({ selectedItemId: null, selectedItemDetail: null });
+        if (get().selectedItemId === selectedId) set({ selectedItemDetail: item });
+      } catch (err) {
+        // Only a missing item clears the selection; a network blip keeps it
+        if (err instanceof ApiError && err.status === 404 && get().selectedItemId === selectedId) {
+          set({ selectedItemId: null, selectedItemDetail: null });
+        }
       }
     }
   },
 
   selectRoot: (rootId) => {
-    set({ selectedRootId: rootId, selectedFolderId: null });
+    const s = get();
+    const moved = s.selectedRootId !== rootId || s.selectedFolderId !== null;
+    // A refresh keeps the cards on screen, but another folder must not show this one's
+    set({ selectedRootId: rootId, selectedFolderId: null, ...(moved && { items: [] }) });
     void get().loadItems();
   },
 
   selectFolder: (rootId, folderId) => {
-    set({ selectedRootId: rootId, selectedFolderId: folderId });
+    const s = get();
+    const moved = s.selectedRootId !== rootId || s.selectedFolderId !== folderId;
+    set({
+      selectedRootId: rootId,
+      selectedFolderId: folderId,
+      ...(moved && { items: [] }),
+    });
     void get().loadItems();
   },
 

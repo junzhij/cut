@@ -47,7 +47,8 @@ describe("classifyScriptLoadCause", () => {
 
 // fails without the fix: Node's URL parser threw on a host the browser had accepted, from inside a page listener
 describe("a script URL Node cannot parse", () => {
-  const unparseable = ["http://xn--a.com/lib.js", "https://xn--ab-m1t.com/lib.js"];
+  // Node 24 started to accept malformed punycode hosts; an out-of-range IPv4 host fails on every version
+  const unparseable = ["http://1.2.3.999/lib.js", "https://1.2.3.999/lib.js"];
 
   it.each(unparseable)("classifies %s as remote instead of throwing", (url) => {
     expect(() => new URL(url)).toThrow();

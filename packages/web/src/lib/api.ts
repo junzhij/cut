@@ -76,6 +76,18 @@ export class ApiError extends Error {
   }
 }
 
+let onUnauthorized: (() => void) | null = null;
+
+/** Called when a request that needs a login is refused, i.e. the session expired or was revoked. */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
+function reportUnauthorized(url: string, status: number): void {
+  // Login answers 401 for a wrong token, which the login form reports itself
+  if (status === 401 && url !== "/api/auth/login") onUnauthorized?.();
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -99,6 +111,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
+    reportUnauthorized(url, res.status);
     const errMsg =
       data && typeof data === "object" && "error" in data && typeof data.error === "string"
         ? data.error
@@ -770,6 +783,7 @@ export const api = {
     });
     if (res.status === 304) return { notModified: true };
     if (!res.ok) {
+      reportUnauthorized("/api/cut/projects", res.status);
       throw new ApiError(res.status, `Failed to load project resources (${res.status})`);
     }
     const data = (await res.json()) as ProjectResourcesResponse;

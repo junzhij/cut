@@ -1694,7 +1694,7 @@ function TurnItem({
   events: AgentStreamEvent[];
   pendingPermissions: PermissionRequestPayload[];
   showInlineRehearsal: boolean;
-  onUndo: (turnId: string) => void;
+  onUndo: (turnId: string) => Promise<void>;
   onResolvePermission: (requestId: string, decision: PermissionDecision) => void;
   onReusePrompt: (prompt: string) => void;
   onOpenProject?: (projectId: string) => void;
@@ -2104,7 +2104,7 @@ function TurnItem({
             undoing={undoing}
             onUndo={() => {
               setUndoing(true);
-              void Promise.resolve(onUndo(turn.id)).finally(() => setUndoing(false));
+              void onUndo(turn.id).finally(() => setUndoing(false));
             }}
           />
         )}
@@ -2244,7 +2244,7 @@ function TurnItem({
                   disabled={undoing}
                   onClick={() => {
                     setUndoing(true);
-                    void Promise.resolve(onUndo(turn.id)).finally(() => setUndoing(false));
+                    void onUndo(turn.id).finally(() => setUndoing(false));
                   }}
                   className="cut-btn-ghost h-6 px-2 text-[10.5px] inline-flex items-center gap-1 whitespace-nowrap"
                   title={
@@ -2623,7 +2623,7 @@ export function ConversationThread({
               events={events}
               pendingPermissions={pendingPermissions}
               showInlineRehearsal={!isAppScope && turn.id === activeRunningTurnId}
-              onUndo={(id) => void undoTurn(id)}
+              onUndo={undoTurn}
               onResolvePermission={(reqId, d) => void resolvePermission(reqId, d)}
               onReusePrompt={requestComposerDraftInsert}
               onOpenProject={onOpenProject}

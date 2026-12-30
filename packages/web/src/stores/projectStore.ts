@@ -31,6 +31,12 @@ interface ProjectState {
   updateProject: (id: string, name: string) => Promise<ProjectRecord>;
 }
 
+// The project whose files the UI currently wants; late responses for a previous project are dropped.
+let wantedProjectId: string | null = null;
+let resourcesRequestSeq = 0;
+let resourcesAppliedSeq = 0;
+let projectsRequestSeq = 0;
+
 export const useProjectStore = create<ProjectState>((set, get) => ({
   projects: [],
   skills: [],
@@ -43,12 +49,15 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   error: null,
 
   loadProjects: async () => {
+    const seq = ++projectsRequestSeq;
     set({ loading: true, error: null });
     try {
       const { projects } = await api.listProjects();
+      if (seq !== projectsRequestSeq) return projects;
       set({ projects, loading: false });
       return projects;
     } catch (err) {
+      if (seq !== projectsRequestSeq) return [];
       const loc = getLocale();
       set({
         loading: false,
@@ -72,14 +81,31 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   loadProjectFiles: async (projectId: string) => {
-    const files = await api.listProjectFiles(projectId);
-    set({ projectFiles: files });
-    return files;
+    wantedProjectId = projectId;
+    try {
+      const files = await api.listProjectFiles(projectId);
+      if (wantedProjectId === projectId) set({ projectFiles: files });
+      return files;
+    } catch {
+      // Same data also arrives with loadProjectResources; keep what is shown
+      return wantedProjectId === projectId ? get().projectFiles : [];
+    }
   },
 
   loadProjectResources: async (projectId: string, opts) => {
     const prev = get();
     const sameProject = prev.projectResourcesProjectId === projectId;
+    const seq = ++resourcesRequestSeq;
+    wantedProjectId = projectId;
+    if (!sameProject && prev.projectResourcesProjectId !== null) {
+      // Never offer the previous project's files while the new list loads
+      set({
+        projectResources: [],
+        projectResourcesProjectId: null,
+        projectResourcesRevision: null,
+        projectFiles: [],
+      });
+    }
     const etag = !opts?.force && sameProject ? prev.projectResourcesRevision : null;
     try {
       const res = await api.getProjectResources(projectId, etag);
@@ -87,6 +113,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         return get().projectResources;
       }
       const resources = res.data.resources;
+      if (wantedProjectId !== projectId || seq < resourcesAppliedSeq) return resources;
+      resourcesAppliedSeq = seq;
       const flatFiles: StudioFileItem[] = resources.map((r) => ({
         name: r.name,
         path: r.path,
@@ -101,7 +129,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       });
       return resources;
     } catch {
-      return get().projectResources;
+      return get().projectResourcesProjectId === projectId ? get().projectResources : [];
     }
   },
 

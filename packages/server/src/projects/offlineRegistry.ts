@@ -20,9 +20,7 @@ const VALID_ITEM_NAME = /^[a-z0-9][a-z0-9-]*$/;
 export function resolveOfflineRegistryDir(overrideDir?: string): string {
   if (overrideDir) return resolve(overrideDir);
   if (process.env.CUT_REGISTRY_DIR) return resolve(process.env.CUT_REGISTRY_DIR);
-  const repoRegistry = resolve(__dirname, "..", "..", "..", "..", "registry");
-  if (existsSync(repoRegistry)) return repoRegistry;
-  return "/mnt/data/home/junzhi/cut/registry";
+  return resolve(__dirname, "..", "..", "..", "..", "registry");
 }
 
 function isExternalUrl(value: string | undefined): boolean {

@@ -22,11 +22,12 @@ import {
   Sparkle,
   TerminalWindow,
   TextAa,
+  X,
 } from "@phosphor-icons/react";
 import { isBlockingModalOpen } from "../../hooks/useModalFocusTrap";
 import { useViewportMetrics } from "../../hooks/useViewportMetrics";
 import { api } from "../../lib/api";
-import { isImeComposing, useI18n } from "../../lib/i18n";
+import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
 import { setWebMcpProjectId } from "../../lib/webmcpBridge";
 import { navigateToWorkspaceResource } from "../../lib/resourceNavigation";
 import {
@@ -38,6 +39,7 @@ import {
 import type { PendingRevealTarget } from "../../App";
 import { useAppAgentActivity } from "../../stores/appSessionStore";
 import { useBrandKitStore } from "../../stores/brandKitStore";
+import { composerDraftKey, useComposerDraftStore } from "../../stores/composerDraftStore";
 import {
   buildExtraAgentToolsInput,
   useExtraAgentToolsStore,
@@ -59,6 +61,7 @@ import { ScriptPanel } from "../panels/ScriptPanel";
 import { TerminalDrawer } from "../terminal/TerminalDrawer";
 import { FloatingPanelWindow } from "./FloatingPanelWindow";
 import { ResizeSplitter } from "./ResizeSplitter";
+import { limitSize, stepSize, type SizeLimits } from "./resizeUtils";
 import type { StandalonePanelKind } from "./StandalonePanelView";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -102,7 +105,16 @@ export function StudioWorkspace({
   onSelectProject,
   onStudioHeaderStateChange,
 }: StudioWorkspaceProps) {
-  const { l } = useI18n();
+  const { l, locale } = useI18n();
+  const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
+  const showNotice = (text: string, isError = false) => setNotice({ text, isError });
+  const describeError = (err: unknown) =>
+    localizeServerError(err instanceof Error ? err.message : String(err), locale);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), notice.isError ? 6000 : 3000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const {
     projects,
     projectResources,
@@ -337,7 +349,13 @@ export function StudioWorkspace({
     if (useUiStore.getState().studioChatScope !== "project") {
       useUiStore.getState().setStudioChatScope("project");
     }
-    void sendMessage(promptToRun, { mode: "send", includePendingEdits: false });
+    void sendMessage(promptToRun, { mode: "send", includePendingEdits: false }).then((sent) => {
+      if (sent) return;
+      // Leave the brief in the composer so it can be sent again
+      useComposerDraftStore
+        .getState()
+        .restore(composerDraftKey("project", projectId), { prompt: promptToRun, mentions: [] });
+    });
   }, [pendingInitialPrompt, activeSessionId, projectId, onConsumeInitialPrompt, sendMessage]);
 
   // Responsive breakpoint transitions + keep floating windows clamped inside viewport
@@ -441,8 +459,24 @@ export function StudioWorkspace({
 
   // Safe responsive docked widths guaranteeing >= 380px center canvas on desktop
   const maxDockedSide = Math.max(260, Math.floor(vp.width * 0.34));
-  const effectiveLeftWidth = Math.min(leftSidebarWidth, maxDockedSide);
-  const effectiveRightWidth = Math.min(rightCreativeWidth, Math.max(280, maxDockedSide));
+  const leftWidthLimits: SizeLimits = { min: 260, max: Math.min(560, maxDockedSide) };
+  const rightWidthLimits: SizeLimits = {
+    min: 280,
+    max: Math.min(560, Math.max(280, maxDockedSide)),
+  };
+  const effectiveLeftWidth = limitSize(leftSidebarWidth, leftWidthLimits);
+  const effectiveRightWidth = limitSize(rightCreativeWidth, rightWidthLimits);
+
+  const resizeLeft = (dx: number): number => {
+    const step = stepSize(useUiStore.getState().leftSidebarWidth, dx, leftWidthLimits);
+    if (step.applied !== 0) setLeftSidebarWidth(step.size);
+    return step.applied;
+  };
+  const resizeRight = (dx: number): number => {
+    const step = stepSize(useUiStore.getState().rightCreativeWidth, -dx, rightWidthLimits);
+    if (step.applied !== 0) setRightCreativeWidth(step.size);
+    return -step.applied;
+  };
 
   const showChatDocked = !leftSidebarCollapsed && (chatPlacement === "docked" || vp.isNarrow);
   const showChatFloating = !leftSidebarCollapsed && chatPlacement === "floating" && !vp.isNarrow;
@@ -689,7 +723,7 @@ export function StudioWorkspace({
               <ResizeSplitter
                 orientation="vertical"
                 testId="splitter-left-chat"
-                onDelta={(dx) => setLeftSidebarWidth(useUiStore.getState().leftSidebarWidth + dx)}
+                onDelta={resizeLeft}
                 onReset={() => setLeftSidebarWidth(360)}
                 title={l("拖动调整智能体面板宽度 · 双击重置", "Drag to resize Agent panel · Double-click to reset")}
                 className="top-0 bottom-0 -right-1"
@@ -726,8 +760,17 @@ export function StudioWorkspace({
               onSaveToGlobalLibrary={(relPath) => {
                 void api
                   .saveProjectFileToLibrary({ projectId, projectPath: relPath })
-                  .then(() => useLibraryStore.getState().notifyMutated("item_created"))
-                  .catch(() => {});
+                  .then(() => {
+                    showNotice(l(`已存入全局资源库：${relPath}`, `Saved to Global Library: ${relPath}`));
+                    return useLibraryStore.getState().notifyMutated("item_created");
+                  })
+                  .catch((err: unknown) => {
+                    showNotice(
+                      l("存入全局资源库失败：", "Could not save to Global Library: ") +
+                        describeError(err),
+                      true,
+                    );
+                  });
               }}
               onMentionResource={(item: ExplorerDragItem) => {
                 if (useUiStore.getState().studioChatScope !== "project") {
@@ -752,9 +795,14 @@ export function StudioWorkspace({
                 }
               }}
               onSetReference={(relPath) => {
-                void linkProjectAssetsAsReferences(projectId, [relPath]).then(() => {
-                  setRightCreativePanel("reference");
-                });
+                void linkProjectAssetsAsReferences(projectId, [relPath])
+                  .then(() => setRightCreativePanel("reference"))
+                  .catch((err: unknown) => {
+                    showNotice(
+                      l("设为参考视频失败：", "Could not set as reference: ") + describeError(err),
+                      true,
+                    );
+                  });
               }}
             />
             <CanvasAnnotationOverlay projectId={projectId} studioRootRef={studioRootRef} />
@@ -790,9 +838,7 @@ export function StudioWorkspace({
               <ResizeSplitter
                 orientation="vertical"
                 testId="splitter-right-creative"
-                onDelta={(dx) =>
-                  setRightCreativeWidth(useUiStore.getState().rightCreativeWidth - dx)
-                }
+                onDelta={resizeRight}
                 onReset={() => setRightCreativeWidth(360)}
                 title={l("拖动调整创作面板宽度 · 双击重置", "Drag to resize creative panel · Double-click to reset")}
                 className="top-0 bottom-0 -left-1"
@@ -852,6 +898,31 @@ export function StudioWorkspace({
           </FloatingPanelWindow>
         )}
       </div>
+
+      {notice && (
+        <div
+          role={notice.isError ? "alert" : "status"}
+          data-testid="workspace-notice"
+          className="cut-popover fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] max-w-[420px] px-3 py-2 rounded-lg text-[12px] flex items-start gap-2"
+          style={{
+            background: "var(--cut-surface)",
+            border: `1px solid ${
+              notice.isError ? "var(--cut-accent-red-border)" : "var(--cut-accent-green-border)"
+            }`,
+            color: notice.isError ? "var(--cut-accent-red)" : "var(--cut-text)",
+          }}
+        >
+          <span className="min-w-0 break-words">{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label={l("关闭提示", "Dismiss notice")}
+            className="shrink-0 p-0.5 hover:opacity-80"
+          >
+            <X size={11} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -361,6 +361,26 @@ describe("Gate 2 Challenger: Security, Concurrency, Crash Recovery, Shadow Git &
       { headers: { Authorization: `Bearer ${masterToken}` } },
     );
     expect(symlinkRead.status).toBe(403);
+
+    // Same rule for the frames / previews buckets, for a linked file and for a linked bucket
+    const cacheDir = join(project.dir, ".cut-cache");
+    const readCache = (bucket: string) =>
+      fetch(`${srv.origin}/api/cut/projects/${project.id}/cache/${bucket}/secret-ann.png`, {
+        headers: { Authorization: `Bearer ${masterToken}` },
+      });
+    mkdirSync(join(cacheDir, "frames"), { recursive: true });
+    symlinkSync(outsideSecret, join(cacheDir, "frames", "secret-ann.png"));
+    rmSync(join(cacheDir, "previews"), { recursive: true, force: true });
+    symlinkSync(outsideRoot, join(cacheDir, "previews"));
+    expect((await readCache("frames")).status).toBe(403);
+    expect((await readCache("previews")).status).toBe(403);
+
+    // A regular cached file is still served
+    rmSync(join(cacheDir, "frames", "secret-ann.png"));
+    writeFileSync(join(cacheDir, "frames", "secret-ann.png"), "PNG", "utf8");
+    const plainRead = await readCache("frames");
+    expect(plainRead.status).toBe(200);
+    expect(await plainRead.text()).toBe("PNG");
   });
 
   it("1C. rejects auth bypasses across REST/WS/internal MCP while keeping runtime.js and valid ~<43-char> preview token open", async () => {
@@ -414,12 +434,12 @@ describe("Gate 2 Challenger: Security, Concurrency, Crash Recovery, Shadow Git &
       expect(badBearer.status).toBe(401);
     }
 
-    // Internal MCP endpoint must reject missing, wrong, and Bearer-only auth
+    // Internal MCP endpoint must reject missing and wrong credentials
     const invalidMcpHeaders: Array<Record<string, string>> = [
       { "Content-Type": "application/json" },
       { "Content-Type": "application/json", "X-Cut-Mcp-Secret": "wrong-secret" },
       { "Content-Type": "application/json", "X-Cut-Mcp-Secret": internalSecret + "x" },
-      { "Content-Type": "application/json", Authorization: `Bearer ${masterToken}` },
+      { "Content-Type": "application/json", Authorization: `Bearer ${masterToken}x` },
     ];
     for (const headers of invalidMcpHeaders) {
       const res = await fetch(`${srv.origin}/internal/mcp/${project.id}/invoke`, {
@@ -429,6 +449,14 @@ describe("Gate 2 Challenger: Security, Concurrency, Crash Recovery, Shadow Git &
       });
       expect(res.status).toBe(401);
     }
+
+    // The master Bearer token is accepted on /internal/* by design (external MCP clients use it)
+    const masterMcp = await fetch(`${srv.origin}/internal/mcp/${project.id}/invoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${masterToken}` },
+      body: JSON.stringify({ toolName: "studio_look", args: {} }),
+    });
+    expect(masterMcp.status).not.toBe(401);
 
     // WS auth bypasses on /ws/session/:id and /ws/terminal/:id
     const wsOrigin = srv.origin.replace(/^http/, "ws");

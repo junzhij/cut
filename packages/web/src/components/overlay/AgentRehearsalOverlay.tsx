@@ -499,6 +499,7 @@ export function AgentRehearsalOverlay({ studioRootRef }: AgentRehearsalOverlayPr
       {/* ── Layer 1: Composition-Aligned Translucent Ghost Previews ─────────── */}
       {compRect.width > 0 && compRect.height > 0 && (
         <div
+          data-rehearsal-surface="true"
           className="absolute pointer-events-none"
           style={{
             left: `${compRect.left}px`,

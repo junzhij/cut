@@ -413,6 +413,7 @@ export { resolveMarqueeMode } from "./utils/marqueeGeometry";
 
 export { buildStudioTools } from "./webmcp/useStudioAgentTools";
 export type { ExtraAgentToolsInput, StudioAgentToolsDeps } from "./webmcp/useStudioAgentTools";
+export { readResizeCenterShift } from "./webmcp/resizeResponse";
 export { collectStudioLookScene } from "./webmcp/tools/lookTools";
 export type { StudioLookSnapshot } from "./webmcp/tools/lookTools";
 export type { ModelContextTool } from "./webmcp/types";

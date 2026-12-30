@@ -26,7 +26,7 @@ export default mergeConfig(
   baseConfig,
   defineConfig({
     plugins: [phosphorBarrelPlugin()],
-    esbuild: { define: { "import.meta.hot": "undefined" } },
+    oxc: { define: { "import.meta.hot": "undefined" } },
     test: {
       globalSetup: ["../../scripts/vitest-run-tmp.mjs"],
       setupFiles: ["../../scripts/vitest-file-tmp.mjs"],

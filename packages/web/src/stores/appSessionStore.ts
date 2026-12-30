@@ -18,11 +18,12 @@ import type {
 import { create } from "zustand";
 import { api } from "../lib/api";
 import { getLocale, L, localizePermissionDescription, localizeServerError } from "../lib/i18n";
+import { revertOptimisticPatch } from "../lib/optimisticPatch";
 import { SessionSocketConnection } from "../lib/sessionSocket";
 import { useBrandKitStore } from "./brandKitStore";
 import { useLibraryStore } from "./libraryStore";
 import { useProjectStore } from "./projectStore";
-import { mergeStreamEvents } from "./sessionStore";
+import { mergeStreamEvents, revertPermissionDecision } from "./sessionStore";
 
 export interface AppSessionState {
   initialized: boolean;
@@ -63,7 +64,8 @@ export interface AppSessionState {
       mentions?: ContextMention[];
       appViewContext?: ActiveAppViewContext | null;
     },
-  ) => Promise<void>;
+    /** Resolves to false when the message was not accepted, so callers can keep the text. */
+  ) => Promise<boolean>;
   cancelActiveTurn: () => Promise<void>;
   undoTurn: (turnId: string) => Promise<void>;
   resolvePermission: (requestId: string, decision: PermissionDecision) => Promise<void>;
@@ -327,6 +329,11 @@ function applyAppStreamEvent(
 }
 
 let initInFlight: Promise<void> | null = null;
+let createSessionInFlight: Promise<ChatSession | null> | null = null;
+// Bumped on logout so requests started before it cannot repopulate the store or reopen the socket.
+let authEpoch = 0;
+// Identifies the send that owns `sending`, so one left behind by a session switch cannot clear it.
+let sendToken = 0;
 
 const appSessionSocket = new SessionSocketConnection({
   getLastSeq: () => useAppSessionStore.getState().lastSeq,
@@ -394,10 +401,12 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
     if (get().initialized && get().activeSessionId) return;
     if (initInFlight) return initInFlight;
 
-    initInFlight = (async () => {
+    const epoch = authEpoch;
+    const run = (async () => {
       set({ initializing: true, error: null });
       try {
         const { sessions } = await api.listAppSessions(true);
+        if (epoch !== authEpoch) return;
         const active = sessions[0] ?? null;
         set({
           sessions,
@@ -408,6 +417,7 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
           await get().selectSession(active.id);
         }
       } catch (err) {
+        if (epoch !== authEpoch) return;
         const loc = getLocale();
         set({
           initializing: false,
@@ -417,16 +427,19 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
               : L(loc, "初始化总制片会话失败", "Failed to initialize App Producer session"),
         });
       } finally {
-        initInFlight = null;
+        if (epoch === authEpoch) initInFlight = null;
       }
     })();
+    initInFlight = run;
 
-    return initInFlight;
+    return run;
   },
 
   refreshAppSessions: async () => {
+    const epoch = authEpoch;
     try {
       const { sessions } = await api.listAppSessions(false);
+      if (epoch !== authEpoch) return;
       set({ sessions });
     } catch {
       // ignore transient network errors
@@ -435,6 +448,7 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
 
   selectSession: async (sessionId: string) => {
     appSessionSocket.teardown();
+    sendToken += 1;
     set({
       activeSessionId: sessionId,
       turns: [],
@@ -445,6 +459,7 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
       liveSubtasks: {},
       wsConnected: false,
       loadingHistory: true,
+      sending: false,
       error: null,
     });
 
@@ -483,23 +498,49 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
   },
 
   createNewSession: async () => {
-    const current = get().sessions.find((s) => s.id === get().activeSessionId);
-    const { session } = await api.createAppSession({
-      title: `总制片会话 ${get().sessions.length + 1}`,
-      agentId: current?.agentId,
-      model: current?.model,
-      permissionMode: current?.permissionMode,
-      thinkingEffort: current?.thinkingEffort,
-      activeSkills: current?.activeSkills,
-    });
-    set((s) => ({ sessions: [session, ...s.sessions] }));
-    await get().selectSession(session.id);
-    return session;
+    // A double click must not create two sessions
+    if (createSessionInFlight) return createSessionInFlight;
+
+    const epoch = authEpoch;
+    const run = (async (): Promise<ChatSession | null> => {
+      const current = get().sessions.find((s) => s.id === get().activeSessionId);
+      try {
+        const { session } = await api.createAppSession({
+          title: `总制片会话 ${get().sessions.length + 1}`,
+          agentId: current?.agentId,
+          model: current?.model,
+          permissionMode: current?.permissionMode,
+          thinkingEffort: current?.thinkingEffort,
+          activeSkills: current?.activeSkills,
+        });
+        if (epoch !== authEpoch) return null;
+        set((s) => ({ sessions: [session, ...s.sessions.filter((x) => x.id !== session.id)] }));
+        await get().selectSession(session.id);
+        return session;
+      } catch (err) {
+        if (epoch !== authEpoch) return null;
+        const loc = getLocale();
+        set({
+          error:
+            err instanceof Error
+              ? localizeServerError(err.message, loc)
+              : L(loc, "新建总制片会话失败", "Failed to create App Producer session"),
+        });
+        return null;
+      }
+    })();
+    createSessionInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (createSessionInFlight === run) createSessionInFlight = null;
+    }
   },
 
   updateActiveSessionConfig: async (patch) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) return;
+    const before = get().sessions.find((s) => s.id === sessionId);
     set((s) => ({
       sessions: s.sessions.map((sess) => (sess.id === sessionId ? { ...sess, ...patch } : sess)),
     }));
@@ -510,12 +551,21 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
       }));
     } catch (err) {
       const loc = getLocale();
-      set({
-        error:
-          err instanceof Error
-            ? localizeServerError(err.message, loc)
-            : L(loc, "更新总制片配置失败", "Failed to update App Producer settings"),
-      });
+      set((s) => ({
+        sessions: before
+          ? s.sessions.map((sess) =>
+              sess.id === sessionId ? revertOptimisticPatch(sess, before, patch) : sess,
+            )
+          : s.sessions,
+        ...(s.activeSessionId === sessionId
+          ? {
+              error:
+                err instanceof Error
+                  ? localizeServerError(err.message, loc)
+                  : L(loc, "更新总制片配置失败", "Failed to update App Producer settings"),
+            }
+          : {}),
+      }));
     }
   },
 
@@ -524,11 +574,12 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
       await get().ensureInitialized();
     }
     const sessionId = get().activeSessionId;
-    if (!sessionId) return;
+    if (!sessionId || get().sending) return false;
 
     const activeSess = get().sessions.find((s) => s.id === sessionId);
     const mode = options?.mode ?? (activeSess?.isRunning ? "steer" : "send");
 
+    const token = ++sendToken;
     set({ sending: true, error: null });
     try {
       if (mode === "steer") {
@@ -555,25 +606,30 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
           thinkingEffort: activeSess?.thinkingEffort,
           activeSkills: activeSess?.activeSkills,
         });
-        if (res.queue) {
+        const stillActive = get().activeSessionId === sessionId;
+        if (stillActive && res.queue) {
           set({ queue: res.queue });
         }
-        if (res.turn) {
+        if (stillActive && res.turn) {
           set((s) => ({
             turns: s.turns.some((t) => t.id === res.turn!.id) ? s.turns : [...s.turns, res.turn!],
           }));
         }
       }
-      set({ sending: false });
+      if (token === sendToken) set({ sending: false });
+      return true;
     } catch (err) {
       const loc = getLocale();
-      set({
-        sending: false,
-        error:
-          err instanceof Error
-            ? localizeServerError(err.message, loc)
-            : L(loc, "发送总制片指令失败", "Failed to send App Producer message"),
-      });
+      if (token === sendToken) {
+        set({
+          sending: false,
+          error:
+            err instanceof Error
+              ? localizeServerError(err.message, loc)
+              : L(loc, "发送总制片指令失败", "Failed to send App Producer message"),
+        });
+      }
+      return false;
     }
   },
 
@@ -583,6 +639,7 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
     try {
       await api.cancelSession(sessionId);
     } catch (err) {
+      if (get().activeSessionId !== sessionId) return;
       const loc = getLocale();
       set({
         error:
@@ -598,14 +655,17 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
     if (!sessionId) return;
     try {
       const res = await api.undoTurn(sessionId, turnId);
+      refreshGlobalStoresAfterAppMutation();
+      if (get().activeSessionId !== sessionId) return;
       if (res.turns) {
         set({ turns: res.turns });
       } else {
         const hist = await api.getSessionHistory(sessionId, 0);
+        if (get().activeSessionId !== sessionId) return;
         set({ turns: hist.turns });
       }
-      refreshGlobalStoresAfterAppMutation();
     } catch (err) {
+      if (get().activeSessionId !== sessionId) return;
       const loc = getLocale();
       set({
         error:
@@ -619,6 +679,7 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
   resolvePermission: async (requestId: string, decision: PermissionDecision) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) return;
+    const before = get().pendingPermissions.find((p) => p.requestId === requestId);
     set((s) => ({
       pendingPermissions: s.pendingPermissions.map((p) =>
         p.requestId === requestId ? { ...p, status: decision, resolvedAt: Date.now() } : p,
@@ -627,13 +688,15 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
     try {
       await api.resolvePermission(sessionId, requestId, decision);
     } catch (err) {
+      if (get().activeSessionId !== sessionId) return;
       const loc = getLocale();
-      set({
+      set((s) => ({
+        pendingPermissions: revertPermissionDecision(s.pendingPermissions, before, decision, err),
         error:
           err instanceof Error
             ? localizeServerError(err.message, loc)
             : L(loc, "提交权限审批失败", "Failed to submit permission decision"),
-      });
+      }));
     }
   },
 
@@ -674,8 +737,11 @@ export const useAppSessionStore = create<AppSessionState>((set, get) => ({
   clearError: () => set({ error: null }),
 
   teardownOnLogout: () => {
+    authEpoch += 1;
+    sendToken += 1;
     appSessionSocket.teardown();
     initInFlight = null;
+    createSessionInFlight = null;
     set({
       initialized: false,
       initializing: false,

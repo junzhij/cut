@@ -22,6 +22,7 @@ import { copyTextSafe } from "../../lib/clipboard";
 import { getDesktopBridge, useIsDesktop } from "../../lib/desktopBridge";
 import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
 import { useAppAgentActivity, useAppSessionStore } from "../../stores/appSessionStore";
+import { composerDraftKey, useComposerDraftStore } from "../../stores/composerDraftStore";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useUiStore, type LibraryStudioMode } from "../../stores/uiStore";
 import { AppProducerPane } from "../chat/AppProducerPane";
@@ -254,10 +255,19 @@ export function LibraryStudioModal({
             },
           }
         : libraryAppViewContext;
-    void useAppSessionStore.getState().sendMessage(prompt, {
-      mentions: opts?.mentions,
-      appViewContext: ctxOverride,
-    });
+    void useAppSessionStore
+      .getState()
+      .sendMessage(prompt, {
+        mentions: opts?.mentions,
+        appViewContext: ctxOverride,
+      })
+      .then((sent) => {
+        if (sent) return;
+        // Leave the instruction in the composer so it can be sent again
+        useComposerDraftStore
+          .getState()
+          .restore(composerDraftKey("app", null), { prompt, mentions: opts?.mentions ?? [] });
+      });
   };
 
   const handleBatchAiOrganize = (selectedIds: string[]) => {

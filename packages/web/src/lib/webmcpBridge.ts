@@ -6,7 +6,12 @@ import {
   type StudioMcpServerWsMessage,
   type StudioMcpToolDefinition,
 } from "@cut/shared";
-import { usePlayerStore, type ModelContextTool } from "@cut/studio";
+import {
+  readResizeCenterShift,
+  usePlayerStore,
+  usePreviewIframeStore,
+  type ModelContextTool,
+} from "@cut/studio";
 import { useRehearsalStore } from "../stores/rehearsalStore";
 import {
   buildRehearsalDescriptor,
@@ -271,6 +276,20 @@ async function buildLiveDescriptor(
   if (typeof args.handle === "string" && args.handle.trim()) {
     const inspected = await inspectHandleSilently(args.handle);
     target = parseInspectTargetSnapshot(args.handle, inspected);
+    const { width, height } = args;
+    if (
+      target &&
+      toolName === "studio_transform" &&
+      typeof width === "number" &&
+      typeof height === "number"
+    ) {
+      const shift = await readResizeCenterShift(
+        usePreviewIframeStore.getState().iframe,
+        args.handle,
+        { width, height },
+      ).catch(() => null);
+      if (shift) target.resizeCenterShift = shift;
+    }
   }
   const player = usePlayerStore.getState();
   return buildRehearsalDescriptor(toolName, args, target, {

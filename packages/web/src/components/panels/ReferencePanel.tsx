@@ -788,10 +788,19 @@ export function ReferencePanel({
                         key={v.path}
                         type="button"
                         onClick={() => {
-                          void updateReference(projectId, activeRef.id, { relinkPath: v.path }).then(() => {
-                            setRelinkTargetId(null);
-                            flashStatus(l(`已重新定位至 ${v.path}`, `Relinked to ${v.path}`));
-                          });
+                          updateReference(projectId, activeRef.id, { relinkPath: v.path }).then(
+                            () => {
+                              setRelinkTargetId(null);
+                              flashStatus(l(`已重新定位至 ${v.path}`, `Relinked to ${v.path}`));
+                            },
+                            (err: unknown) => {
+                              const reason = localizeServerError(
+                                err instanceof Error ? err.message : String(err),
+                                locale,
+                              );
+                              flashStatus(l(`重新定位失败：${reason}`, `Relink failed: ${reason}`), true);
+                            },
+                          );
                         }}
                         className="w-full px-2 py-1 rounded text-left text-[11px] hover:opacity-85"
                         style={{ background: "var(--cut-surface)" }}
@@ -872,7 +881,14 @@ export function ReferencePanel({
                           }}
                           title={`${kf.time.toFixed(2)}s`}
                         >
-                          <img src={kf.url} alt="" className="w-full h-full object-cover" />
+                          <img
+                            src={kf.url}
+                            alt={l(
+                              `${kf.time.toFixed(2)} 秒处的关键帧`,
+                              `Keyframe at ${kf.time.toFixed(2)}s`,
+                            )}
+                            className="w-full h-full object-cover"
+                          />
                         </button>
                       ))}
                     </div>

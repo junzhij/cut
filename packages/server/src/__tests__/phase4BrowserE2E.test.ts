@@ -238,7 +238,7 @@ describe("Phase 4 Browser E2E & Visual Aesthetic Verification", () => {
 
     // 5. Open Reference panel -> upload video -> verify ffmpeg keyframes extracted
     await clickButtonByText(page, "Ref", true);
-    await waitForText(page, "No reference video yet");
+    await waitForText(page, "No reference videos yet");
     const refInput = await page.$('input[type="file"][accept*="video/*"]');
     if (refInput) {
       await refInput.uploadFile(sampleVideoPath);

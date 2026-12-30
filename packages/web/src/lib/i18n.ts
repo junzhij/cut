@@ -931,6 +931,8 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   "Session not found": "未找到该对话会话",
   "Turn not found": "未找到该执行轮次",
   "Cannot undo while a turn is running; cancel it first": "当前轮次正在执行中，请先停止后再撤销",
+  "Cannot undo while another session in this project is running; cancel it first":
+    "该项目的另一个会话正在执行，请先停止后再撤销",
   "Turn has no pre-turn snapshot to restore": "该轮次没有可供恢复的快照",
   "Server restarted while turn was in progress": "轮次执行期间服务已重启",
   "Server restarted while subtask was in progress": "子项目任务执行期间服务已重启",

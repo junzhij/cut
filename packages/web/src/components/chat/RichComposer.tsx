@@ -33,6 +33,7 @@ import { api } from "../../lib/api";
 import {
   isImeComposing,
   localizeBrandPreset,
+  localizeServerError,
   localizeSkillDescription,
   localizeWorkflowTool,
   useI18n,
@@ -41,6 +42,12 @@ import { callLocalStudioTool } from "../../lib/webmcpBridge";
 import { useViewportMetrics } from "../../hooks/useViewportMetrics";
 import { useAppSessionStore } from "../../stores/appSessionStore";
 import { useBrandKitStore } from "../../stores/brandKitStore";
+import {
+  composerDraftKey,
+  EMPTY_DRAFT,
+  mergeMentions,
+  useComposerDraftStore,
+} from "../../stores/composerDraftStore";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useReferencesStore } from "../../stores/referencesStore";
@@ -282,8 +289,16 @@ export function RichComposer({
     ? appStore.consumeComposerMentions
     : uiStore.consumeComposerMentions;
 
-  const [prompt, setPrompt] = useState("");
-  const [mentions, setMentions] = useState<ContextMention[]>([]);
+  const draftKey = composerDraftKey(scope, projectId);
+  const { prompt, mentions } = useComposerDraftStore((s) => s.drafts[draftKey] ?? EMPTY_DRAFT);
+  const { setPrompt, setMentions } = useMemo(() => {
+    const store = useComposerDraftStore.getState();
+    return {
+      setPrompt: (next: Parameters<typeof store.setPrompt>[1]) => store.setPrompt(draftKey, next),
+      setMentions: (next: Parameters<typeof store.setMentions>[1]) =>
+        store.setMentions(draftKey, next),
+    };
+  }, [draftKey]);
   const [cursorPos, setCursorPos] = useState(0);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [liveLayers, setLiveLayers] = useState<StudioLookLayer[]>([]);
@@ -307,6 +322,12 @@ export function RichComposer({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  // Cursor and menu state belong to the draft on screen
+  useEffect(() => {
+    setCursorPos(useComposerDraftStore.getState().drafts[draftKey]?.prompt.length ?? 0);
+    setMenuDismissed(true);
+  }, [draftKey]);
 
   // Auto-grow textarea up to a viewport-aware ceiling without breaking compact/tiny density
   useEffect(() => {
@@ -334,23 +355,15 @@ export function RichComposer({
         el.setSelectionRange(nextText.length, nextText.length);
       }
     });
-  }, [composerDraftInsert, consumeComposerDraftInsert]);
+  }, [composerDraftInsert, consumeComposerDraftInsert, setPrompt]);
 
   useEffect(() => {
     if (pendingComposerMentions.length === 0) return;
     const incoming = consumeComposerMentions();
     if (incoming.length === 0) return;
-    setMentions((prev) => {
-      const next = [...prev];
-      for (const m of incoming) {
-        if (!next.some((x) => x.kind === m.kind && x.value === m.value)) {
-          next.push(m);
-        }
-      }
-      return next;
-    });
+    setMentions((prev) => mergeMentions(prev, incoming));
     textareaRef.current?.focus();
-  }, [pendingComposerMentions, consumeComposerMentions]);
+  }, [pendingComposerMentions, consumeComposerMentions, setMentions]);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
   const isRunning = activeSession?.isRunning ?? false;
@@ -871,11 +884,14 @@ export function RichComposer({
     setSelectedIndex(0);
   }, [triggerMatch?.trigger, triggerMatch?.query]);
 
+  // Candidates shrink when async results arrive; the highlighted row must stay on a real option
+  const activeIndex = Math.min(selectedIndex, Math.max(0, candidates.length - 1));
+
   // Keep active keyboard-selected autocomplete option visible inside scrollable popover
   useEffect(() => {
     if (!triggerMatch || candidates.length === 0) return;
-    optionRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
-  }, [selectedIndex, triggerMatch, candidates.length]);
+    optionRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, triggerMatch, candidates.length]);
 
   const applyCandidate = (item: AutocompleteCandidate) => {
     if (!triggerMatch) return;
@@ -943,6 +959,8 @@ export function RichComposer({
   const handleSubmit = async (explicitMode?: "send" | "steer" | "queue") => {
     const trimmed = prompt.trim();
     if (!trimmed && pendingEdits.length === 0 && mentions.length === 0) return;
+    // Enter bypasses the disabled button, so check here too and keep the text
+    if (sending) return;
 
     if (trimmed === "/clear") {
       setPrompt("");
@@ -957,20 +975,22 @@ export function RichComposer({
     setMentions([]);
     setMenuDismissed(false);
 
-    if (isAppScope) {
-      await appStore.sendMessage(trimmed, {
-        mode,
-        mentions: sentMentions,
-        appViewContext: isViewContextAttached ? appViewContext : null,
-      });
-      return;
+    const sent = isAppScope
+      ? await appStore.sendMessage(trimmed, {
+          mode,
+          mentions: sentMentions,
+          appViewContext: isViewContextAttached ? appViewContext : null,
+        })
+      : await projStore.sendMessage(trimmed, {
+          mode,
+          mentions: sentMentions,
+          includePendingEdits: true,
+        });
+    if (!sent) {
+      useComposerDraftStore
+        .getState()
+        .restore(draftKey, { prompt: trimmed, mentions: sentMentions });
     }
-
-    await projStore.sendMessage(trimmed, {
-      mode,
-      mentions: sentMentions,
-      includePendingEdits: true,
-    });
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -978,17 +998,17 @@ export function RichComposer({
     if (triggerMatch && candidates.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIndex((idx) => (idx + 1) % candidates.length);
+        setSelectedIndex((activeIndex + 1) % candidates.length);
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedIndex((idx) => (idx - 1 + candidates.length) % candidates.length);
+        setSelectedIndex((activeIndex - 1 + candidates.length) % candidates.length);
         return;
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
-        const item = candidates[selectedIndex];
+        const item = candidates[activeIndex];
         if (item) applyCandidate(item);
         return;
       }
@@ -1067,6 +1087,9 @@ export function RichComposer({
   const showAutocomplete = Boolean(triggerMatch && (candidates.length > 0 || triggerMatch.query.length > 0 || loadingLibraryHits));
   const canSubmit = (prompt.trim().length > 0 || pendingEdits.length > 0 || mentions.length > 0) && !sending;
 
+  const describeError = (err: unknown) =>
+    localizeServerError(err instanceof Error ? err.message : String(err), locale);
+
   const flashDropNotice = (msg: string) => {
     setDropNotice(msg);
     window.setTimeout(() => setDropNotice((prev) => (prev === msg ? null : prev)), 3200);
@@ -1074,15 +1097,7 @@ export function RichComposer({
 
   const attachMentionsDeduped = (incoming: ContextMention[]) => {
     if (incoming.length === 0) return;
-    setMentions((prev) => {
-      const next = [...prev];
-      for (const m of incoming) {
-        if (!next.some((x) => x.kind === m.kind && x.value === m.value)) {
-          next.push(m);
-        }
-      }
-      return next;
-    });
+    setMentions((prev) => mergeMentions(prev, incoming));
     textareaRef.current?.focus();
   };
 
@@ -1161,8 +1176,14 @@ export function RichComposer({
           );
           void useLibraryStore.getState().notifyMutated("item_created");
         }
+        const rejected = res.skipped?.[0];
+        if (rejected) {
+          flashDropNotice(
+            `${l("未能导入", "Not imported")} ${rejected.filename}: ${localizeServerError(rejected.reason, locale)}`,
+          );
+        }
       } catch (err) {
-        flashDropNotice(err instanceof Error ? err.message : String(err));
+        flashDropNotice(describeError(err));
       }
       return;
     }
@@ -1195,7 +1216,7 @@ export function RichComposer({
             meta: { kind: res.asset.kind, duration: res.asset.duration },
           });
         } catch (err) {
-          flashDropNotice(err instanceof Error ? err.message : String(err));
+          flashDropNotice(describeError(err));
         }
       }
       if (uploadedMentions.length > 0) {
@@ -1302,7 +1323,7 @@ export function RichComposer({
               className="max-h-[220px] overflow-y-auto cut-scroll p-1"
             >
               {candidates.map((item, idx) => {
-                const active = idx === selectedIndex;
+                const active = idx === activeIndex;
                 return (
                   <button
                     key={item.id}
@@ -1456,9 +1477,17 @@ export function RichComposer({
                       type="button"
                       onClick={() => {
                         if (!projectId) return;
-                        void linkAssetsAsReferences(projectId, [m.value]).then(() => {
-                          flashDropNotice(l(`已设为参考视频：${m.label}`, `Linked as reference: ${m.label}`));
-                        });
+                        void linkAssetsAsReferences(projectId, [m.value])
+                          .then(({ added, skipped }) => {
+                            flashDropNotice(
+                              added.length === 0 && skipped[0]
+                                ? `${l("未设为参考视频：", "Not linked as reference: ")}${localizeServerError(skipped[0].reason, locale)}`
+                                : l(`已设为参考视频：${m.label}`, `Linked as reference: ${m.label}`),
+                            );
+                          })
+                          .catch((err: unknown) => {
+                            flashDropNotice(describeError(err));
+                          });
                       }}
                       className="px-1 py-px rounded text-[9.5px] font-sans hover:opacity-85"
                       style={{

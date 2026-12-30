@@ -18,6 +18,8 @@ export interface RehearsalTargetSnapshot {
   rotationDeg?: number;
   currentTranslate?: { x: number; y: number };
   isGsapPositioned?: boolean;
+  /** Measured shift of the box centre when the requested size is applied (see `readResizeCenterShift`). */
+  resizeCenterShift?: { x: number; y: number };
 }
 
 export interface RehearsalDiffChip {
@@ -320,8 +322,14 @@ export function buildRehearsalDescriptor(
         (target?.isGsapPositioned === true ||
           target?.styles["text-align"] === "center" ||
           target?.styles.textAlign === "center");
-      const baseX = isCenteredResize ? before.x + (before.width - afterWidth) / 2 : before.x;
-      const baseY = isCenteredResize ? before.y + (before.height - afterHeight) / 2 : before.y;
+      // Which edge a resize keeps depends on the element's layout, so prefer the measured shift
+      // and only guess from styles when the live element could not be probed.
+      const shift = hasResize ? target?.resizeCenterShift : undefined;
+      const keepsCenter = shift !== undefined || isCenteredResize;
+      const baseX =
+        (keepsCenter ? before.x + (before.width - afterWidth) / 2 : before.x) + (shift?.x ?? 0);
+      const baseY =
+        (keepsCenter ? before.y + (before.height - afterHeight) / 2 : before.y) + (shift?.y ?? 0);
 
       const after: RehearsalTargetBox = {
         x: Math.round((baseX + dx) * 100) / 100,

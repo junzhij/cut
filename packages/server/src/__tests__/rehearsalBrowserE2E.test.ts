@@ -213,7 +213,11 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     expect(savedCfg).toContain('"turboDelaySec":3');
 
     // Find headline element handle via read-only studio_look
-    const lookRes = await invokeMcp(projectId, "studio_look", { limit: 40 });
+    let lookRes = await invokeMcp(projectId, "studio_look", { limit: 40 });
+    for (let i = 0; i < 50 && lookRes.result.sceneStatus === "loading"; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      lookRes = await invokeMcp(projectId, "studio_look", { limit: 40 });
+    }
     expect(lookRes.origin).toBe("browser");
     const elements = (lookRes.result.elements ?? []) as Array<{
       handle: string;
@@ -408,7 +412,13 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     const ghostTransformRect = await page.evaluate(() => {
       const el = document.querySelector('[data-rehearsal-ghost="studio_transform"]');
       const r = el?.getBoundingClientRect();
-      return r ? { cx: r.left + r.width / 2, cy: r.top + r.height / 2 } : null;
+      const origin = el?.closest("[data-rehearsal-surface]")?.getBoundingClientRect();
+      return r && origin
+        ? {
+            cx: ((r.left + r.width / 2 - origin.left) / origin.width) * 1920,
+            cy: ((r.top + r.height / 2 - origin.top) / origin.height) * 1080,
+          }
+        : null;
     });
     expect(ghostTransformRect).not.toBeNull();
     await page.screenshot({ path: join(SCREENSHOT_DIR, "03-approve-ghost-transform.png") });
@@ -437,9 +447,12 @@ describe("AI Tool Calling Rehearsal Mode — Real Chromium Browser E2E", () => {
     expect(transformOut.result.ok).toBe(true);
     const landedBox = transformOut.result.box as { x: number; y: number; width: number; height: number } | undefined;
     expect(landedBox).toBeDefined();
-    // Moving (+180, -140) from center (960, 548) should land right-of-center (~1140) and upper-half (~408)
-    expect((landedBox!.x + landedBox!.width / 2)).toBeGreaterThan(1050);
-    expect((landedBox!.y + landedBox!.height / 2)).toBeLessThan(480);
+    // The approved ghost must sit where the element really lands (tolerance: ~2 screen px at this zoom)
+    const landedCx = landedBox!.x + landedBox!.width / 2;
+    const landedCy = landedBox!.y + landedBox!.height / 2;
+    expect(Math.abs(ghostTransformRect!.cx - landedCx)).toBeLessThan(10);
+    expect(Math.abs(ghostTransformRect!.cy - landedCy)).toBeLessThan(10);
+    expect(landedCy).toBeLessThan(480);
 
     // 5. APPROVAL MODE -> studio_seek & studio_select are zero-friction 0ms navigation tools (no blocking Rehearsal!)
     const seekT0 = performance.now();
