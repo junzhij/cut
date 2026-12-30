@@ -41,7 +41,7 @@ concurrency:
 env:
   # The macOS app ships this exact Bun binary
   BUN_VERSION: "1.5.0"
-  NODE_VERSION: "22"
+  NODE_VERSION: "24"
 
 jobs:
   prepare:

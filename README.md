@@ -103,7 +103,7 @@ Agent 直接编辑源码文件时不经过画布预演，由会话权限控制�
 | 依赖 | 用途 | 是否必需 |
 | :-- | :-- | :-: |
 | [Bun](https://bun.sh) 1.3+ | 运行时与包管理 | ✅ |
-| [Node.js](https://nodejs.org) 22.19+ | 构建脚本与渲染引擎 | ✅ |
+| [Node.js](https://nodejs.org) 22.19+（推荐 24 LTS） | 构建脚本与渲染引擎 | ✅ |
 | Chromium 或 Chrome | 预览截图与逐帧渲染 | ✅ |
 | FFmpeg / FFprobe | 编码与媒体分析 | ✅ |
 | Git | 快照与撤销 | ✅ |
