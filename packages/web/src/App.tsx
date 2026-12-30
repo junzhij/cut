@@ -14,6 +14,7 @@ import {
   type StandalonePanelKind,
 } from "./components/workspace/StandalonePanelView";
 import { StudioWorkspace } from "./components/workspace/StudioWorkspace";
+import { isBlockingModalOpen } from "./hooks/useModalFocusTrap";
 import { api } from "./lib/api";
 import {
   getDesktopBridge,
@@ -245,6 +246,9 @@ export function App() {
           ui.toggleLibraryAiOpen();
         } else if (ui.brandKitStudioOpen) {
           ui.toggleBrandAiOpen();
+        } else if (isBlockingModalOpen()) {
+          // Panels behind a dialog must not change unseen
+          return;
         } else if (route.projectId) {
           if (ui.leftSidebarCollapsed) {
             ui.setLeftSidebarCollapsed(false);
@@ -274,6 +278,12 @@ export function App() {
       if (parsed.reveal) {
         setPendingReveal(parsed.reveal);
       }
+      if (!parsed.projectId) {
+        // Browser Back to Home must leave the same clean state as the in-app Home button
+        setPendingInitialPrompt(null);
+        setPendingReveal(null);
+        setStudioHeaderState(null);
+      }
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -297,6 +307,9 @@ export function App() {
     if (ui.libraryStudioOpen) ui.setLibraryStudioOpen(false);
     if (ui.brandKitStudioOpen) ui.setBrandKitStudioOpen(false);
     if (ui.commandPaletteOpen) ui.setCommandPaletteOpen(false);
+    if (ui.skillStudioOpen) ui.setSkillStudioOpen(false);
+    if (ui.settingsOpen) ui.setSettingsOpen(false);
+    if (ui.importModalOpen) ui.setImportModalOpen(false);
     if (initialPrompt) {
       setPendingInitialPrompt({ projectId, prompt: initialPrompt });
     } else {

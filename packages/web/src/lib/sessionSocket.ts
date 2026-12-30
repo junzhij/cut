@@ -7,6 +7,14 @@ export interface SessionSocketCallbacks {
   onMessage: (sessionId: string, msg: SessionServerWsMessage) => void;
 }
 
+const RECONNECT_BASE_MS = 1500;
+const RECONNECT_MAX_MS = 15_000;
+
+/** Exponential backoff so an unreachable server is not hammered with ticket requests. */
+export function reconnectDelayMs(failedAttempts: number): number {
+  return Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.min(Math.max(0, failedAttempts), 6));
+}
+
 /**
  * Isolated per-store WebSocket connection manager so `useAppSessionStore` (global Producer)
  * and `useSessionStore` (active Project Director) run concurrently without singleton conflicts.
@@ -17,11 +25,13 @@ export class SessionSocketConnection {
   private nonce = 0;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
+  private failedAttempts = 0;
 
   constructor(private readonly callbacks: SessionSocketCallbacks) {}
 
   teardown(): void {
     this.nonce += 1;
+    this.failedAttempts = 0;
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -37,6 +47,8 @@ export class SessionSocketConnection {
         // ignore
       }
       this.ws = null;
+      // The closed socket's own `onclose` arrives later and is ignored as stale, so report it here.
+      this.callbacks.onConnectionChange(false);
     }
     this.activeSessionId = null;
   }
@@ -46,6 +58,18 @@ export class SessionSocketConnection {
     this.activeSessionId = sessionId;
     const expectedNonce = ++this.nonce;
     void this.openSocket(sessionId, initialAfterSeq, expectedNonce);
+  }
+
+  private scheduleReconnect(sessionId: string, expectedNonce: number): void {
+    if (this.nonce !== expectedNonce || this.activeSessionId !== sessionId) return;
+    if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+    const delay = reconnectDelayMs(this.failedAttempts);
+    this.failedAttempts += 1;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.nonce !== expectedNonce || this.activeSessionId !== sessionId) return;
+      void this.openSocket(sessionId, this.callbacks.getLastSeq(), expectedNonce);
+    }, delay);
   }
 
   private async openSocket(
@@ -67,6 +91,7 @@ export class SessionSocketConnection {
           ws.close(1000);
           return;
         }
+        this.failedAttempts = 0;
         this.callbacks.onConnectionChange(true);
         if (this.pingTimer !== null) {
           window.clearInterval(this.pingTimer);
@@ -91,31 +116,18 @@ export class SessionSocketConnection {
       };
 
       ws.onclose = () => {
-        if (this.ws === ws) this.ws = null;
+        // A replaced socket closes asynchronously; it must not touch its successor's state.
+        if (this.nonce !== expectedNonce || this.ws !== ws) return;
+        this.ws = null;
         if (this.pingTimer !== null) {
           window.clearInterval(this.pingTimer);
           this.pingTimer = null;
         }
         this.callbacks.onConnectionChange(false);
-
-        if (this.nonce === expectedNonce && this.activeSessionId === sessionId) {
-          this.reconnectTimer = window.setTimeout(() => {
-            if (this.nonce === expectedNonce && this.activeSessionId === sessionId) {
-              const seq = this.callbacks.getLastSeq();
-              void this.openSocket(sessionId, seq, expectedNonce);
-            }
-          }, 1500);
-        }
+        this.scheduleReconnect(sessionId, expectedNonce);
       };
     } catch {
-      if (this.nonce === expectedNonce && this.activeSessionId === sessionId) {
-        this.reconnectTimer = window.setTimeout(() => {
-          if (this.nonce === expectedNonce && this.activeSessionId === sessionId) {
-            const seq = this.callbacks.getLastSeq();
-            void this.openSocket(sessionId, seq, expectedNonce);
-          }
-        }, 2500);
-      }
+      this.scheduleReconnect(sessionId, expectedNonce);
     }
   }
 }

@@ -3,6 +3,7 @@ import {
   useDockLayoutStore,
   useResourceRevealStore,
 } from "@cut/studio";
+import { getLocale, L } from "./i18n";
 import { broadcastResourceRevealWithAck } from "./windowSync";
 import { useProjectStore } from "../stores/projectStore";
 import { useReferencesStore } from "../stores/referencesStore";
@@ -60,7 +61,8 @@ export async function navigateToWorkspaceResource(
     const qs = new URLSearchParams({ reveal: cleanPath });
     if (typeof opts.line === "number") qs.set("line", String(opts.line));
     if (typeof opts.endLine === "number") qs.set("endLine", String(opts.endLine));
-    const url = `${window.location.origin}${window.location.pathname}#project/${encodeURIComponent(opts.projectId)}?${qs.toString()}`;
+    if (typeof opts.col === "number") qs.set("col", String(opts.col));
+    const url = `${window.location.origin}${window.location.pathname}${window.location.search}#project/${encodeURIComponent(opts.projectId)}?${qs.toString()}`;
     window.open(url, `cut-${opts.projectId}-main`, "noopener");
     return { ok: true };
   }
@@ -106,8 +108,16 @@ export async function navigateToWorkspaceResource(
       ok: false,
       missing: true,
       message: parentDir
-        ? `文件已移动或删除，已定位至上级目录：${parentDir}`
-        : `文件已移动或删除：${cleanPath}`,
+        ? L(
+            getLocale(),
+            `文件已移动或删除，已定位至上级目录：${parentDir}`,
+            `File was moved or deleted. Showing its parent folder: ${parentDir}`,
+          )
+        : L(
+            getLocale(),
+            `文件已移动或删除：${cleanPath}`,
+            `File was moved or deleted: ${cleanPath}`,
+          ),
     };
   }
 

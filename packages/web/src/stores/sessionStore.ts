@@ -17,8 +17,9 @@ import type {
   TurnUsage,
 } from "@cut/shared";
 import { create } from "zustand";
-import { api, type CreatePendingEditInput } from "../lib/api";
+import { api, ApiError, type CreatePendingEditInput } from "../lib/api";
 import { getLocale, L, localizePermissionDescription, localizeServerError } from "../lib/i18n";
+import { revertOptimisticPatch } from "../lib/optimisticPatch";
 import { SessionSocketConnection } from "../lib/sessionSocket";
 import { useProjectStore } from "./projectStore";
 
@@ -38,6 +39,20 @@ function clearAllPendingNoteTimers(): void {
   }
   pendingNoteTimers.clear();
 }
+
+/** Save debounced notes right away, before the edits that hold them leave the store. */
+function flushAllPendingNotes(edits: readonly PendingVideoEdit[]): void {
+  const dirtyIds = [...pendingNoteTimers.keys()];
+  clearAllPendingNoteTimers();
+  for (const id of dirtyIds) {
+    const edit = edits.find((e) => e.id === id);
+    if (edit) void api.updatePendingEdit(id, { note: edit.note }).catch(() => {});
+  }
+}
+
+// Identifies the send that owns `sending`, so one left behind by a session switch cannot clear it.
+let sendToken = 0;
+let createSessionInFlight: { projectId: string; promise: Promise<ChatSession | null> } | null = null;
 
 interface SessionState {
   projectId: string | null;
@@ -81,7 +96,8 @@ interface SessionState {
       mentions?: ContextMention[];
       includePendingEdits?: boolean;
     },
-  ) => Promise<void>;
+    /** Resolves to false when the message was not accepted, so callers can keep the text. */
+  ) => Promise<boolean>;
   cancelActiveTurn: () => Promise<void>;
   undoTurn: (turnId: string) => Promise<void>;
   resolvePermission: (requestId: string, decision: PermissionDecision) => Promise<void>;
@@ -107,12 +123,36 @@ export function mergeStreamEvents(
     const lastSeq = existing.length > 0 ? existing[existing.length - 1]!.seq : 0;
     return { events: existing, lastSeq };
   }
+  // Streaming appends one newer event at a time; skip the full re-index and sort for that case.
+  const only = incoming.length === 1 ? incoming[0]! : null;
+  if (only && (existing.length === 0 || only.seq > existing[existing.length - 1]!.seq)) {
+    return { events: [...existing, only], lastSeq: only.seq };
+  }
   const map = new Map<number, AgentStreamEvent>();
   for (const ev of existing) map.set(ev.seq, ev);
   for (const ev of incoming) map.set(ev.seq, ev);
   const merged = Array.from(map.values()).sort((a, b) => a.seq - b.seq);
   const lastSeq = merged.length > 0 ? merged[merged.length - 1]!.seq : 0;
   return { events: merged, lastSeq };
+}
+
+/**
+ * Roll back an optimistic approval whose request failed. A 404 means the request was already settled
+ * elsewhere, so the local copy is dropped and the event log decides what the card shows.
+ */
+export function revertPermissionDecision(
+  current: PermissionRequestPayload[],
+  before: PermissionRequestPayload | undefined,
+  decision: PermissionDecision,
+  err: unknown,
+): PermissionRequestPayload[] {
+  if (!before) return current;
+  if (err instanceof ApiError && err.status === 404) {
+    return current.filter((p) => p.requestId !== before.requestId);
+  }
+  return current.map((p) =>
+    p.requestId === before.requestId && p.status === decision ? before : p,
+  );
 }
 
 function applyStreamEventToState(state: SessionState, event: AgentStreamEvent): Partial<SessionState> {
@@ -368,7 +408,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   openProjectWorkspace: async (projectId: string) => {
+    flushAllPendingNotes(get().pendingEdits);
     teardownSessionSocket();
+    sendToken += 1;
     set({
       projectId,
       sessions: [],
@@ -382,6 +424,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       mcpStatus: null,
       wsConnected: false,
       loadingHistory: true,
+      sending: false,
       error: null,
     });
 
@@ -389,7 +432,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const [sessionsRes, editsRes, mcpRes] = await Promise.all([
         api.listProjectSessions(projectId),
         api.listPendingEdits(projectId).catch(() => ({ edits: [] })),
-        api.getMcpStatus(projectId),
+        // Bridge status is informational and is also pushed over the socket.
+        api.getMcpStatus(projectId).catch(() => null),
       ]);
 
       if (get().projectId !== projectId) return;
@@ -437,8 +481,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   closeProjectWorkspace: () => {
-    clearAllPendingNoteTimers();
+    flushAllPendingNotes(get().pendingEdits);
     teardownSessionSocket();
+    sendToken += 1;
     set({
       projectId: null,
       sessions: [],
@@ -452,11 +497,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       mcpStatus: null,
       wsConnected: false,
       loadingHistory: false,
+      sending: false,
+      error: null,
     });
   },
 
   selectSession: async (sessionId: string) => {
     teardownSessionSocket();
+    sendToken += 1;
     set({
       activeSessionId: sessionId,
       turns: [],
@@ -465,6 +513,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       queue: [],
       pendingPermissions: [],
       loadingHistory: true,
+      sending: false,
       error: null,
     });
 
@@ -501,23 +550,51 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   createNewSession: async () => {
     const projectId = get().projectId;
     if (!projectId) return null;
-    const current = get().sessions.find((s) => s.id === get().activeSessionId);
-    const { session } = await api.createSession(projectId, {
-      title: `Session ${get().sessions.length + 1}`,
-      agentId: current?.agentId,
-      model: current?.model,
-      permissionMode: current?.permissionMode,
-      thinkingEffort: current?.thinkingEffort,
-      activeSkills: current?.activeSkills,
-    });
-    set((s) => ({ sessions: [session, ...s.sessions] }));
-    await get().selectSession(session.id);
-    return session;
+    // A double click must not create two sessions
+    if (createSessionInFlight?.projectId === projectId) return createSessionInFlight.promise;
+
+    const promise = (async (): Promise<ChatSession | null> => {
+      const current = get().sessions.find((s) => s.id === get().activeSessionId);
+      try {
+        const { session } = await api.createSession(projectId, {
+          title: `Session ${get().sessions.length + 1}`,
+          agentId: current?.agentId,
+          model: current?.model,
+          permissionMode: current?.permissionMode,
+          thinkingEffort: current?.thinkingEffort,
+          activeSkills: current?.activeSkills,
+        });
+        if (get().projectId !== projectId) return session;
+        // A projects-change refresh may already have listed the new session
+        set((s) => ({ sessions: [session, ...s.sessions.filter((x) => x.id !== session.id)] }));
+        await get().selectSession(session.id);
+        return session;
+      } catch (err) {
+        if (get().projectId === projectId) {
+          const loc = getLocale();
+          set({
+            error:
+              err instanceof Error
+                ? localizeServerError(err.message, loc)
+                : L(loc, "新建会话失败", "Failed to create session"),
+          });
+        }
+        return null;
+      }
+    })();
+    const entry = { projectId, promise };
+    createSessionInFlight = entry;
+    try {
+      return await promise;
+    } finally {
+      if (createSessionInFlight === entry) createSessionInFlight = null;
+    }
   },
 
   updateActiveSessionConfig: async (patch) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) return;
+    const before = get().sessions.find((s) => s.id === sessionId);
     // Optimistically apply update
     set((s) => ({
       sessions: s.sessions.map((sess) => (sess.id === sessionId ? { ...sess, ...patch } : sess)),
@@ -529,19 +606,28 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }));
     } catch (err) {
       const loc = getLocale();
-      set({
-        error:
-          err instanceof Error
-            ? localizeServerError(err.message, loc)
-            : L(loc, "更新会话配置失败", "Failed to update session settings"),
-      });
+      set((s) => ({
+        sessions: before
+          ? s.sessions.map((sess) =>
+              sess.id === sessionId ? revertOptimisticPatch(sess, before, patch) : sess,
+            )
+          : s.sessions,
+        ...(s.activeSessionId === sessionId
+          ? {
+              error:
+                err instanceof Error
+                  ? localizeServerError(err.message, loc)
+                  : L(loc, "更新会话配置失败", "Failed to update session settings"),
+            }
+          : {}),
+      }));
     }
   },
 
   sendMessage: async (prompt, options) => {
     const sessionId = get().activeSessionId;
     const projectId = get().projectId;
-    if (!sessionId || !projectId) return;
+    if (!sessionId || !projectId || get().sending) return false;
 
     const activeSess = get().sessions.find((s) => s.id === sessionId);
     const pendingEdits = options?.includePendingEdits !== false ? get().pendingEdits : [];
@@ -557,6 +643,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
     const mode = options?.mode ?? (activeSess?.isRunning ? "steer" : "send");
 
+    const token = ++sendToken;
     set({ sending: true, error: null });
     try {
       if (mode === "steer") {
@@ -585,10 +672,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           thinkingEffort: activeSess?.thinkingEffort,
           activeSkills: activeSess?.activeSkills,
         });
-        if (res.queue) {
+        const stillActive = get().activeSessionId === sessionId;
+        if (stillActive && res.queue) {
           set({ queue: res.queue });
         }
-        if (res.turn) {
+        if (stillActive && res.turn) {
           set((s) => ({
             turns: s.turns.some((t) => t.id === res.turn!.id) ? s.turns : [...s.turns, res.turn!],
           }));
@@ -600,23 +688,28 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           pendingEdits: s.pendingEdits.filter((e) => !pendingEditIds.includes(e.id)),
         }));
       }
-      set({ sending: false });
+      if (token === sendToken) set({ sending: false });
+      return true;
     } catch (err) {
       // If send failed after cancelling debounced PATCH timers, persist edited notes so nothing is lost on refresh
       for (const id of cancelledDirtyIds) {
-        const latest = get().pendingEdits.find((e) => e.id === id);
+        const latest =
+          get().pendingEdits.find((e) => e.id === id) ?? pendingEdits.find((e) => e.id === id);
         if (latest) {
           void api.updatePendingEdit(id, { note: latest.note }).catch(() => {});
         }
       }
       const loc = getLocale();
-      set({
-        sending: false,
-        error:
-          err instanceof Error
-            ? localizeServerError(err.message, loc)
-            : L(loc, "发送消息失败", "Failed to send message"),
-      });
+      if (token === sendToken) {
+        set({
+          sending: false,
+          error:
+            err instanceof Error
+              ? localizeServerError(err.message, loc)
+              : L(loc, "发送消息失败", "Failed to send message"),
+        });
+      }
+      return false;
     }
   },
 
@@ -626,6 +719,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await api.cancelSession(sessionId);
     } catch (err) {
+      if (get().activeSessionId !== sessionId) return;
       const loc = getLocale();
       set({
         error:
@@ -641,6 +735,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!sessionId) return;
     try {
       const res = await api.undoTurn(sessionId, turnId);
+      if (get().activeSessionId !== sessionId) return;
       if (res.turns) {
         set({ turns: res.turns });
       } else if (res.rolledBackTurnIds) {
@@ -650,9 +745,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         }));
       } else {
         const hist = await api.getSessionHistory(sessionId, 0);
+        if (get().activeSessionId !== sessionId) return;
         set({ turns: hist.turns });
       }
     } catch (err) {
+      if (get().activeSessionId !== sessionId) return;
       const loc = getLocale();
       set({
         error:
@@ -666,6 +763,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   resolvePermission: async (requestId: string, decision: PermissionDecision) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) return;
+    const before = get().pendingPermissions.find((p) => p.requestId === requestId);
     set((s) => ({
       pendingPermissions: s.pendingPermissions.map((p) =>
         p.requestId === requestId ? { ...p, status: decision, resolvedAt: Date.now() } : p,
@@ -674,13 +772,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await api.resolvePermission(sessionId, requestId, decision);
     } catch (err) {
+      if (get().activeSessionId !== sessionId) return;
       const loc = getLocale();
-      set({
+      set((s) => ({
+        pendingPermissions: revertPermissionDecision(s.pendingPermissions, before, decision, err),
         error:
           err instanceof Error
             ? localizeServerError(err.message, loc)
             : L(loc, "提交权限审批结果失败", "Failed to submit permission decision"),
-      });
+      }));
     }
   },
 
@@ -703,9 +803,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         ...input,
         sessionId: get().activeSessionId,
       });
-      set((s) => ({ pendingEdits: [...s.pendingEdits, edit] }));
+      if (get().projectId === projectId) {
+        set((s) => ({
+          pendingEdits: [...s.pendingEdits.filter((e) => e.id !== edit.id), edit],
+        }));
+      }
       return edit;
     } catch (err) {
+      if (get().projectId !== projectId) return null;
       const loc = getLocale();
       set({
         error:
@@ -747,13 +852,20 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   removePendingEdit: async (editId: string) => {
     cancelPendingNoteTimer(editId);
+    const projectId = get().projectId;
     set((s) => ({
       pendingEdits: s.pendingEdits.filter((e) => e.id !== editId),
     }));
     try {
       await api.deletePendingEdit(editId);
-    } catch {
-      // ignore
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return;
+      // Still stored on the server and would be sent later: show it again instead of hiding it
+      if (projectId && get().projectId === projectId) {
+        await get().loadPendingEdits(projectId);
+        const loc = getLocale();
+        set({ error: L(loc, "移除待发送编辑失败，请重试", "Failed to remove the pending edit; please retry") });
+      }
     }
   },
 
@@ -765,7 +877,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       await api.clearPendingEdits(projectId);
     } catch {
-      // ignore
+      if (get().projectId === projectId) {
+        await get().loadPendingEdits(projectId);
+        const loc = getLocale();
+        set({ error: L(loc, "清空待发送编辑失败，请重试", "Failed to clear pending edits; please retry") });
+      }
     }
   },
 

@@ -17,6 +17,7 @@ import { localizeServerError, useI18n } from "../../lib/i18n";
 import { buildAuthenticatedWsUrl } from "../../lib/ws";
 import { useUiStore, type CutTheme } from "../../stores/uiStore";
 import { ResizeSplitter } from "../workspace/ResizeSplitter";
+import { limitSize, stepSize, type SizeLimits } from "../workspace/resizeUtils";
 
 const DARK_TERMINAL_THEME: ITheme = {
   background: "#141312",
@@ -114,15 +115,12 @@ export function TerminalDrawer({
   const isMinimized = isDocked && terminalMinimized;
 
   // Dynamic small-px bottom height ceiling
-  const effectiveDockedHeight = (() => {
-    if (vp.isTinyHeight) {
-      return Math.max(96, Math.min(terminalHeight, Math.min(148, Math.floor(vp.height * 0.30))));
-    }
-    if (vp.isCompactHeight) {
-      return Math.max(110, Math.min(terminalHeight, Math.min(200, Math.floor(vp.height * 0.36))));
-    }
-    return Math.max(140, Math.min(terminalHeight, Math.floor(vp.height * 0.55)));
-  })();
+  const heightLimits: SizeLimits = vp.isTinyHeight
+    ? { min: 96, max: Math.min(148, Math.floor(vp.height * 0.3)) }
+    : vp.isCompactHeight
+      ? { min: 110, max: Math.min(200, Math.floor(vp.height * 0.36)) }
+      : { min: 140, max: Math.min(520, Math.floor(vp.height * 0.55)) };
+  const effectiveDockedHeight = limitSize(terminalHeight, heightLimits);
 
   const fontSize = vp.isTinyHeight ? 11 : 12;
 
@@ -400,7 +398,11 @@ export function TerminalDrawer({
         <ResizeSplitter
           orientation="horizontal"
           testId="splitter-terminal"
-          onDelta={(dy) => setTerminalHeight(useUiStore.getState().terminalHeight - dy)}
+          onDelta={(dy) => {
+            const step = stepSize(useUiStore.getState().terminalHeight, -dy, heightLimits);
+            if (step.applied !== 0) setTerminalHeight(step.size);
+            return -step.applied;
+          }}
           onReset={() => setTerminalHeight(220)}
           onDragEnd={() => {
             try {

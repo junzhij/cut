@@ -525,8 +525,19 @@ export function LibraryItemGrid({
       </div>
 
       {/* Items Viewport */}
-      <div className="flex-1 overflow-y-auto p-3.5 min-h-0">
-        {loadingItems || uploading ? (
+      <div className="flex-1 overflow-y-auto p-3.5 min-h-0" aria-busy={loadingItems || uploading}>
+        {/* A refresh keeps the current cards: removing them loses the scroll position and clicks */}
+        {uploading && items.length > 0 && (
+          <div
+            role="status"
+            className="mb-2.5 flex items-center gap-2 text-[11.5px]"
+            style={{ color: "var(--cut-text-secondary)" }}
+          >
+            <SpinnerGap size={13} className="animate-spin" />
+            <span>{l("正在上传并解析素材…", "Uploading & probing assets…")}</span>
+          </div>
+        )}
+        {(loadingItems || uploading) && items.length === 0 ? (
           <div className="h-44 flex items-center justify-center gap-2 text-[12px]" style={{ color: "var(--cut-text-secondary)" }}>
             <SpinnerGap size={16} className="animate-spin" />
             <span>{uploading ? l("正在上传并解析素材…", "Uploading & probing assets…") : l("正在检索全局库…", "Loading library…")}</span>

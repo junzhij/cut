@@ -21,6 +21,7 @@ import { broadcastPlayheadSeek } from "../../lib/windowSync";
 import { useSessionStore } from "../../stores/sessionStore";
 import { useUiStore } from "../../stores/uiStore";
 import { ResizeSplitter } from "../workspace/ResizeSplitter";
+import { stepSize } from "../workspace/resizeUtils";
 
 interface PendingEditsTrayProps {
   onSendEdits: () => void;
@@ -143,6 +144,7 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
   const vp = useViewportMetrics();
 
   const trayRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [trayWidth, setTrayWidth] = useState(0);
   const [collapsed, setCollapsed] = useState(() =>
     typeof window !== "undefined" ? window.innerHeight <= 580 : false,
@@ -171,11 +173,8 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
 
   const isNarrowTray = trayWidth > 0 && trayWidth < 286;
   const isCompactSend = trayWidth > 0 && trayWidth < 268;
-  const effectiveMaxHeight = vp.isTinyHeight
-    ? Math.min(pendingTrayHeight, 84)
-    : vp.isCompactHeight
-      ? Math.min(pendingTrayHeight, 120)
-      : pendingTrayHeight;
+  const trayHeightCap = vp.isTinyHeight ? 84 : vp.isCompactHeight ? 120 : 320;
+  const effectiveMaxHeight = Math.min(pendingTrayHeight, trayHeightCap);
 
   const titleText = isNarrowTray
     ? l("待发编辑", "Pending")
@@ -213,7 +212,17 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
         <ResizeSplitter
           orientation="horizontal"
           testId="splitter-pending-tray"
-          onDelta={(dy) => setPendingTrayHeight(useUiStore.getState().pendingTrayHeight - dy)}
+          onDelta={(dy) => {
+            // The list never grows past its content, so neither should the drag
+            const contentHeight = listRef.current?.scrollHeight ?? Number.POSITIVE_INFINITY;
+            const max = Math.min(trayHeightCap, contentHeight);
+            const step = stepSize(useUiStore.getState().pendingTrayHeight, -dy, {
+              min: Math.min(72, max),
+              max,
+            });
+            if (step.applied !== 0) setPendingTrayHeight(step.size);
+            return -step.applied;
+          }}
           onReset={() => setPendingTrayHeight(164)}
           title={l(
             "拖动调整待编辑列表高度 · 双击重置",
@@ -289,6 +298,7 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
 
       {!collapsed && (
         <div
+          ref={listRef}
           className="overflow-y-auto cut-scroll p-1.5 space-y-1.5"
           style={{ maxHeight: `${effectiveMaxHeight}px` }}
         >

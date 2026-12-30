@@ -35,6 +35,7 @@ export function MountFolderDialog({ open, onClose, onMounted }: MountFolderDialo
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
   const userEditedDirRef = useRef(false);
+  const browseSeqRef = useRef(0);
 
   useModalFocusTrap({
     open,
@@ -58,18 +59,21 @@ export function MountFolderDialog({ open, onClose, onMounted }: MountFolderDialo
 
   const loadDir = useCallback(
     async (targetPath?: string, forceInput = false) => {
+      const seq = ++browseSeqRef.current;
+      // Choosing a folder replaces the typed path, but text typed while it loads wins
+      if (forceInput) userEditedDirRef.current = false;
       setLoading(true);
       setError(null);
       try {
         const res = await api.browseFs(targetPath);
+        if (seq !== browseSeqRef.current) return;
         setBrowse(res);
-        if (forceInput || !userEditedDirRef.current) {
-          setDirInput(res.currentPath);
-        }
+        if (!userEditedDirRef.current) setDirInput(res.currentPath);
       } catch (err) {
+        if (seq !== browseSeqRef.current) return;
         setError(localizeServerError(err instanceof Error ? err.message : String(err), locale));
       } finally {
-        setLoading(false);
+        if (seq === browseSeqRef.current) setLoading(false);
       }
     },
     [locale],
@@ -95,7 +99,6 @@ export function MountFolderDialog({ open, onClose, onMounted }: MountFolderDialo
         defaultPath: dirInput.trim() || undefined,
       });
       if (picked) {
-        userEditedDirRef.current = true;
         setDirInput(picked);
         void loadDir(picked, true);
       }

@@ -10,7 +10,11 @@ import { useUiStore } from "../../stores/uiStore";
 
 interface ResizeSplitterProps {
   orientation: "vertical" | "horizontal";
-  onDelta: (deltaPx: number) => void;
+  /**
+   * Apply a drag step. Return how many pixels were really used when the size is limited, so that
+   * dragging back after hitting a limit does not start moving until the pointer reaches the edge.
+   */
+  onDelta: (deltaPx: number) => number | void;
   onReset?: () => void;
   onDragEnd?: () => void;
   title?: string;
@@ -100,9 +104,15 @@ export function ResizeSplitter({
       }
       const dx = ev.clientX - lastX;
       const dy = ev.clientY - lastY;
-      lastX = ev.clientX;
-      lastY = ev.clientY;
-      onDelta(orientation === "vertical" ? dx : dy);
+      const moved = orientation === "vertical" ? dx : dy;
+      const applied = onDelta(moved) ?? moved;
+      if (orientation === "vertical") {
+        lastX += applied;
+        lastY = ev.clientY;
+      } else {
+        lastX = ev.clientX;
+        lastY += applied;
+      }
     };
 
     const onUp = (ev: PointerEvent) => {

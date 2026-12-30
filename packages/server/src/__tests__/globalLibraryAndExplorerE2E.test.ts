@@ -268,6 +268,8 @@ describe("Global Library, Project Resource Explorer, @/@lib, Multi-Ref & Agent F
         "4K 航拍与城市建筑实拍归档",
       );
       await page.click('[data-testid="library-mount-confirm-btn"]');
+      // The live event stream can list the new root before the dialog's own request returns
+      await page.waitForSelector('[data-testid="library-mount-dir-input"]', { hidden: true, timeout: 20_000 });
       await waitForText(page, "外部实拍盘");
 
       // Select All Global Assets and test Chinese hybrid search (folder-description inheritance + mounted item)

@@ -1,6 +1,6 @@
 import type { AuthStatusResponse } from "@cut/shared";
 import { create } from "zustand";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, setUnauthorizedHandler } from "../lib/api";
 import { getDesktopBridge, useDesktopStore } from "../lib/desktopBridge";
 import { getLocale, L, localizeServerError } from "../lib/i18n";
 
@@ -23,10 +23,14 @@ interface AuthState {
   checkAuth: () => Promise<void>;
   login: (token: string) => Promise<boolean>;
   logout: () => Promise<void>;
+  /** A request was refused for lack of a login: confirm it and return to the login screen. */
+  handleUnauthorized: () => Promise<void>;
   clearError: () => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+let recheckingSession = false;
+
+export const useAuthStore = create<AuthState>((set, get) => ({
   status: null,
   initialized: false,
   checking: true,
@@ -122,15 +126,44 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: async () => {
+    let error: string | null = null;
     try {
       await api.logout();
+    } catch {
+      error = L(
+        getLocale(),
+        "退出请求未送达服务器，登录状态可能仍有效",
+        "The sign-out request did not reach the server; this session may still be active",
+      );
+    }
+    set((s) => ({
+      status: s.status ? { ...s.status, authenticated: false } : null,
+      error,
+    }));
+  },
+
+  handleUnauthorized: async () => {
+    if (recheckingSession || !get().status?.authenticated) return;
+    recheckingSession = true;
+    try {
+      const status = await api.getAuthStatus();
+      if (status.authenticated) return;
+      // Let the desktop app sign in again with its saved token before asking the user
+      attemptedAutoAuthOrigins.delete(resolveCurrentOriginKey());
+      await get().checkAuth();
+      if (!get().status?.authenticated && !get().error) {
+        set({
+          error: L(getLocale(), "登录已过期，请重新登录", "Your session has expired. Please sign in again."),
+        });
+      }
+    } catch {
+      // Server unreachable: keep the current screen, the next request checks again
     } finally {
-      set((s) => ({
-        status: s.status ? { ...s.status, authenticated: false } : null,
-        error: null,
-      }));
+      recheckingSession = false;
     }
   },
 
   clearError: () => set({ error: null }),
 }));
+
+setUnauthorizedHandler(() => void useAuthStore.getState().handleUnauthorized());
