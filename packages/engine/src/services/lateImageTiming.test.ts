@@ -32,7 +32,8 @@ describe("describeLateImage", () => {
 
   // fails without the fix: a host the browser loads but Node's URL parser rejects threw out of the late-image wait
   it("describes an image whose URL Node cannot parse as another origin, without throwing", () => {
-    const src = "https://xn--ab-m1t.com/assets/logo.png";
+    // Node 24 started to accept malformed punycode hosts; an out-of-range IPv4 host fails on every version
+    const src = "https://1.2.3.999/assets/logo.png";
     expect(() => new URL(src)).toThrow();
     expect(describeLateImage(src, PAGE, QUEUED)).toMatchObject({
       from: "other-origin",
