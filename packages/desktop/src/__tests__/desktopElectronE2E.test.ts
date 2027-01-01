@@ -448,6 +448,11 @@ describe.skipIf(process.env.CUT_DESKTOP_SKIP_ELECTRON_E2E === "1")(
     expect(rawLocalToken.length).toBeGreaterThanOrEqual(16);
     expect(modalInfo.logsText).not.toContain(rawLocalToken);
 
+    // The same lines are in the log file, which outlives an engine restart
+    const logFile = readFileSync(join(rootTempDir, "electron-user-data", "logs", "cut.log"), "utf8");
+    expect(logFile).toContain("[engine] [cut] Server listening at");
+    expect(logFile).not.toContain(rawLocalToken);
+
     await saveShot(page, "02-workstation-modal-dark.png");
     await page.click('[data-testid="workstation-close-btn"]');
     await page.waitForFunction(

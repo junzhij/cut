@@ -131,12 +131,25 @@ export interface MenuTrayCallbacks {
   connectProfile: (profileId: string) => Promise<unknown>;
   restartLocalEngine: () => Promise<unknown>;
   openDownloadsDir: () => Promise<string>;
+  openLogsDir: () => void;
   quitApp: () => void;
+}
+
+/** Everything of the state that `rebuildMenus` shows. */
+export function menuKey(state: DesktopRuntimeState): string {
+  return JSON.stringify([
+    state.locale,
+    state.connectionStatus,
+    state.activeProfileId,
+    state.activeProfile.name,
+    state.profiles,
+  ]);
 }
 
 export class MenuTrayController {
   private tray: Electron.Tray | null = null;
   private lastState: DesktopRuntimeState | null = null;
+  private lastMenuKey = "";
 
   constructor(private readonly callbacks: MenuTrayCallbacks) {}
 
@@ -151,7 +164,9 @@ export class MenuTrayController {
 
   update(state: DesktopRuntimeState): void {
     this.lastState = state;
-    this.rebuildMenus();
+    // State arrives with every log line and download step; replacing the whole menu bar each time
+    // is slow and closes a menu the user has open, so only do it when the menus would differ.
+    if (menuKey(state) !== this.lastMenuKey) this.rebuildMenus();
   }
 
   destroy(): void {
@@ -195,6 +210,7 @@ export class MenuTrayController {
 
   rebuildMenus(): void {
     const state = this.lastState;
+    this.lastMenuKey = state ? menuKey(state) : "";
     const locale: DesktopLocale = state?.locale ?? "zh-CN";
     const en = locale === "en";
 
@@ -352,6 +368,10 @@ export class MenuTrayController {
             label: en ? "Open Workstation Diagnostics" : "打开工作站诊断信息",
             click: () =>
               this.callbacks.sendNavigationCommand({ action: "open_workstation_center" }),
+          },
+          {
+            label: en ? "Open Logs Folder" : "打开日志文件夹",
+            click: () => this.callbacks.openLogsDir(),
           },
         ],
       });

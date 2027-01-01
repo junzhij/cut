@@ -41,6 +41,8 @@ export interface LocalEngineOptions {
     cwd?: string;
   };
   onStatusChange?: (status: DesktopLocalEngineStatus) => void;
+  /** Every engine log line, with tokens already removed. */
+  onLogLine?: (line: string) => void;
   onUnexpectedExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
   onHealthFailed?: (error: string) => void;
 }
@@ -61,6 +63,8 @@ function findRepoRoot(startDir: string): string {
   return resolve(startDir);
 }
 
+const LOG_STATUS_INTERVAL_MS = 1000;
+
 export class LocalEngineManager {
   readonly cutHomeDir: string;
   readonly historyRoot: string;
@@ -80,6 +84,7 @@ export class LocalEngineManager {
   private loginShellLoaded = false;
   private resolvedBinaries: Record<string, string | null> = {};
   private logTail: string[] = [];
+  private logStatusTimer: ReturnType<typeof setTimeout> | null = null;
   private stdoutBuffer = "";
   private stderrBuffer = "";
   private expectNextLineAuthToken = false;
@@ -140,7 +145,21 @@ export class LocalEngineManager {
   }
 
   private emitStatus(): void {
+    if (this.logStatusTimer) {
+      clearTimeout(this.logStatusTimer);
+      this.logStatusTimer = null;
+    }
     this.options.onStatusChange?.(this.getStatus());
+  }
+
+  /**
+   * New log lines only. A status carries the whole log tail to every window, so a busy engine would
+   * otherwise flood the app; once a second is enough to read along.
+   */
+  private emitLogStatus(): void {
+    if (this.logStatusTimer) return;
+    this.logStatusTimer = setTimeout(() => this.emitStatus(), LOG_STATUS_INTERVAL_MS);
+    this.logStatusTimer.unref?.();
   }
 
   private redactLogLine(rawLine: string): string {
@@ -179,6 +198,7 @@ export class LocalEngineManager {
     if (!trimmed) return;
     const redacted = this.redactLogLine(trimmed);
     this.logTail.push(redacted);
+    this.options.onLogLine?.(redacted);
     if (this.logTail.length > MAX_LOG_LINES) {
       this.logTail.splice(0, this.logTail.length - MAX_LOG_LINES);
     }
@@ -608,11 +628,11 @@ export class LocalEngineManager {
 
       proc.stdout?.on("data", (buf: Buffer) => {
         this.processStreamChunk("stdout", buf.toString("utf8"), checkCompleteLine);
-        this.emitStatus();
+        this.emitLogStatus();
       });
       proc.stderr?.on("data", (buf: Buffer) => {
         this.processStreamChunk("stderr", buf.toString("utf8"), checkCompleteLine);
-        this.emitStatus();
+        this.emitLogStatus();
       });
 
       proc.on("error", (err) => {
