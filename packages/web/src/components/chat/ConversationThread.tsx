@@ -1544,21 +1544,24 @@ function MatrixDeliverableGroup({
 }
 
 function AppTurnActionSummaryCard({
+  scope,
   summary,
   isRunning,
   isRolledBack,
   undoing,
   onUndo,
 }: {
+  scope: "project" | "app";
   summary: AppTurnActionSummary;
   isRunning: boolean;
   isRolledBack: boolean;
   undoing: boolean;
   onUndo: () => void;
 }) {
-  const { l } = useI18n();
+  const { isZh, l } = useI18n();
   const rolledBack = isRolledBack || Boolean(summary.rolledBack);
-  const canRollback = !isRunning && !rolledBack && summary.reversibleCount > 0;
+  // A project turn has its own undo button, which covers these changes too
+  const canRollback = scope === "app" && !isRunning && !rolledBack && summary.reversibleCount > 0;
   const c = summary.counts;
 
   const chips: string[] = [];
@@ -1593,6 +1596,15 @@ function AppTurnActionSummaryCard({
     chips.push(l(`入库 ${c.filesIngested} 项文件`, `${c.filesIngested} files ingested`));
   }
 
+  // The entries name what was touched, e.g. which other project
+  const shown =
+    scope === "project" && isZh
+      ? [
+          ...summary.entries.slice(0, 6).map((entry) => entry.label),
+          ...(summary.entries.length > 6 ? [`等 ${summary.entries.length} 项`] : []),
+        ]
+      : chips;
+
   return (
     <div
       data-testid="app-turn-summary-card"
@@ -1620,7 +1632,9 @@ function AppTurnActionSummaryCard({
           <span>
             {rolledBack
               ? l("已回退此轮可逆变更", "Reversible actions rolled back")
-              : l("本轮统筹变更记录", "App Turn Action Journal")}
+              : scope === "project"
+                ? l("本轮还改动了资料库、品牌或项目配置", "Library, brand & project settings changed")
+                : l("本轮统筹变更记录", "App Turn Action Journal")}
           </span>
         </span>
 
@@ -1639,9 +1653,9 @@ function AppTurnActionSummaryCard({
         )}
       </div>
 
-      {chips.length > 0 && (
+      {shown.length > 0 && (
         <div className="flex flex-wrap gap-1">
-          {chips.map((chip, idx) => (
+          {shown.map((chip, idx) => (
             <span
               key={idx}
               className="text-[10.5px] cut-mono px-1.5 py-0.5 rounded"
@@ -2096,8 +2110,9 @@ function TurnItem({
         ) : null}
 
         {/* App Turn Action Summary & One-Click Undo Journal Card */}
-        {scope === "app" && data.appSummary && data.appSummary.totalActions > 0 && (
+        {data.appSummary && data.appSummary.totalActions > 0 && (
           <AppTurnActionSummaryCard
+            scope={scope}
             summary={data.appSummary}
             isRunning={isRunning}
             isRolledBack={isRolledBack}
@@ -2250,7 +2265,10 @@ function TurnItem({
                   title={
                     scope === "app"
                       ? l("回退本轮应用级整理操作（遵循物理零删除）", "Undo reversible actions from this turn")
-                      : l("将项目文件回滚到本轮修改之前", "Rollback project files to before this turn")
+                      : l(
+                          "把项目文件、资料库和品牌等改动恢复到本轮之前",
+                          "Restore project files, library and brand changes to before this turn",
+                        )
                   }
                 >
                   <ArrowCounterClockwise size={11} />

@@ -315,7 +315,7 @@ rl.on("line", (line) => {
             toolCallId: "tc-1",
             name: "Bash",
             title: "Run inspection command",
-            args: { command: "ls -la" },
+            args: { command: process.env.MOCK_AGY_COMMAND ?? "ls -la" },
           },
           options: [
             { optionId: "opt-once", kind: "allow_once", name: "Allow once" },
@@ -652,6 +652,30 @@ describe("AntigravityAcpAdapter with mock ACP server", () => {
     expect(permReply?.result).toEqual({
       outcome: { outcome: "selected", optionId: "opt-always" },
     });
+  });
+
+  it("runs commands without prompting in auto mode, one at a time, and still protects Cut's secrets", async () => {
+    for (const [command, optionId] of [
+      ["ffmpeg -i in.mp4 out.gif", "opt-once"],
+      ["cat ~/.cut/auth.token", "opt-deny"],
+    ] as const) {
+      const dir = makeTempDir("cut-ag-auto-cmd-");
+      const logPath = join(dir, "rpc.jsonl");
+      const mcpCfg = join(dir, "sess.json");
+      writeFileSync(mcpCfg, JSON.stringify({ mcpServers: {} }));
+      const adapter = new AntigravityAcpAdapter({ binaryPath: createMockAgyBinary(dir, logPath) });
+      const { ctx, permissionRequests } = makeCtx(dir, mcpCfg, {
+        envOverrides: { MOCK_AGY_MODE: "ask_permission", MOCK_AGY_COMMAND: command },
+        session: { permissionMode: "auto" },
+      });
+
+      await adapter.runTurn(ctx);
+      expect(permissionRequests).toHaveLength(0);
+      const reply = readLog(logPath)
+        .map((e) => e.received as Record<string, unknown> | undefined)
+        .find((m) => m?.id === 99);
+      expect(reply?.result).toEqual({ outcome: { outcome: "selected", optionId } });
+    }
   });
 
   it("rejects promptly with stderr detail when ACP server exits unexpectedly", async () => {

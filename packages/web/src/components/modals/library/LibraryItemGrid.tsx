@@ -3,6 +3,7 @@ import {
   CUT_RESOURCES_MIME,
   type CutDraggedResource,
   type LibraryAssetKind,
+  type LibraryImportTarget,
   type LibraryItemRecord,
 } from "@cut/shared";
 import { setGlobalResourceDragging } from "@cut/studio";
@@ -28,8 +29,9 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../../../lib/api";
 import { tryDesktopIngestDroppedFiles } from "../../../lib/desktopBridge";
-import { isImeComposing, useI18n } from "../../../lib/i18n";
+import { isImeComposing, localizeServerError, useI18n } from "../../../lib/i18n";
 import { useLibraryStore } from "../../../stores/libraryStore";
+import { useProjectStore } from "../../../stores/projectStore";
 import { formatFileSize } from "../../home/projectListUtils";
 
 interface LibraryItemGridProps {
@@ -37,6 +39,10 @@ interface LibraryItemGridProps {
   onQuickPick?: (item: LibraryItemRecord) => void;
   pickActionLabel?: string | null;
   onBatchAiOrganize?: (itemIds: string[]) => void;
+  /** The open project, preselected as the batch import target. */
+  activeProjectId?: string | null;
+  importTarget?: LibraryImportTarget;
+  onImportedToProject?: (projectRelativePath: string, target: LibraryImportTarget) => void;
   mobileVisible?: boolean;
   onItemSelectedMobile?: () => void;
 }
@@ -88,10 +94,13 @@ export function LibraryItemGrid({
   onQuickPick,
   pickActionLabel,
   onBatchAiOrganize,
+  activeProjectId = null,
+  importTarget = "asset",
+  onImportedToProject,
   mobileVisible = true,
   onItemSelectedMobile,
 }: LibraryItemGridProps) {
-  const { l } = useI18n();
+  const { l, locale } = useI18n();
   const {
     roots,
     folders,
@@ -126,6 +135,9 @@ export function LibraryItemGrid({
   const [batchFolderId, setBatchFolderId] = useState<string>("__keep__");
   const [batchTagsInput, setBatchTagsInput] = useState("");
   const [batchBusy, setBatchBusy] = useState(false);
+  const projects = useProjectStore((s) => s.projects);
+  const [importProjectId, setImportProjectId] = useState<string>(activeProjectId ?? "");
+  useEffect(() => setImportProjectId(activeProjectId ?? ""), [activeProjectId]);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevQueryRef = useRef<string>(query);
 
@@ -203,6 +215,51 @@ export function LibraryItemGrid({
           `已批量整理 ${res.updatedCount} 项素材${skipSuffix}`,
           `Batch organized ${res.updatedCount} asset(s)${skipSuffix}`,
         ),
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchImport = async () => {
+    const project = projects.find((p) => p.id === importProjectId);
+    if (!project || batchSelectedIds.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const res = await api.importLibraryItemsToProject({
+        itemIds: batchSelectedIds,
+        projectId: project.id,
+        target: importTarget,
+      });
+      if (res.imported.length > 0) {
+        await notifyMutated("item_imported");
+        if (project.id === activeProjectId) {
+          onImportedToProject?.(res.imported[0]!.projectRelativePath, importTarget);
+        }
+      }
+      const firstFailure = res.failed[0];
+      if (!firstFailure) {
+        setBatchMode(false);
+        onToast(
+          l(
+            `已把 ${res.imported.length} 项素材链接到「${project.name}」`,
+            `Linked ${res.imported.length} asset(s) into "${project.name}"`,
+          ),
+        );
+        return;
+      }
+      // Keep only the failed items selected, so a retry doesn't import the others twice
+      const failedIds = new Set(res.failed.map((f) => f.itemId));
+      for (const id of batchSelectedIds) if (!failedIds.has(id)) toggleBatchItem(id);
+      const name = items.find((it) => it.id === firstFailure.itemId)?.title ?? firstFailure.itemId;
+      onToast(
+        l(
+          `已链接 ${res.imported.length} 项，${res.failed.length} 项失败：${name}（${localizeServerError(firstFailure.error, locale)}）`,
+          `Linked ${res.imported.length}, ${res.failed.length} failed: ${name} (${firstFailure.error})`,
+        ),
+        true,
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
@@ -448,6 +505,39 @@ export function LibraryItemGrid({
               >
                 {l("清空", "Clear")}
               </button>
+            )}
+            {projects.length > 0 && (
+              <div className="inline-flex items-center gap-1">
+                <select
+                  data-testid="library-batch-project-select"
+                  aria-label={l("目标项目", "Target project")}
+                  value={importProjectId}
+                  onChange={(e) => setImportProjectId(e.target.value)}
+                  className="cut-input h-7 px-2 text-[11px] max-w-[160px]"
+                >
+                  <option value="">{l("选择目标项目…", "Choose project…")}</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="library-batch-import-btn"
+                  disabled={batchSelectedIds.length === 0 || !importProjectId || batchBusy}
+                  onClick={() => void handleBatchImport()}
+                  className="cut-btn-primary h-7 px-2.5 text-[11px] whitespace-nowrap"
+                  title={l(
+                    "硬链接到项目，不占额外空间；跨磁盘时自动改为复制",
+                    "Hard-links into the project without using disk space; copies when on another disk",
+                  )}
+                >
+                  {importTarget === "reference"
+                    ? l("设为项目参考", "Add as references")
+                    : l("导入项目", "Import to project")}
+                </button>
+              </div>
             )}
             <select
               data-testid="library-batch-folder-select"

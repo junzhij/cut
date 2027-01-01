@@ -11,6 +11,7 @@ import {
 import type {
   AppExecutionContext,
   ConversationHistoryTurn,
+  ProjectLibraryMediaPointer,
   ProjectReferenceSummaryPointer,
 } from "./types.js";
 
@@ -27,6 +28,8 @@ export interface PromptBuildInput {
   boundBrandKit?: { name: string; filePath?: string } | null;
   /** Compact summary of project reference videos (zero injection when empty). */
   projectReferences?: ProjectReferenceSummaryPointer[];
+  /** Files in the project that came from the global library (zero injection when count is 0). */
+  libraryMedia?: ProjectLibraryMediaPointer;
   /** Application-level context when scope === "app". */
   appContext?: AppExecutionContext | null;
   /** Active user UI surface & selection context when scope === "app". */
@@ -517,13 +520,15 @@ export function buildAgentPrompt(input: PromptBuildInput): string {
     );
   const injectBrandPointer = boundBrandKit !== null && !hasExplicitBrandMention;
   const projectRefs = (input.projectReferences ?? []).filter(Boolean);
+  const libraryMedia = input.libraryMedia && input.libraryMedia.count > 0 ? input.libraryMedia : null;
 
   if (
     contextMentions.length > 0 ||
     typeof input.playheadTime === "number" ||
     input.compositionPath ||
     injectBrandPointer ||
-    projectRefs.length > 0
+    projectRefs.length > 0 ||
+    libraryMedia
   ) {
     const block: string[] = ["## Studio Context"];
     if (input.compositionPath) {
@@ -535,12 +540,18 @@ export function buildAgentPrompt(input: PromptBuildInput): string {
     block.push(
       '- Authoring & QA workflow: Edit HTML/CSS architecture and GSAP timelines directly in project source files (`Edit`/`Write`); use `studio_set_text`, `studio_set_style` (`target: "auto" | "rule"`), and `studio_transform` for fast surgical tweaks. Inspect visually and structurally with `studio_contact_sheet` / `studio_frames`, `studio_diagnose`, `studio_layout_snapshot`, `studio_render_preview`, `studio_media_info`, and `studio_audio_markers`; drive review with `studio_playback` and `studio_timeline_markers`; deliver with `studio_export`.',
       '- Footage Inspection & Video Decoder Safety (CRITICAL): NEVER overwrite `index.html` or any composition HTML with a temporary footage review/contact-sheet grid, and NEVER mount more than 4–6 simultaneous `<video>` elements at the same timestamp (dozens of concurrent 4K `<video>` tags exhaust macOS VideoToolbox hardware decoders and cause OOM). To inspect multiple footage clips, ALWAYS use `studio_media_info`, `library_preview` (`mode: "contact_sheet"`), or generate static JPEG contact sheets via `ffmpeg` inside `.cut-cache/` / `.thumbnails/` and read those images directly.',
-      '- Application & Global Library (`cut_app` MCP): Browse/search/audit/organize cross-project assets (`library_list_folders`, `library_search`, `library_preview`, `library_audit`, `library_batch_organize`, `library_ingest_files`, `library_manage_roots`, `library_manage_folder`, `library_update_item`), materialize into or archive from projects (`library_import_to_project`, `library_save_from_project`), manage global brand profiles (`brand_list_kits`, `brand_get_kit`, `brand_upsert_kit`), and inspect or configure projects (`project_list`, `project_get`, `project_manage`, `project_list_resources`, `project_configure`, `project_list_sessions`, `project_dispatch_task`).',
+      '- Application & Global Library (`cut_app` MCP): Browse/search/audit/organize cross-project assets (`library_list_folders`, `library_search`, `library_preview`, `library_audit`, `library_batch_organize`, `library_ingest_files`, `library_manage_roots`, `library_manage_folder`, `library_update_item`), bring into or archive from projects (`library_import_to_project`, several items in one call with `itemIds`; `library_save_from_project`), manage global brand profiles (`brand_list_kits`, `brand_get_kit`, `brand_upsert_kit`), and inspect or configure projects (`project_list`, `project_get`, `project_manage`, `project_list_resources`, `project_configure`, `project_list_sessions`, `project_dispatch_task`).',
     );
     if (injectBrandPointer && boundBrandKit) {
       block.push(
         `- Brand Kit (${boundBrandKit.name}): \`${boundBrandKit.filePath}\` (follow palette, typography, logo, motion pacing & rules in this file)`,
       );
+    }
+    if (libraryMedia) {
+      const where = libraryMedia.indexPath
+        ? `read \`${libraryMedia.indexPath}\` for each file's path, title, description, duration & dimensions (full records with tags & notes: \`.media/manifest.jsonl\`; hidden folder, so search tools skip it), or call \`studio_media_info\``
+        : "call `studio_media_info` for each file's path, title, description, tags & notes";
+      block.push(`- Library files in this project (${libraryMedia.count}): ${where}`);
     }
     if (projectRefs.length > 0) {
       const explicitRefIds = new Set(

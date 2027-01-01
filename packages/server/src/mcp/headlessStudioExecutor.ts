@@ -9,6 +9,7 @@ import {
   applyCssRuleStyleMutation,
   type CssStyleWriteTarget,
 } from "@cut/studio-server";
+import { resolveCompositionSrc } from "@cut/parsers/asset-resolution";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import type { TokenStore } from "../auth/tokenStore.js";
@@ -118,6 +119,23 @@ function parseHandle(handle: string): ParsedHandle | null {
     return { scheme, version: 1, activeCompositionPath, sourceFile, value, index };
   }
   return { scheme, version: 0, value: rest, index };
+}
+
+interface LookElement {
+  handle: string;
+  parentHandle: string | null;
+  label: string;
+  tag: string;
+  depth: number;
+  childCount: number;
+  sourceFile: string;
+  timeline: {
+    start: number;
+    duration: number;
+    track: number;
+    zIndex: number | null;
+    kind: string | null;
+  } | null;
 }
 
 function flattenElements(
@@ -478,17 +496,84 @@ export class HeadlessStudioExecutor {
     const limitRaw = typeof args.limit === "number" ? Math.floor(args.limit) : DEFAULT_LIMIT;
     const limit = Math.max(1, Math.min(MAX_LIMIT, limitRaw));
 
-    return this.withComposition(projectId, "index.html", ({ comp, duration, compPath }) => {
-      const flat = flattenElements(comp.getRootElements());
-      const mapped = flat.map(({ element, parent, depth }) => {
-        const handle = mintV2Handle(projectId, compPath, compPath, element.scopedId);
-        const parentHandle = parent
-          ? mintV2Handle(projectId, compPath, compPath, parent.scopedId)
-          : null;
-        const timeline =
-          element.start !== null || element.duration !== null
+    const { mapped, duration, compPath } = await this.collectLookElements(projectId, "index.html");
+    const filtered = filter
+      ? mapped.filter(
+          (el) =>
+            el.label.toLowerCase().includes(filter) ||
+            el.tag.toLowerCase().includes(filter) ||
+            el.handle.toLowerCase().includes(filter),
+        )
+      : mapped;
+
+    const elements = filtered.slice(0, limit);
+    const allClips = filtered
+      .filter((el) => el.timeline !== null && el.sourceFile === compPath)
+      .map((el) => ({
+        handle: el.handle,
+        label: el.label,
+        tag: el.tag,
+        start: el.timeline!.start,
+        duration: el.timeline!.duration,
+        track: el.timeline!.track,
+        kind: el.timeline!.kind,
+      }));
+    const clips = allClips.slice(0, limit);
+
+    const selection = await this.describeSelection(projectId);
+
+    return {
+      ok: true,
+      projectId,
+      compositionPath: compPath,
+      playhead: this.getPlayhead(projectId),
+      duration,
+      isPlaying: false,
+      selection,
+      sceneStatus: "ready",
+      drillIn: null,
+      elementCount: filtered.length,
+      truncated: filtered.length > limit,
+      elements,
+      clipCount: allClips.length,
+      clipsTruncated: allClips.length > limit,
+      clips,
+    };
+  }
+
+  /**
+   * Lists a composition's elements followed, under each scene host, by the scene file's own elements. Their
+   * times are on the main timeline, so a scene's clip reads the same as it does in the browser.
+   */
+  private async collectLookElements(
+    projectId: string,
+    file: string,
+    host: { handle: string; start: number; depth: number; openFiles: string[] } | null = null,
+  ): Promise<{ mapped: LookElement[]; duration: number; compPath: string }> {
+    return this.withComposition(projectId, file, async ({ comp, projectDir, duration, compPath }) => {
+      const root = realpathSync(projectDir);
+      const mapped: LookElement[] = [];
+      const openFiles = [...(host?.openFiles ?? []), compPath];
+      const offset = host?.start ?? 0;
+      const baseDepth = host ? host.depth + 1 : 0;
+      const mint = (el: HyperFramesElement) =>
+        mintV2Handle(projectId, "index.html", compPath, el.scopedId);
+
+      for (const { element, parent, depth } of flattenElements(comp.getRootElements())) {
+        const handle = mint(element);
+        const timed = element.start !== null || element.duration !== null;
+        const start = offset + (element.start ?? 0);
+        mapped.push({
+          handle,
+          parentHandle: parent ? mint(parent) : (host?.handle ?? null),
+          label: elementLabel(element),
+          tag: element.tag,
+          depth: baseDepth + depth,
+          childCount: element.children.length,
+          sourceFile: compPath,
+          timeline: timed
             ? {
-                start: element.start ?? 0,
+                start,
                 duration: element.duration ?? 0,
                 track: element.trackIndex ?? 0,
                 zIndex:
@@ -497,82 +582,50 @@ export class HeadlessStudioExecutor {
                     : null,
                 kind: element.attributes["data-track-kind"] ?? null,
               }
-            : null;
-        return {
-          handle,
-          parentHandle,
-          label: elementLabel(element),
-          tag: element.tag,
-          depth,
-          childCount: element.children.length,
-          sourceFile: compPath,
-          timeline,
-        };
-      });
+            : null,
+        });
 
-      const filtered = filter
-        ? mapped.filter(
-            (el) =>
-              el.label.toLowerCase().includes(filter) ||
-              el.tag.toLowerCase().includes(filter) ||
-              el.handle.toLowerCase().includes(filter),
-          )
-        : mapped;
-
-      const elements = filtered.slice(0, limit);
-      const allClips = filtered
-        .filter((el) => el.timeline !== null)
-        .map((el) => ({
-          handle: el.handle,
-          label: el.label,
-          tag: el.tag,
-          start: el.timeline!.start,
-          duration: el.timeline!.duration,
-          track: el.timeline!.track,
-          kind: el.timeline!.kind,
-        }));
-      const clips = allClips.slice(0, limit);
-
-      const selectedHandle = this.selectionByProject.get(projectId) ?? null;
-      let selection: Record<string, unknown> | null = null;
-      if (selectedHandle) {
-        const res = this.resolveTargetElement(comp, projectId, selectedHandle);
-        if (res.element) {
-          selection = {
-            handle: selectedHandle,
-            label: elementLabel(res.element),
-            tagName: res.element.tag,
-            sourceFile: compPath,
-            box: approximateBox(res.element),
-            text: res.element.text,
-            can: {
-              editStyles: true,
-              move: true,
-              resize: true,
-              editText: res.element.text !== null,
-              reasonIfDisabled: null,
-            },
-            animationCount: res.element.animationIds.length,
-          };
+        const sceneSrc = element.attributes["data-composition-src"];
+        const sceneFile = sceneSrc ? resolveCompositionSrc(root, sceneSrc) : null;
+        const scenePath = sceneFile ? relative(root, sceneFile).split("\\").join("/") : null;
+        if (scenePath && !openFiles.includes(scenePath)) {
+          const nested = await this.collectLookElements(projectId, scenePath, {
+            handle,
+            start,
+            depth: baseDepth + depth,
+            openFiles,
+          }).catch(() => null); // A broken scene file is studio_diagnose's to report
+          if (nested) mapped.push(...nested.mapped);
         }
       }
+      return { mapped, duration, compPath };
+    });
+  }
 
+  private async describeSelection(projectId: string): Promise<Record<string, unknown> | null> {
+    const handle = this.selectionByProject.get(projectId);
+    if (!handle) return null;
+    const file = parseHandle(handle)?.sourceFile ?? "index.html";
+    const project = this.projectsRepo.getById(projectId);
+    if (!project || !this.resolveSafeCompositionFile(project.dir, file)) return null;
+    return this.withComposition(projectId, file, ({ comp, compPath }) => {
+      const { element } = this.resolveTargetElement(comp, projectId, handle);
+      if (!element) return null;
       return {
-        ok: true,
-        projectId,
-        compositionPath: compPath,
-        playhead: this.getPlayhead(projectId),
-        duration,
-        isPlaying: false,
-        selection,
-        sceneStatus: "ready",
-        drillIn: null,
-        elementCount: filtered.length,
-        truncated: filtered.length > limit,
-        elements,
-        clipCount: allClips.length,
-        clipsTruncated: allClips.length > limit,
-        clips,
+        handle,
+        label: elementLabel(element),
+        tagName: element.tag,
+        sourceFile: compPath,
+        box: approximateBox(element),
+        text: element.text,
+        can: {
+          editStyles: true,
+          move: true,
+          resize: true,
+          editText: element.text !== null,
+          reasonIfDisabled: null,
+        },
+        animationCount: element.animationIds.length,
       };
     });
   }

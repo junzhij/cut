@@ -413,7 +413,7 @@ export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Inspect project media assets & reference videos (read-only)",
     readOnly: true,
     description:
-      "Pure read-only inspection of project video, audio, and image assets plus multi-reference videos (roleTag, notes, syncOffsetSec, cached keyframes, dimensions, aspect ratio, fps, exact duration, proxy status, loudness) and missing composition references.",
+      "Pure read-only inspection of project video, audio, and image assets plus multi-reference videos (roleTag, notes, syncOffsetSec, cached keyframes, dimensions, aspect ratio, fps, exact duration, proxy status, loudness, and the title/description/tags/notes of files imported from the global library) and missing composition references.",
     inputSchema: {
       type: "object",
       properties: {

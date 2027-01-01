@@ -757,19 +757,23 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
       }
 
       if (
-        (ctx.session.permissionMode === "full_access" && scope !== "app") ||
+        (ctx.session.permissionMode !== "ask" && scope !== "app") ||
         isCutAppReadOnlyMcpToolCall(toolCall, toolName, toolArgs) ||
-        (ctx.session.permissionMode === "auto" &&
-          ((scope !== "app" && isCutStudioMcpToolCall(toolCall, toolName, toolArgs)) ||
-            isCutAppMcpToolCall(toolCall, toolName, toolArgs))) ||
-        (ctx.session.permissionMode === "full_access" &&
-          scope === "app" &&
-          isCutAppMcpToolCall(toolCall, toolName, toolArgs))
+        (ctx.session.permissionMode !== "ask" && isCutAppMcpToolCall(toolCall, toolName, toolArgs))
       ) {
         writeRpc({
           jsonrpc: "2.0",
           id: msgId,
-          result: { outcome: pickAcpPermissionOption(options, "allow_session") },
+          result: {
+            outcome: pickAcpPermissionOption(
+              options,
+              // A session-wide answer to any other tool would let later calls skip the boundary check above
+              isCutAppMcpToolCall(toolCall, toolName, toolArgs) ||
+                isCutStudioMcpToolCall(toolCall, toolName, toolArgs)
+                ? "allow_session"
+                : "allow_once",
+            ),
+          },
         });
         return;
       }

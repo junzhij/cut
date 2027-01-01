@@ -331,6 +331,7 @@ export class AppUndoJournalService {
         case "project_configure_references":
         case "project_configure_brand_kit":
         case "project_configure_script":
+        case "project_import_assets":
           counts.projectsConfigured += n;
           break;
         case "project_dispatch_task":
@@ -420,51 +421,11 @@ export class AppUndoJournalService {
     libraryService.notifyExternalRollback("items_batch_organized");
   }
 
-  async undoTurn(
-    sessionId: string,
-    turnId: string,
-  ): Promise<{
-    restoredCount: number;
-    preservedNonReversibleCount: number;
-    rolledBackTurnIds: string[];
-    summary: AppTurnActionSummary;
-    turns: AgentTurn[];
-  }> {
-    return this.withSessionUndoLock(sessionId, () => this.undoTurnLocked(sessionId, turnId));
-  }
-
-  private async undoTurnLocked(
-    sessionId: string,
-    turnId: string,
-  ): Promise<{
-    restoredCount: number;
-    preservedNonReversibleCount: number;
-    rolledBackTurnIds: string[];
-    summary: AppTurnActionSummary;
-    turns: AgentTurn[];
-  }> {
-    const rows = this.deps.db
-      .query<AppTurnJournalRow, [string, string]>(
-        "SELECT * FROM app_turn_journal WHERE turn_id = ? AND session_id = ? ORDER BY seq_order DESC",
-      )
-      .all(turnId, sessionId);
-
-    if (rows.length === 0) {
-      throw new Error("Turn has no recorded application-level actions to undo");
-    }
-
-    const reversibleRows = rows.filter((r) => r.reversible === 1 && r.rolled_back === 0);
-    const preservedNonReversibleCount = rows.filter((r) => r.reversible === 0).length;
-
-    if (reversibleRows.length === 0) {
-      if (rows.some((r) => r.reversible === 1 && r.rolled_back === 1)) {
-        throw new Error("This application turn has already been rolled back");
-      }
-      throw new Error(
-        "Turn only contains non-reversible creation actions (preserved under Zero Physical Delete)",
-      );
-    }
-
+  /** Puts back what the given entries changed (newest first) and marks them rolled back. */
+  private async restoreRows(
+    rows: readonly AppTurnJournalRow[],
+    now: number,
+  ): Promise<{ restoredCount: number; restoredEntityKeys: Set<string> }> {
     const {
       projectsRepo,
       projectService,
@@ -474,10 +435,9 @@ export class AppUndoJournalService {
     } = this.deps;
 
     let restoredCount = 0;
-    const now = Date.now();
     const restoredEntityKeys = new Set<string>();
 
-    for (const row of reversibleRows) {
+    for (const row of rows) {
       const payload = safeParseObject(row.undo_payload_json);
 
       switch (row.action_kind) {
@@ -700,6 +660,92 @@ export class AppUndoJournalService {
         .run(now, row.id);
       restoredCount += 1;
     }
+    return { restoredCount, restoredEntityKeys };
+  }
+
+  /**
+   * Undoes what the given turns of a project session changed outside the project's own files. A change that
+   * can't be put back is reported and doesn't stop the others.
+   */
+  async rewindTurns(
+    sessionId: string,
+    turnIds: readonly string[],
+  ): Promise<{ restoredCount: number; preservedNonReversibleCount: number; failed: string[] }> {
+    return this.withSessionUndoLock(sessionId, async () => {
+      const now = Date.now();
+      let restoredCount = 0;
+      let preservedNonReversibleCount = 0;
+      const failed: string[] = [];
+      for (const turnId of [...turnIds].reverse()) {
+        const rows = this.deps.db
+          .query<AppTurnJournalRow, [string, string]>(
+            "SELECT * FROM app_turn_journal WHERE turn_id = ? AND session_id = ? AND rolled_back = 0 ORDER BY seq_order DESC",
+          )
+          .all(turnId, sessionId);
+        for (const row of rows) {
+          if (row.reversible !== 1) {
+            preservedNonReversibleCount += 1;
+            continue;
+          }
+          try {
+            restoredCount += (await this.restoreRows([row], now)).restoredCount;
+          } catch (err) {
+            failed.push(`${row.label}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+        if (rows.length > 0) this.finalizeTurnSummary(turnId);
+      }
+      return { restoredCount, preservedNonReversibleCount, failed };
+    });
+  }
+
+  async undoTurn(
+    sessionId: string,
+    turnId: string,
+  ): Promise<{
+    restoredCount: number;
+    preservedNonReversibleCount: number;
+    rolledBackTurnIds: string[];
+    summary: AppTurnActionSummary;
+    turns: AgentTurn[];
+  }> {
+    return this.withSessionUndoLock(sessionId, () => this.undoTurnLocked(sessionId, turnId));
+  }
+
+  private async undoTurnLocked(
+    sessionId: string,
+    turnId: string,
+  ): Promise<{
+    restoredCount: number;
+    preservedNonReversibleCount: number;
+    rolledBackTurnIds: string[];
+    summary: AppTurnActionSummary;
+    turns: AgentTurn[];
+  }> {
+    const rows = this.deps.db
+      .query<AppTurnJournalRow, [string, string]>(
+        "SELECT * FROM app_turn_journal WHERE turn_id = ? AND session_id = ? ORDER BY seq_order DESC",
+      )
+      .all(turnId, sessionId);
+
+    if (rows.length === 0) {
+      throw new Error("Turn has no recorded application-level actions to undo");
+    }
+
+    const reversibleRows = rows.filter((r) => r.reversible === 1 && r.rolled_back === 0);
+    const preservedNonReversibleCount = rows.filter((r) => r.reversible === 0).length;
+
+    if (reversibleRows.length === 0) {
+      if (rows.some((r) => r.reversible === 1 && r.rolled_back === 1)) {
+        throw new Error("This application turn has already been rolled back");
+      }
+      throw new Error(
+        "Turn only contains non-reversible creation actions (preserved under Zero Physical Delete)",
+      );
+    }
+
+    const now = Date.now();
+    const { restoredCount, restoredEntityKeys } = await this.restoreRows(reversibleRows, now);
 
     // Rebase/supersede overlapping entity snapshots in any later turns of the same session
     // so out-of-order Undo (e.g. Undo Turn 1 before Turn 2) never leaves stale snapshots in Turn 2

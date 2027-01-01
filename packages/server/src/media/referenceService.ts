@@ -1,6 +1,7 @@
 import { findFfBinary } from "@cut/parsers/ff-binaries";
 import type {
   LibraryAppliedImportMode,
+  LibraryImportMode,
   ProjectReferenceRecord,
   ProjectReferencesResponse,
   ProjectReferenceSource,
@@ -12,6 +13,7 @@ import {
   constants as fsConstants,
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -900,6 +902,31 @@ export async function linkProjectAssetsAsReferences(
   };
 }
 
+function materializeReference(
+  srcAbs: string,
+  destAbs: string,
+  requested: LibraryImportMode,
+): LibraryAppliedImportMode {
+  if (requested === "hardlink") {
+    try {
+      linkSync(srcAbs, destAbs);
+      return "hardlink";
+    } catch {
+      // Another disk or a filesystem without hard links: fall back to a clone or copy
+    }
+  }
+  if (requested !== "copy") {
+    try {
+      copyFileSync(srcAbs, destAbs, fsConstants.COPYFILE_FICLONE_FORCE);
+      return "reflink";
+    } catch {
+      // No clone support here
+    }
+  }
+  copyFileSync(srcAbs, destAbs);
+  return "copy";
+}
+
 export async function importLibraryFileAsReference(opts: {
   projectId: string;
   projectDir: string;
@@ -908,6 +935,7 @@ export async function importLibraryFileAsReference(opts: {
   roleTag?: string;
   notes?: string;
   libraryItemId: string;
+  importMode?: LibraryImportMode;
 }): Promise<{
   referenceId: string;
   relativePath: string;
@@ -931,14 +959,7 @@ export async function importLibraryFileAsReference(opts: {
   const targetDir = ensureDirWithProjectFallback(dirs.primary, dirs.fallback);
   const destAbs = join(targetDir.dir, destName);
 
-  let importMode: LibraryAppliedImportMode = "copy";
-  try {
-    copyFileSync(opts.sourceAbsPath, destAbs, fsConstants.COPYFILE_FICLONE_FORCE);
-    importMode = "reflink";
-  } catch {
-    copyFileSync(opts.sourceAbsPath, destAbs);
-    importMode = "copy";
-  }
+  const importMode = materializeReference(opts.sourceAbsPath, destAbs, opts.importMode ?? "smart");
 
   const relPath =
     targetDir.location === "project"

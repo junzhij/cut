@@ -565,6 +565,7 @@ export class AgentOrchestrator {
                 compositionPath: input.compositionPath ?? projectCtx?.compositionPath,
                 boundBrandKit: projectCtx?.boundBrandKit ?? null,
                 projectReferences: projectCtx?.projectReferences,
+                libraryMedia: projectCtx?.libraryMedia,
                 conversationHistory,
               });
 
@@ -714,7 +715,7 @@ export class AgentOrchestrator {
           }
         }
 
-        if (scope === "app" && this.options.onAppTurnSettled) {
+        if (this.options.onAppTurnSettled) {
           appSummary = await this.options.onAppTurnSettled({
             sessionId: session.id,
             turnId,
@@ -778,7 +779,7 @@ export class AgentOrchestrator {
           }
         }
 
-        if (scope === "app" && this.options.onAppTurnSettled) {
+        if (this.options.onAppTurnSettled) {
           try {
             appSummary = await this.options.onAppTurnSettled({
               sessionId: session.id,

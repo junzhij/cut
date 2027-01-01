@@ -148,6 +148,22 @@ export interface LibraryImportResult {
   item: LibraryItemRecord;
 }
 
+export interface LibraryBatchImportResult {
+  /** True when at least one item was imported. */
+  ok: boolean;
+  projectId: string;
+  target: LibraryImportTarget;
+  imported: Array<{
+    itemId: string;
+    title: string;
+    kind: LibraryAssetKind;
+    projectRelativePath: string;
+    importMode: LibraryAppliedImportMode;
+    referenceId?: string;
+  }>;
+  failed: Array<{ itemId: string; error: string }>;
+}
+
 export interface LibraryRescanResult {
   rootId: string;
   added: number;

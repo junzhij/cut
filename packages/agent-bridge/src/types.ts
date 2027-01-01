@@ -174,6 +174,12 @@ export interface ProjectReferenceSummaryPointer {
   keyframeCount: number;
 }
 
+export interface ProjectLibraryMediaPointer {
+  count: number;
+  /** Project-relative inventory listing each file, or null when it couldn't be written. */
+  indexPath: string | null;
+}
+
 export interface ProjectExecutionContext {
   projectDir: string;
   playhead?: number;
@@ -182,6 +188,8 @@ export interface ProjectExecutionContext {
   boundBrandKit?: ProjectBrandKitPointer | null;
   /** Compact summary of project reference videos (zero injection when empty). */
   projectReferences?: ProjectReferenceSummaryPointer[];
+  /** Files in the project that came from the global library (zero injection when count is 0). */
+  libraryMedia?: ProjectLibraryMediaPointer;
 }
 
 export interface AppProjectOverviewItem {

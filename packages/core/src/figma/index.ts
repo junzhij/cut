@@ -35,7 +35,8 @@ export {
   nextId,
 } from "./manifest";
 export { regenerateIndex } from "./mediaIndex";
-export { ownProjectDir } from "./projectFiles";
+export { appendWithoutFollowing, ownProjectDir } from "./projectFiles";
+export { readJsonlValues } from "./jsonl";
 export { buildAssetSnippet } from "./assetSnippet";
 export { sanitizeSvg } from "./sanitizeSvg";
 export {

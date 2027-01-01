@@ -186,16 +186,23 @@ export const LIBRARY_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
   },
   {
     name: "library_import_to_project",
-    title: "Import global library asset into a project",
+    title: "Import global library assets into a project",
     readOnly: false,
     description:
-      "Materialize a global library item into the current Cut project (either into assets/ using smart CoW reflink/copy, or directly into the project's multi-reference video list) and record provenance. Returns the project-relative path and stream URL.",
+      "Bring global library items into a Cut project: into assets/ (default) or the reference video list. Pass `itemIds` to import up to 100 items in one call instead of calling once per item; a batch hard-links files (no disk space used) and reports failures per item. Returns project-relative paths to use in HTML, and lists the files in .media/index.md.",
     inputSchema: {
       type: "object",
       properties: {
         itemId: {
           type: "string",
-          description: "Global library item ID to import.",
+          description: "One library item ID. Use `itemIds` for more than one.",
+        },
+        itemIds: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          maxItems: 100,
+          description: "Library item IDs to import in one call (from library_search). Don't combine with itemId.",
         },
         projectId: {
           type: "string",
@@ -214,12 +221,13 @@ export const LIBRARY_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         filename: {
           type: "string",
           maxLength: 160,
-          description: "Optional target filename override.",
+          description: "Optional target filename override (single itemId only).",
         },
         importMode: {
           type: "string",
           enum: ["smart", "copy", "hardlink"],
-          description: "Materialization mode (default 'smart': CoW reflink first, safe copy for SVG/cross-device).",
+          description:
+            "'hardlink' (default with itemIds): same file as the library, so never overwrite it in place. 'smart' (default with itemId): space-saving clone, else copy. 'copy': independent file. SVGs are always copied; another disk falls back to copy.",
         },
         roleTag: {
           type: "string",
@@ -232,7 +240,6 @@ export const LIBRARY_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
           description: "Optional notes when target='reference'.",
         },
       },
-      required: ["itemId"],
       additionalProperties: false,
     },
   },

@@ -1,4 +1,6 @@
 import {
+  checkToolArgs,
+  LIBRARY_TOOL_DEFINITIONS,
   isKnownLibraryTool,
   type LibraryAssetKind,
   type LibraryImportMode,
@@ -41,6 +43,8 @@ function asOptionalBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
+const LIBRARY_DEFINITION_BY_NAME = new Map(LIBRARY_TOOL_DEFINITIONS.map((d) => [d.name, d]));
+
 export class LibraryMcpHandlers {
   constructor(private readonly libraryService: GlobalLibraryService) {}
 
@@ -57,8 +61,11 @@ export class LibraryMcpHandlers {
       };
     }
 
+    const checked = checkToolArgs(LIBRARY_DEFINITION_BY_NAME.get(toolName)!, args);
+    if (!checked.ok) return { ok: false, code: "INVALID_ARGS", error: checked.error };
+
     try {
-      return await this.dispatch(toolName, args, ctx);
+      return await this.dispatch(toolName, checked.args, ctx);
     } catch (err) {
       if (err instanceof LibraryServiceError) {
         return {
@@ -248,8 +255,13 @@ export class LibraryMcpHandlers {
 
       case "library_import_to_project": {
         const itemId = asOptionalString(args.itemId);
-        if (!itemId) {
-          return { ok: false, code: "INVALID_ARGS", error: "itemId is required" };
+        const itemIds = asOptionalStringArray(args.itemIds);
+        if (Boolean(itemId) === Boolean(itemIds?.length)) {
+          return {
+            ok: false,
+            code: "INVALID_ARGS",
+            error: "Pass either itemId (one item) or itemIds (up to 100 items in one call)",
+          };
         }
         const projectId = asOptionalString(args.projectId) ?? (ctx.projectId || undefined);
         if (!projectId) {
@@ -259,6 +271,20 @@ export class LibraryMcpHandlers {
             error:
               "projectId is required when calling library_import_to_project outside an active Cut project session",
           };
+        }
+        if (!itemId) {
+          if (asOptionalString(args.filename)) {
+            return { ok: false, code: "INVALID_ARGS", error: "filename works only with a single itemId" };
+          }
+          return this.libraryService.importManyToProject({
+            itemIds: itemIds ?? [],
+            projectId,
+            target: asOptionalString(args.target) as LibraryImportTarget | undefined,
+            destSubdir: asOptionalString(args.destSubdir),
+            importMode: asOptionalString(args.importMode) as LibraryImportMode | undefined,
+            roleTag: asOptionalString(args.roleTag),
+            notes: asOptionalString(args.notes),
+          });
         }
         const result = await this.libraryService.importToProject({
           itemId,

@@ -484,6 +484,31 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): Hono {
     }
   });
 
+  app.post("/api/cut/library/import-batch", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      itemIds?: unknown;
+      projectId?: string;
+      target?: LibraryImportTarget;
+      destSubdir?: string;
+      importMode?: LibraryImportMode;
+    } | null;
+    if (!body?.projectId || !Array.isArray(body.itemIds)) {
+      return c.json({ error: "projectId and itemIds are required" }, 400);
+    }
+    try {
+      const result = await libraryService.importManyToProject({
+        itemIds: body.itemIds.filter((id): id is string => typeof id === "string"),
+        projectId: body.projectId,
+        target: body.target,
+        destSubdir: body.destSubdir,
+        importMode: body.importMode,
+      });
+      return c.json(result, 200);
+    } catch (err) {
+      return handleLibraryError(c as never, err);
+    }
+  });
+
   app.post("/api/cut/library/save-from-project", async (c) => {
     const body = (await c.req.json().catch(() => null)) as {
       projectId?: string;

@@ -23,6 +23,8 @@ export type StudioMcpClientWsMessage =
       tools: string[];
       toolDefinitions?: StudioMcpToolDefinition[];
       compositionPath?: string | null;
+      /** Whether the user confirms each change; the server remembers it for when Studio is closed. */
+      rehearsalMode?: ToolRehearsalMode;
     }
   | {
       type: "tool_rehearsing";

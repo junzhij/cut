@@ -15,11 +15,30 @@ import {
   MCP_LIBRARY_SERVER_INFO,
   parseMcpScope,
 } from "@cut/mcp-studio";
-import { LIBRARY_TOOL_NAMES, STUDIO_TOOL_NAMES } from "@cut/shared";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  APP_TOOL_NAMES,
+  LIBRARY_TOOL_NAMES,
+  STUDIO_TOOL_NAMES,
+  type LibraryBatchImportResult,
+} from "@cut/shared";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCutApp, type CutAppHandle } from "../app.js";
+import { syncLibraryMediaManifest } from "../media/index.js";
+import { syncAgentGuide } from "../projects/agentGuide.js";
 import { mountMilestone2Routes } from "../routes/milestone2.js";
 
 const AUTH_TOKEN = "test-global-library-token-123456";
@@ -257,6 +276,220 @@ describe("Global Library Storage, Hybrid FTS5 Search & Standalone cut_library MC
     expect(saveRes.status).toBe(201);
     const savedJson = (await saveRes.json()) as { item: { id: string; title: string } };
     expect(savedJson.item.title).toBe("项目徽章");
+  });
+
+  test("lists imported library files in the media inventory agents read", async () => {
+    const { libraryRepo, globalLibraryService } = cutApp.context;
+    const form = new FormData();
+    form.append("description", "清晨海边的金色天空");
+    form.append("tags", JSON.stringify(["日出", "片头"]));
+    form.append("files", new File([new Uint8Array(createTestPngBuffer())], "sunrise.png", { type: "image/png" }));
+    const uploadRes = await fetch(`${baseUrl}/api/cut/library/items/upload`, {
+      method: "POST",
+      headers: authHeaders,
+      body: form,
+    });
+    const item = ((await uploadRes.json()) as { items: Array<{ id: string; title: string }> }).items[0]!;
+    const projRes = await fetch(`${baseUrl}/api/cut/projects`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Inventory Project", mode: "blank" }),
+    });
+    const { project } = (await projRes.json()) as { project: { id: string; dir: string } };
+    const manifest = join(project.dir, ".media", "manifest.jsonl");
+    const index = join(project.dir, ".media", "index.md");
+    const rows = () =>
+      readFileSync(manifest, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const sync = () => syncLibraryMediaManifest(libraryRepo, project.id, project.dir);
+
+    // A project without library files gets no inventory
+    expect(sync()).toEqual({ count: 0, inventoryReady: false });
+    expect(existsSync(join(project.dir, ".media"))).toBe(false);
+
+    await globalLibraryService.importToProject({ itemId: item.id, projectId: project.id });
+    expect(rows()).toEqual([
+      expect.objectContaining({
+        id: item.id,
+        type: "image",
+        path: "assets/sunrise.png",
+        source: "library",
+        description: `${item.title}: 清晨海边的金色天空`,
+        tags: ["日出", "片头"],
+        provenance: expect.objectContaining({ provider: "cut.library", libraryItemId: item.id }),
+      }),
+    ]);
+    expect(readFileSync(index, "utf8")).toContain("清晨海边的金色天空");
+
+    // The Studio tool returns the same library metadata
+    const info = (await createHttpToolInvoker({
+      CUT_MCP_SERVER_URL: baseUrl,
+      CUT_MCP_PROJECT_ID: project.id,
+      CUT_MCP_SECRET: INTERNAL_SECRET,
+    })("studio_media_info", { path: "assets/sunrise.png" })) as unknown;
+    expect(JSON.stringify(info)).toContain("清晨海边的金色天空");
+
+    // Files imported before Cut kept the inventory are added on the next sync, and repeats change nothing
+    rmSync(join(project.dir, ".media"), { recursive: true });
+    expect(sync()).toEqual({ count: 1, inventoryReady: true });
+    sync();
+    expect(rows()).toHaveLength(1);
+
+    // Edited metadata adds a newer row; the index shows only the current one
+    globalLibraryService.updateItem(item.id, { description: "改成黄昏" });
+    sync();
+    expect(rows()).toHaveLength(2);
+    expect(readFileSync(index, "utf8")).toContain("改成黄昏");
+    expect(readFileSync(index, "utf8")).not.toContain("清晨海边的金色天空");
+
+    // A path another writer recorded later is theirs
+    appendFileSync(
+      manifest,
+      JSON.stringify({ id: "image_001", type: "image", path: "assets/sunrise.png", source: "generated", description: "new" }) + "\n",
+    );
+    sync();
+    expect(rows()).toHaveLength(3);
+
+    // A planted link never carries the write out of the project, and importing still works
+    const outside = join(rootTmp, "outside-media");
+    mkdirSync(outside);
+    rmSync(join(project.dir, ".media"), { recursive: true });
+    symlinkSync(outside, join(project.dir, ".media"));
+    const second = await globalLibraryService.importToProject({ itemId: item.id, projectId: project.id });
+    expect(existsSync(join(project.dir, second.projectRelativePath))).toBe(true);
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  test("links many library items into a project in one call", async () => {
+    const form = new FormData();
+    const png = () => new Uint8Array(createTestPngBuffer());
+    form.append("files", new File([png()], "batch-a.png", { type: "image/png" }));
+    form.append("files", new File([png()], "batch-b.png", { type: "image/png" }));
+    form.append("files", new File(["<svg xmlns='http://www.w3.org/2000/svg'/>"], "batch-c.svg", { type: "image/svg+xml" }));
+    const uploadRes = await fetch(`${baseUrl}/api/cut/library/items/upload`, { method: "POST", headers: authHeaders, body: form });
+    const items = ((await uploadRes.json()) as { items: Array<{ id: string; relativePath: string }> }).items;
+    const projRes = await fetch(`${baseUrl}/api/cut/projects`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Batch Project", mode: "blank" }),
+    });
+    const { project } = (await projRes.json()) as { project: { id: string; dir: string } };
+    const { globalLibraryService } = cutApp.context;
+    const libraryFile = (i: number) => join(globalLibraryService.managedFilesDir, items[i]!.relativePath);
+
+    const importBatch = async (body: unknown) => {
+      const res = await fetch(`${baseUrl}/api/cut/library/import-batch`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as LibraryBatchImportResult };
+    };
+    const { status, body } = await importBatch({
+      projectId: project.id,
+      itemIds: [items[0]!.id, "lib-does-not-exist", items[1]!.id, items[2]!.id, items[0]!.id],
+    });
+    expect(status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.imported.map((i) => [i.projectRelativePath, i.importMode])).toEqual([
+      ["assets/batch-a.png", "hardlink"],
+      ["assets/batch-b.png", "hardlink"],
+      ["assets/batch-c.svg", "copy"],
+    ]);
+    expect(body.failed.map((f) => f.itemId)).toEqual(["lib-does-not-exist"]);
+
+    const projectFile = join(project.dir, "assets/batch-a.png");
+    expect(statSync(projectFile).ino).toBe(statSync(libraryFile(0)).ino);
+    expect(readFileSync(join(project.dir, ".media/index.md"), "utf8")).toContain("3 assets");
+
+    expect((await importBatch({ projectId: project.id, itemIds: [] })).status).toBe(400);
+    expect((await importBatch({ projectId: "missing", itemIds: [items[0]!.id] })).status).toBe(404);
+    const tooMany = Array.from({ length: 101 }, (_, i) => `lib-${i}`);
+    expect((await importBatch({ projectId: project.id, itemIds: tooMany })).status).toBe(400);
+
+    // Agents get the same batch through the MCP tool
+    const invoke = createHttpToolInvoker(
+      { CUT_MCP_SERVER_URL: baseUrl, CUT_MCP_PROJECT_ID: project.id, CUT_MCP_SECRET: INTERNAL_SECRET },
+      "library",
+    );
+    const viaMcp = (await invoke("library_import_to_project", {
+      itemIds: [items[1]!.id, items[2]!.id],
+      destSubdir: "broll",
+    })) as unknown;
+    expect(JSON.stringify(viaMcp)).toContain("assets/broll/batch-b.png");
+    expect(existsSync(join(project.dir, "assets/broll/batch-c.svg"))).toBe(true);
+    const both = (await invoke("library_import_to_project", { itemId: items[1]!.id, itemIds: [items[2]!.id] })) as unknown;
+    expect(JSON.stringify(both)).toContain("either itemId");
+  });
+
+  test("media info says when it lists only part of the project", async () => {
+    const res = await fetch(`${baseUrl}/api/cut/projects`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Many Assets", mode: "blank" }),
+    });
+    const { project } = (await res.json()) as { project: { id: string; dir: string } };
+    mkdirSync(join(project.dir, "assets"), { recursive: true });
+    for (let i = 0; i < 70; i++) writeFileSync(join(project.dir, `assets/n${i}.png`), createTestPngBuffer());
+    const invoke = createHttpToolInvoker(
+      { CUT_MCP_SERVER_URL: baseUrl, CUT_MCP_PROJECT_ID: project.id, CUT_MCP_SECRET: INTERNAL_SECRET },
+      "studio",
+    );
+    const { result } = (await invoke("studio_media_info", {})) as {
+      result: { assetCount: number; assets: unknown[]; truncated?: boolean };
+    };
+    expect(result.assetCount).toBe(70);
+    expect(result.assets).toHaveLength(64);
+    expect(result.truncated).toBe(true);
+  });
+
+  test("links a batch of videos as references", async () => {
+    const source = join(rootTmp, "ref-src.mp4");
+    if (!createSyntheticMp4(source)) return;
+    const { globalLibraryService } = cutApp.context;
+    const { items } = await globalLibraryService.ingestLocalFiles({ files: [{ path: source }] });
+    const result = await globalLibraryService.importManyToProject({
+      itemIds: [items[0]!.id],
+      projectId,
+      target: "reference",
+    });
+    expect(result.imported[0]).toMatchObject({ importMode: "hardlink", referenceId: expect.any(String) });
+  });
+
+  test("updates the agent guide Cut wrote, never one the user changed", () => {
+    const dir = mkdtempSync(join(rootTmp, "guide-"));
+    syncAgentGuide(dir);
+    expect(readdirSync(dir)).toEqual([]);
+
+    syncAgentGuide(dir, { create: true });
+    const agents = join(dir, "AGENTS.md");
+    const claude = join(dir, "CLAUDE.md");
+    const guide = readFileSync(agents, "utf8");
+    expect(readFileSync(claude, "utf8")).toBe(guide);
+    // Every tool named in the guide exists
+    const known = new Set<string>([...STUDIO_TOOL_NAMES, ...APP_TOOL_NAMES]);
+    const named = [...guide.matchAll(/`((?:studio|library|brand|project)_[a-z_]+)/g)].map((m) => m[1]!);
+    expect(named.length).toBeGreaterThan(30);
+    expect(named.filter((name) => !known.has(name))).toEqual([]);
+
+    const older = "# Older guide\n";
+    writeFileSync(agents, `<!-- cut-agent-guide ${new Bun.CryptoHasher("sha256").update(older).digest("hex")} -->\n${older}`);
+    const edited = guide + "\nAlways use blue.\n";
+    writeFileSync(claude, edited);
+    syncAgentGuide(dir, { create: true });
+    expect(readFileSync(agents, "utf8")).toBe(guide);
+    expect(readFileSync(claude, "utf8")).toBe(edited);
+  });
+
+  test("points the agent at the inventory only when the project has library files", () => {
+    const withFiles = buildAgentPrompt({ prompt: "p", libraryMedia: { count: 2, indexPath: ".media/index.md" } });
+    expect(withFiles).toContain("Library files in this project (2): read `.media/index.md`");
+    const readOnly = buildAgentPrompt({ prompt: "p", libraryMedia: { count: 2, indexPath: null } });
+    expect(readOnly).toContain("call `studio_media_info`");
+    expect(readOnly).not.toContain(".media/index.md");
+    expect(buildAgentPrompt({ prompt: "p", libraryMedia: { count: 0, indexPath: null } })).not.toContain("Library files");
   });
 
   test("mounts external directory read-only, filters secrets, heals renames via inode, and unmounts without touching disk", async () => {

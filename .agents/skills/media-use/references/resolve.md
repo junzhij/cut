@@ -142,7 +142,7 @@ npx hyperframes media-use resolve --adopt --project .
 
 ## Reading the inventory
 
-After resolve or adopt, read `.media/index.md` for the full inventory:
+After resolve or adopt, read `.media/index.md` for the full inventory. In Cut, files imported from the Global Library are listed there too (`source: "library"` in `.media/manifest.jsonl`, with their tags and notes), so no `--adopt` is needed for them:
 
 ```
 # .media · 4 assets

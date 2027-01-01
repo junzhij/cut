@@ -101,7 +101,7 @@ export function AgentControlsBar({
       fullLabel: l("自动放行", "Auto"),
       desc: isAppScope
         ? l("cut_app 资产治理与建项自动放行（物理零删除）", "cut_app curation & project setup auto-approved")
-        : l("项目编辑与 Studio MCP 自动放行", "Project edits & studio MCP auto-approved"),
+        : l("编辑、命令和 Cut 工具都直接执行，不弹窗", "Edits, commands & Cut tools run without asking"),
     },
     {
       id: "ask",
