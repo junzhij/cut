@@ -395,7 +395,7 @@ bun run dev:web
 | 触发方式 | 结果 |
 | :-- | :-- |
 | 修改 `packages/desktop/package.json` 的 `version` 并合入 `main` | 自动发布正式版 |
-| 推送与版本号一致的标签，例如 `desktop-v0.3.0` | 发布该标签对应的版本 |
+| 推送与版本号一致的标签，例如 `desktop-v0.3.1` | 发布该标签对应的版本 |
 | 在 Actions 页面手动运行并勾选 `publish` | `main` 发布正式版，其他分支发布 beta 预发布版 |
 | Pull Request | 只构建和测试，不发布 |
 
