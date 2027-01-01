@@ -779,11 +779,12 @@ async function transcribeWithOpenAi(
     const needsExtract = VIDEO_EXTS.has(ext) || statSync(assetPath).size > 24 * 1024 * 1024;
     if (needsExtract && ffmpeg) {
       tempFile = join(tmpdir(), `cut-asr-${Date.now()}.mp3`);
-      const conv = Bun.spawnSync(
+      // Not spawnSync: a long video would stop the whole server until ffmpeg finished
+      const conv = Bun.spawn(
         [ffmpeg, "-y", "-i", assetPath, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", tempFile],
-        { stdout: "pipe", stderr: "pipe" },
+        { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
       );
-      if (conv.exitCode === 0 && existsSync(tempFile)) {
+      if ((await conv.exited) === 0 && existsSync(tempFile)) {
         uploadPath = tempFile;
       }
     }
