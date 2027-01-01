@@ -1,6 +1,7 @@
 {
   "name": "@cut/player",
   "version": "0.10.79",
+  "license": "Apache-2.0",
   "description": "Embeddable web component for HyperFrames compositions",
   "repository": {
     "type": "git",

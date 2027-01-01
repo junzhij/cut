@@ -1,6 +1,7 @@
 {
   "name": "@cut/producer",
   "version": "0.10.79",
+  "license": "Apache-2.0",
   "description": "HTML-to-video rendering engine using Chrome's BeginFrame API",
   "repository": {
     "type": "git",

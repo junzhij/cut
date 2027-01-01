@@ -14,6 +14,7 @@
 [![Last commit](https://img.shields.io/github/last-commit/junzhij/cut?style=flat-square&logo=git&logoColor=white)](https://github.com/junzhij/cut/commits/main)
 [![Stars](https://img.shields.io/github/stars/junzhij/cut?style=flat-square&logo=github)](https://github.com/junzhij/cut/stargazers)
 [![Issues](https://img.shields.io/github/issues/junzhij/cut?style=flat-square)](https://github.com/junzhij/cut/issues)
+[![License](https://img.shields.io/badge/license-Apache--2.0-D22128?style=flat-square&logo=apache&logoColor=white)](LICENSE)
 [![Self-hosted](https://img.shields.io/badge/self--hosted-3EE6AE?style=flat-square)](#快速开始)
 [![i18n](https://img.shields.io/badge/i18n-中文%20%7C%20English-4C6FFF?style=flat-square)](#亮点)
 
@@ -30,7 +31,7 @@
 [![WebGL](https://img.shields.io/badge/WebGL-13_shader_transitions-990000?style=flat-square&logo=webgl&logoColor=white)](packages/shader-transitions)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-encoding-007808?style=flat-square&logo=ffmpeg&logoColor=white)](https://ffmpeg.org)
 [![Chromium](https://img.shields.io/badge/Chromium-frame_capture-4285F4?style=flat-square&logo=googlechrome&logoColor=white)](https://www.chromium.org)
-[![MCP](https://img.shields.io/badge/MCP-17_studio_%2B_22_app_tools-6E56CF?style=flat-square&logo=modelcontextprotocol&logoColor=white)](#mcp-工具)
+[![MCP](https://img.shields.io/badge/MCP-16_studio_%2B_24_app_tools-6E56CF?style=flat-square&logo=modelcontextprotocol&logoColor=white)](#mcp-工具)
 [![Registry](https://img.shields.io/badge/registry-461_items-FFB224?style=flat-square)](registry)
 
 [亮点](#亮点) · [快速开始](#快速开始) · [Agent](#ai-agent) · [MCP](#mcp-工具) · [架构](#架构) · [配置](#配置) · [桌面端](#桌面端) · [开发](#开发)
@@ -174,11 +175,11 @@ Cut 不内置模型，而是驱动你本机已经安装并登录的命令行 Age
 Cut 通过 [Model Context Protocol](https://modelcontextprotocol.io) 向 Agent 提供两组工具。
 
 <details>
-<summary><b>Studio 工具（17 个）</b>：面向单个工程的画面与时间轴</summary>
+<summary><b>Studio 工具（16 个）</b>：面向单个工程的画面与时间轴</summary>
 
 | 类别 | 工具 |
 | :-- | :-- |
-| 观察 | `studio_look` `studio_inspect` `studio_frames` `studio_contact_sheet` `studio_layout_snapshot` `studio_diagnose` |
+| 观察 | `studio_look` `studio_inspect` `studio_frames` `studio_layout_snapshot` `studio_diagnose` |
 | 编辑 | `studio_select` `studio_set_text` `studio_set_style` `studio_transform` |
 | 时间 | `studio_seek` `studio_playback` `studio_timeline_markers` |
 | 媒体与输出 | `studio_media_info` `studio_audio_markers` `studio_render_preview` `studio_export` |
@@ -186,13 +187,13 @@ Cut 通过 [Model Context Protocol](https://modelcontextprotocol.io) 向 Agent �
 </details>
 
 <details>
-<summary><b>应用级工具 <code>cut_app</code>（22 个）</b>：面向素材库、品牌与工程管理</summary>
+<summary><b>应用级工具 <code>cut_app</code>（24 个）</b>：面向素材库、品牌与工程管理</summary>
 
 | 类别 | 工具 |
 | :-- | :-- |
 | 素材库 | `library_list_folders` `library_search` `library_get_item` `library_preview` `library_import_to_project` `library_save_from_project` `library_manage_folder` `library_update_item` `library_audit` `library_batch_organize` `library_ingest_files` `library_manage_roots` |
 | 品牌 | `brand_list_kits` `brand_get_kit` `brand_upsert_kit` |
-| 工程 | `project_list` `project_get` `project_manage` `project_list_resources` `project_configure` `project_list_sessions` `project_dispatch_task` |
+| 工程 | `project_list` `project_get` `project_manage` `project_list_resources` `project_references` `project_brand` `project_script` `project_list_sessions` `project_dispatch_task` |
 
 </details>
 
@@ -403,4 +404,4 @@ bun run dev:web
 
 渲染引擎、Studio 组件和组件库源自 [HyperFrames](https://github.com/heygen-com/hyperframes)（Apache-2.0），并在此基础上做了修改。完整的修改说明与许可文本见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，`registry/` 中部分素材附带各自的许可文件。
 
-Cut 自身代码尚未声明开源许可证。
+Cut 自身代码以 [Apache License 2.0](LICENSE) 发布，与上游一致：可以使用、修改和分发（包括商用），分发时请保留许可证与版权声明。

@@ -1,6 +1,7 @@
 {
   "name": "@cut/desktop",
   "version": "0.2.0",
+  "license": "Apache-2.0",
   "private": true,
   "description": "Cut macOS & cross-platform desktop client (Local Engine + Remote Linux / SSH Workstation)",
   "main": "dist/main.cjs",

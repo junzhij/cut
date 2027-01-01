@@ -12,6 +12,7 @@ In compliance with Section 4 of the Apache License, Version 2.0, the following p
 4. Added embedded host bridge props (`hideHeader`, `onHostHeaderStateChange`, `lockUserCanvasEdits`, `extraAgentTools`) to `@cut/studio` for unified workspace header integration, non-colliding AI edit locks, and extensible WebMCP tool registration.
 5. Replaced CLI-spawned transcription with a native local ASR runner in `@cut/server` and implemented offline registry catalog listing/installation backed by `/registry`.
 6. Sanitized bundled `.agents/skills` to remove CLI telemetry beacons and paywall checks, and added the built-in `/skill-creator` meta-skill and skill authoring linter/CRUD services.
+7. Renamed the product in user-facing text, sample content and the studio mark from HyperFrames to Cut; file formats, attributes and package-internal identifiers keep their original names.
 
 ---
 
