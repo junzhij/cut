@@ -19,6 +19,7 @@ import {
   mountProjectBrandKit,
   seedBrandKitFromPreset,
 } from "../media/brandKitService.js";
+import { syncAgentGuide } from "./agentGuide.js";
 import {
   defaultProjectsDir,
   FsAccessDeniedError,
@@ -235,31 +236,6 @@ node_modules/
 `;
 }
 
-function buildAgentInstructionsMd(): string {
-  return `# HyperFrames Video Project
-
-This folder is a HyperFrames composition project edited with Cut & HyperFrames Studio.
-
-## Skills & Tools
-HyperFrames skills are linked at \`.agents/skills/\`. Read \`/hyperframes\` first for the render contract.
-- Write structural HTML, multi-scene CSS, and GSAP timelines directly in project files (\`index.html\`, \`compositions/*.html\`, \`styles.css\`).
-- Use \`cut_studio\` MCP tools (17 canvas runtime tools) for visual/runtime verification and fast surgical tweaks:
-  - **Inspect & Verify**: \`studio_look\`, \`studio_inspect\`, \`studio_frames\`, \`studio_contact_sheet\`, \`studio_diagnose\`, \`studio_layout_snapshot\`, \`studio_render_preview\`, \`studio_media_info\`, \`studio_audio_markers\`.
-  - **Surgical Edits (<200ms)**: \`studio_set_text\`, \`studio_set_style\` (batched, supports \`target: "rule"\`), \`studio_transform\`.
-  - **Review & Export**: \`studio_seek\`, \`studio_select\`, \`studio_playback\`, \`studio_timeline_markers\`, \`studio_export\`.
-- Use \`cut_app\` MCP tools (22 application-level tools, Zero Physical Delete) for cross-project assets, brand kits, and project configuration:
-  - **Global Asset Library**: \`library_list_folders\`, \`library_search\`, \`library_get_item\`, \`library_preview\`, \`library_import_to_project\`, \`library_save_from_project\`, \`library_manage_folder\`, \`library_update_item\`, \`library_audit\`, \`library_batch_organize\`, \`library_ingest_files\`, \`library_manage_roots\`.
-  - **Global Brand Kits & Project Management**: \`brand_list_kits\`, \`brand_get_kit\`, \`brand_upsert_kit\`, \`project_list\`, \`project_get\`, \`project_manage\`, \`project_list_resources\`, \`project_configure\`, \`project_list_sessions\`, \`project_dispatch_task\`.
-
-## Key Contract Rules
-1. Every timed element has \`class="clip"\`, \`data-start\`, and \`data-duration\` in seconds.
-2. Root element \`#root\` defines \`data-composition-id="main"\`, \`data-width\`, \`data-height\`, \`data-start="0"\`, \`data-duration\`.
-3. Register one paused GSAP timeline on \`window.__timelines["main"] = tl\` and seek to \`0\`.
-4. No \`Date.now()\`, unseeded \`Math.random()\`, timers, or \`repeat: -1\`.
-5. Asset paths must be relative (\`assets/...\`, no leading slash).
-`;
-}
-
 export class ProjectService {
   private readonly projectsRoot: string;
 
@@ -352,9 +328,7 @@ export class ProjectService {
     }
     writeFileSync(join(dir, ".gitignore"), buildStarterGitignore(), "utf8");
 
-    const agentDoc = buildAgentInstructionsMd();
-    writeFileSync(join(dir, "CLAUDE.md"), agentDoc, "utf8");
-    writeFileSync(join(dir, "AGENTS.md"), agentDoc, "utf8");
+    syncAgentGuide(dir, { create: true });
 
     if (req.script?.trim()) {
       writeFileSync(join(dir, "script.md"), req.script.trim() + "\n", "utf8");
@@ -447,21 +421,7 @@ export class ProjectService {
     }
 
     const skillsLinked = this.skillsService.linkIntoProject(realDir);
-    const agentDoc = buildAgentInstructionsMd();
-    if (!existsSync(join(realDir, "CLAUDE.md"))) {
-      try {
-        writeFileSync(join(realDir, "CLAUDE.md"), agentDoc, "utf8");
-      } catch {
-        // ignore read-only / permission errors on imported dirs
-      }
-    }
-    if (!existsSync(join(realDir, "AGENTS.md"))) {
-      try {
-        writeFileSync(join(realDir, "AGENTS.md"), agentDoc, "utf8");
-      } catch {
-        // ignore
-      }
-    }
+    syncAgentGuide(realDir, { create: true });
 
     const id = `proj_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     await this.shadowGit.ensureInitialized(id, realDir);

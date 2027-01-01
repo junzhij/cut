@@ -27,6 +27,7 @@ export {
   resolveContainedRealPath,
   browseDirectory,
 } from "./fsBrowse.js";
+export { syncAgentGuide } from "./agentGuide.js";
 export { ProjectService, MAX_REFERENCE_UPLOAD_BYTES } from "./projectService.js";
 export {
   createCutStudioAdapter,

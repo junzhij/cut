@@ -37,6 +37,7 @@ import {
   PROJECT_MEDIA_INDEX_PATH,
   syncLibraryMediaManifest,
 } from "../media/index.js";
+import { syncAgentGuide } from "../projects/agentGuide.js";
 
 interface SessionSubscriber {
   ws: ServerWebSocket<CutWsData>;
@@ -529,6 +530,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
         getProjectContext: (projectId) => {
           const p = projectsRepo.getById(projectId);
           if (!p) return null;
+          syncAgentGuide(p.dir);
           // Also lists files imported before Cut recorded them, and picks up edited library metadata.
           const libraryMedia = syncLibraryMediaManifest(ctx.libraryRepo, projectId, p.dir);
           return {

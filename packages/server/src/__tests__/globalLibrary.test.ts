@@ -16,6 +16,7 @@ import {
   parseMcpScope,
 } from "@cut/mcp-studio";
 import {
+  APP_TOOL_NAMES,
   LIBRARY_TOOL_NAMES,
   STUDIO_TOOL_NAMES,
   type LibraryBatchImportResult,
@@ -37,6 +38,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCutApp, type CutAppHandle } from "../app.js";
 import { syncLibraryMediaManifest } from "../media/index.js";
+import { syncAgentGuide } from "../projects/agentGuide.js";
 import { mountMilestone2Routes } from "../routes/milestone2.js";
 
 const AUTH_TOKEN = "test-global-library-token-123456";
@@ -454,6 +456,31 @@ describe("Global Library Storage, Hybrid FTS5 Search & Standalone cut_library MC
       target: "reference",
     });
     expect(result.imported[0]).toMatchObject({ importMode: "hardlink", referenceId: expect.any(String) });
+  });
+
+  test("updates the agent guide Cut wrote, never one the user changed", () => {
+    const dir = mkdtempSync(join(rootTmp, "guide-"));
+    syncAgentGuide(dir);
+    expect(readdirSync(dir)).toEqual([]);
+
+    syncAgentGuide(dir, { create: true });
+    const agents = join(dir, "AGENTS.md");
+    const claude = join(dir, "CLAUDE.md");
+    const guide = readFileSync(agents, "utf8");
+    expect(readFileSync(claude, "utf8")).toBe(guide);
+    // Every tool named in the guide exists
+    const known = new Set<string>([...STUDIO_TOOL_NAMES, ...APP_TOOL_NAMES]);
+    const named = [...guide.matchAll(/`((?:studio|library|brand|project)_[a-z_]+)/g)].map((m) => m[1]!);
+    expect(named.length).toBeGreaterThan(30);
+    expect(named.filter((name) => !known.has(name))).toEqual([]);
+
+    const older = "# Older guide\n";
+    writeFileSync(agents, `<!-- cut-agent-guide ${new Bun.CryptoHasher("sha256").update(older).digest("hex")} -->\n${older}`);
+    const edited = guide + "\nAlways use blue.\n";
+    writeFileSync(claude, edited);
+    syncAgentGuide(dir, { create: true });
+    expect(readFileSync(agents, "utf8")).toBe(guide);
+    expect(readFileSync(claude, "utf8")).toBe(edited);
   });
 
   test("points the agent at the inventory only when the project has library files", () => {

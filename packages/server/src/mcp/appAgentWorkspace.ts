@@ -26,6 +26,8 @@ const APP_PRODUCER_MANUAL_MD = `# Cut 总制片智能体（Application Producer 
 - 对关键视觉素材可调用 \`library_preview\` 查看缩略图或视频分镜联排表（contact sheet），准确识别画面内容。
 - 用 \`library_manage_folder(action="create")\` 建立清晰的语义化目录，再通过 \`library_batch_organize\` 一次性批量完成跨文件夹移动、中文标题优化、画面描述补全与多维标签打标。
 
+- 把库内素材送进某个工程时，用 \`library_import_to_project({ projectId, itemIds: [...] })\` 一次传入全部素材（单次最多 100 项，默认硬链接、不占额外空间），不要逐个调用；返回的 \`failed\` 会逐项说明失败原因。
+
 ### 2. 全局品牌规范架构与跨工程同步（\`#brand-architect\`）
 - 先调用 \`brand_list_kits\` / \`brand_get_kit\` 了解现有品牌库与官方预设。
 - 使用 \`brand_upsert_kit\` 创建或迭代全局品牌规范（包含 \`background\` / \`surface\` / \`text\` / \`accent\` / \`neutral\` 色板 Token、展示/正文/等宽字体与 GSAP 缓动节奏准则）。

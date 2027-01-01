@@ -61,7 +61,7 @@ Use `cut_app` (`--scope=app`) whenever working across projects, curating the Glo
 
 | Domain | Tools |
 | --- | --- |
-| **Global Asset Library (Browse, Multimodal Preview, Import & Archive)** | `library_list_folders`, `library_search`, `library_get_item`, `library_preview` (returns inline `_mcpImages` 6-frame contact sheet), `library_import_to_project` (CoW reflink/copy into `assets/` or multi-reference videos), `library_save_from_project`, `library_manage_folder`, `library_update_item` |
+| **Global Asset Library (Browse, Multimodal Preview, Import & Archive)** | `library_list_folders`, `library_search`, `library_get_item`, `library_preview` (returns inline `_mcpImages` 6-frame contact sheet), `library_import_to_project` (into `assets/` or reference videos; pass `itemIds` to link up to 100 items in one call), `library_save_from_project`, `library_manage_folder`, `library_update_item` |
 | **Global Asset Library Curation & Mounts** | `library_audit` (uncategorized, missing description/tags, SHA-256 duplicate clusters, missing-on-disk), `library_batch_organize` (atomic batch move/tag/describe up to 100 items), `library_ingest_files`, `library_manage_roots` (`list \| mount \| rescan \| update_meta \| unmount`) |
 | **Global Brand Kits** | `brand_list_kits`, `brand_get_kit`, `brand_upsert_kit` |
 | **Project Lifecycle, Creative Config & Task Dispatch** | `project_list`, `project_get`, `project_manage` (`create \| import_dir \| update \| unregister`), `project_list_resources`, `project_configure` (`references \| brand_kit \| script`), `project_list_sessions`, `project_dispatch_task` (recursion-guarded) |
