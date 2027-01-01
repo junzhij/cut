@@ -1,30 +1,4 @@
-import { gzipSync } from "node:zlib";
-import type { FetchLike } from "../templates/githubArchive.js";
-
-export interface TarEntry {
-  path: string;
-  data?: string | Buffer;
-  /** Tar type flag: "0" file, "2" symbolic link. */
-  type?: string;
-  link?: string;
-}
-
-export function makeTar(entries: TarEntry[]): Buffer {
-  const blocks: Buffer[] = [];
-  for (const entry of entries) {
-    const data = Buffer.from(entry.data ?? "");
-    const header = Buffer.alloc(512);
-    header.write(entry.path, 0, 100);
-    header.write("0000644\0", 100);
-    header.write(`${data.length.toString(8).padStart(11, "0")}\0`, 124);
-    header.write(entry.type ?? "0", 156);
-    if (entry.link) header.write(entry.link, 157, 100);
-    header.write("ustar\0", 257);
-    blocks.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));
-  }
-  blocks.push(Buffer.alloc(1024));
-  return Buffer.concat(blocks);
-}
+import { gitBlobSha, type FetchLike } from "../templates/githubRepo.js";
 
 /** A 1x1 PNG. */
 export const PNG = Buffer.from(
@@ -106,36 +80,41 @@ export function repoFiles(
   };
 }
 
-/** Stands in for github.com and codeload.github.com. */
+/** Stands in for github.com, api.github.com and raw.githubusercontent.com. */
 export class FakeGithub {
   readonly requests: string[] = [];
+  /** Answers for paths that should not be served as committed. */
+  readonly tampered = new Map<string, string>();
   private readonly repos = new Map<
     string,
-    { head: string | null; refs: Map<string, string>; archives: Map<string, Buffer> }
+    {
+      head: string | null;
+      refs: Map<string, string>;
+      commits: Map<string, { files: Map<string, Buffer>; links: string[] }>;
+    }
   >();
 
+  /** Repository paths fetched as single files. */
+  get downloads(): string[] {
+    return this.requests.flatMap((url) => /^https:\/\/raw\.[^/]+\/(?:[^/]+\/){3}(.+)$/.exec(url)?.[1] ?? []);
+  }
+
   addRepo(slug: string): void {
-    this.repos.set(slug.toLowerCase(), { head: null, refs: new Map(), archives: new Map() });
+    this.repos.set(slug.toLowerCase(), { head: null, refs: new Map(), commits: new Map() });
   }
 
   commit(
     slug: string,
     sha: string,
     files: Record<string, string | Buffer>,
-    options: { ref?: string; extra?: TarEntry[] } = {},
+    options: { ref?: string; links?: string[] } = {},
   ): void {
     if (!this.repos.has(slug.toLowerCase())) this.addRepo(slug);
     const repo = this.repos.get(slug.toLowerCase())!;
-    const top = `${slug.split("/")[1]}-${sha}`;
-    repo.archives.set(
-      sha,
-      gzipSync(
-        makeTar([
-          ...Object.entries(files).map(([path, data]) => ({ path: `${top}/${path}`, data })),
-          ...(options.extra ?? []).map((entry) => ({ ...entry, path: `${top}/${entry.path}` })),
-        ]),
-      ),
-    );
+    repo.commits.set(sha, {
+      files: new Map(Object.entries(files).map(([path, data]) => [path, Buffer.from(data)])),
+      links: options.links ?? [],
+    });
     repo.refs.set(options.ref ?? "refs/heads/main", sha);
     if (!options.ref) repo.head = sha;
   }
@@ -143,8 +122,9 @@ export class FakeGithub {
   readonly fetch: FetchLike = async (url) => {
     this.requests.push(url);
     const refs = /^https:\/\/github\.com\/([^/]+\/[^/]+)\.git\/info\/refs/.exec(url);
-    const tar = /^https:\/\/codeload\.github\.com\/([^/]+\/[^/]+)\/tar\.gz\/([0-9a-f]{40})$/.exec(url);
-    const repo = this.repos.get((refs?.[1] ?? tar?.[1] ?? "").toLowerCase());
+    const tree = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/git\/trees\/([0-9a-f]{40})\?recursive=1$/.exec(url);
+    const raw = /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/([0-9a-f]{40})\/(.+)$/.exec(url);
+    const repo = this.repos.get((refs?.[1] ?? tree?.[1] ?? raw?.[1] ?? "").toLowerCase());
     if (!repo) return new Response("", { status: 401 });
     if (refs) {
       const lines = [
@@ -154,7 +134,27 @@ export class FakeGithub {
       const packed = lines.map((line) => `${(line.length + 5).toString(16).padStart(4, "0")}${line}\n`);
       return new Response(`001e# service=git-upload-pack\n0000${packed.join("")}0000`);
     }
-    const archive = repo.archives.get(tar![2]!);
-    return archive ? new Response(new Uint8Array(archive)) : new Response("", { status: 404 });
+    const commit = repo.commits.get((tree ?? raw)![2]!);
+    if (!commit) return new Response("", { status: 404 });
+    if (tree) {
+      return Response.json({
+        tree: [
+          ...[...commit.files].map(([path, data]) => ({
+            path,
+            mode: "100644",
+            type: "blob",
+            sha: gitBlobSha(data),
+            size: data.length,
+          })),
+          ...commit.links.map((path) => ({ path, mode: "120000", sha: "c".repeat(40), size: 11 })),
+        ],
+        truncated: false,
+      });
+    }
+    const path = decodeURIComponent(raw![3]!);
+    const data = this.tampered.get(path) ?? commit.files.get(path);
+    return data === undefined
+      ? new Response("", { status: 404 })
+      : new Response(typeof data === "string" ? data : new Uint8Array(data));
   };
 }

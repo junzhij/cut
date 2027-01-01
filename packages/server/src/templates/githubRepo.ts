@@ -1,8 +1,5 @@
-import { promisify } from "node:util";
-import { gunzip } from "node:zlib";
+import { createHash } from "node:crypto";
 import { TemplateMarketError } from "./errors.js";
-
-const gunzipAsync = promisify(gunzip);
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -12,12 +9,14 @@ export interface GithubRepoRef {
   ref: string | null;
 }
 
-export const ARCHIVE_LIMITS = {
-  refsBytes: 16 * 1024 * 1024,
-  compressedBytes: 64 * 1024 * 1024,
-  unpackedBytes: 200 * 1024 * 1024,
-  entries: 20_000,
-} as const;
+/** One file of a commit. `sha` is git's own hash of its content. */
+export interface RepoFile {
+  path: string;
+  sha: string;
+  size: number;
+}
+
+const MAX_LISTING_BYTES = 16 * 1024 * 1024;
 
 const OWNER_RE = /^[a-z0-9](?:[a-z0-9_-]{0,38})$/i;
 const REPO_RE = /^(?!\.{1,2}$)[a-z0-9._-]{1,100}$/i;
@@ -68,6 +67,13 @@ async function githubGet(fetchImpl: FetchLike, url: string, timeoutMs: number): 
   }
   if (res.ok) return res;
   await res.body?.cancel().catch(() => undefined);
+  if (res.status === 429 || res.headers.get("x-ratelimit-remaining") === "0") {
+    throw new TemplateMarketError(
+      "rate_limited",
+      "GitHub's hourly limit for this network is used up",
+      429,
+    );
+  }
   // GitHub asks for a login instead of saying that a repository is private or missing
   if (res.status === 401 || res.status === 403 || res.status === 404) {
     throw new TemplateMarketError(
@@ -83,7 +89,7 @@ async function readCapped(res: Response, maxBytes: number): Promise<Buffer> {
   const tooLarge = () =>
     new TemplateMarketError(
       "too_large",
-      `Repository is larger than the ${Math.round(maxBytes / 1024 / 1024)} MB limit`,
+      "The download is larger than the limit",
       413,
     );
   if (Number(res.headers.get("content-length") ?? 0) > maxBytes) {
@@ -123,7 +129,7 @@ export async function resolveGithubCommit(
     `https://github.com/${target.owner}/${target.repo}.git/info/refs?service=git-upload-pack`,
     20_000,
   );
-  const body = (await readCapped(res, ARCHIVE_LIMITS.refsBytes)).toString("utf8");
+  const body = (await readCapped(res, MAX_LISTING_BYTES)).toString("utf8");
   const refs = new Map<string, string>();
   for (const match of body.matchAll(/([0-9a-f]{40}) ([^\0\n]+)/g)) {
     refs.set(match[2]!.trim(), match[1]!);
@@ -147,56 +153,6 @@ export async function resolveGithubCommit(
   return commit;
 }
 
-/** Downloads one commit and returns its regular files by repository path. Nothing touches the disk. */
-export async function downloadGithubFiles(
-  target: Pick<GithubRepoRef, "owner" | "repo">,
-  commit: string,
-  fetchImpl: FetchLike,
-): Promise<Map<string, Buffer>> {
-  if (!COMMIT_RE.test(commit)) {
-    throw new TemplateMarketError("invalid_ref", "Invalid commit");
-  }
-  const res = await githubGet(
-    fetchImpl,
-    `https://codeload.github.com/${target.owner}/${target.repo}/tar.gz/${commit}`,
-    180_000,
-  );
-  const compressed = await readCapped(res, ARCHIVE_LIMITS.compressedBytes);
-  let tar: Buffer;
-  try {
-    tar = await gunzipAsync(compressed, { maxOutputLength: ARCHIVE_LIMITS.unpackedBytes });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
-      throw new TemplateMarketError("too_large", "Repository is too large once unpacked", 413);
-    }
-    throw new TemplateMarketError("bad_archive", "The downloaded archive is damaged", 502);
-  }
-  return readTarFiles(tar);
-}
-
-const BLOCK = 512;
-
-function tarString(header: Buffer, start: number, length: number): string {
-  const field = header.subarray(start, start + length);
-  const end = field.indexOf(0);
-  return field.subarray(0, end === -1 ? length : end).toString("utf8");
-}
-
-function paxPath(data: Buffer): string | null {
-  let offset = 0;
-  let path: string | null = null;
-  while (offset < data.length) {
-    const space = data.indexOf(0x20, offset);
-    if (space === -1) break;
-    const length = Number.parseInt(data.subarray(offset, space).toString("ascii"), 10);
-    if (!Number.isInteger(length) || length <= space - offset) break;
-    const record = data.subarray(space + 1, offset + length - 1).toString("utf8");
-    if (record.startsWith("path=")) path = record.slice(5);
-    offset += length;
-  }
-  return path;
-}
-
 /** True for a relative path that stays below its folder and names no hidden file. */
 export function isSafeRelativePath(path: string): boolean {
   if (!path || path.length > 300 || /[\\\0-\x1f:*?"<>|]/.test(path)) return false;
@@ -205,47 +161,81 @@ export function isSafeRelativePath(path: string): boolean {
     .every((part) => part !== "" && !part.startsWith(".") && !/[. ]$/.test(part));
 }
 
-/** Keeps regular files only: links, devices and submodules are left out. */
-export function readTarFiles(tar: Buffer): Map<string, Buffer> {
-  const files = new Map<string, Buffer>();
-  const damaged = () =>
-    new TemplateMarketError("bad_archive", "The downloaded archive is damaged", 502);
-  let offset = 0;
-  let entries = 0;
-  let longPath: string | null = null;
-  while (offset + BLOCK <= tar.length) {
-    const header = tar.subarray(offset, offset + BLOCK);
-    if (header[0] === 0) break;
-    const sizeText = tarString(header, 124, 12).trim();
-    if (!/^[0-7]+$/.test(sizeText)) throw damaged();
-    const size = Number.parseInt(sizeText, 8);
-    const start = offset + BLOCK;
-    if (start + size > tar.length) throw damaged();
-    const data = tar.subarray(start, start + size);
-    offset = start + Math.ceil(size / BLOCK) * BLOCK;
-    if (++entries > ARCHIVE_LIMITS.entries) {
-      throw new TemplateMarketError("too_large", "Repository has too many files", 413);
-    }
-
-    const type = String.fromCharCode(header[156] || 0x30);
-    if (type === "x") {
-      longPath = paxPath(data) ?? longPath;
-      continue;
-    }
-    if (type === "L") {
-      longPath = data.toString("utf8").replace(/\0+$/, "");
-      continue;
-    }
-    if (type === "g") continue;
-
-    const prefix = tarString(header, 345, 155);
-    const name = tarString(header, 0, 100);
-    const fullPath = longPath ?? (prefix ? `${prefix}/${name}` : name);
-    longPath = null;
-    if (type !== "0") continue;
-    // GitHub puts everything inside one `<repo>-<commit>/` folder
-    const inner = fullPath.slice(fullPath.indexOf("/") + 1);
-    if (fullPath.includes("/") && isSafeRelativePath(inner)) files.set(inner, data);
+/** Lists the regular files of one commit; links, submodules and unsafe names are left out. */
+export async function listGithubFiles(
+  target: Pick<GithubRepoRef, "owner" | "repo">,
+  commit: string,
+  fetchImpl: FetchLike,
+): Promise<Map<string, RepoFile>> {
+  if (!COMMIT_RE.test(commit)) throw new TemplateMarketError("invalid_ref", "Invalid commit");
+  const res = await githubGet(
+    fetchImpl,
+    `https://api.github.com/repos/${target.owner}/${target.repo}/git/trees/${commit}?recursive=1`,
+    60_000,
+  );
+  const body = await readCapped(res, MAX_LISTING_BYTES);
+  let listing: { tree?: unknown; truncated?: unknown };
+  try {
+    listing = JSON.parse(body.toString("utf8")) as typeof listing;
+  } catch {
+    throw new TemplateMarketError("bad_download", "GitHub's file list is damaged", 502);
+  }
+  // A shortened list would report files as missing that are there
+  if (listing.truncated) {
+    throw new TemplateMarketError("too_large", "Repository has too many files", 413);
+  }
+  if (!Array.isArray(listing.tree)) {
+    throw new TemplateMarketError("bad_download", "GitHub's file list is damaged", 502);
+  }
+  const files = new Map<string, RepoFile>();
+  for (const raw of listing.tree as unknown[]) {
+    const { path, sha, size, mode } = (raw ?? {}) as Record<string, unknown>;
+    if (mode !== "100644" && mode !== "100755") continue;
+    if (typeof path !== "string" || !isSafeRelativePath(path)) continue;
+    if (typeof sha !== "string" || !COMMIT_RE.test(sha) || typeof size !== "number") continue;
+    files.set(path, { path, sha, size });
   }
   return files;
+}
+
+export function gitBlobSha(data: Buffer): string {
+  return createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
+}
+
+/** Downloads one listed file and makes sure that it is the one the commit holds. */
+export async function downloadGithubFile(
+  target: Pick<GithubRepoRef, "owner" | "repo">,
+  commit: string,
+  file: RepoFile,
+  fetchImpl: FetchLike,
+): Promise<Buffer> {
+  const path = file.path.split("/").map(encodeURIComponent).join("/");
+  const res = await githubGet(
+    fetchImpl,
+    `https://raw.githubusercontent.com/${target.owner}/${target.repo}/${commit}/${path}`,
+    120_000,
+  );
+  const data = await readCapped(res, file.size);
+  if (gitBlobSha(data) !== file.sha) {
+    throw new TemplateMarketError(
+      "bad_download",
+      `The downloaded file differs from the commit: ${file.path}`,
+      502,
+    );
+  }
+  return data;
+}
+
+/** Runs `task` for every item, at most `limit` at a time. */
+export async function forEachLimited<T>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<void>,
+): Promise<void> {
+  const queue = [...items];
+  await Promise.all(
+    Array.from({ length: Math.min(limit, queue.length) }, async () => {
+      for (let item = queue.shift(); item !== undefined; item = queue.shift()) await task(item);
+    }),
+  );
 }

@@ -175,8 +175,8 @@ export function AddSourceDialog({ onClose, onAdded }: AddSourceDialogProps) {
                       "Already added. Use Check for updates in the source list to update it.",
                     )
                   : l(
-                      `${inspection.templates.length} 个模板可以使用`,
-                      `${inspection.templates.length} template(s) can be used`,
+                      `目录里有 ${inspection.templates.length} 个模板。模板文件会在你选中它时下载，通过检查后才能插入。`,
+                      `${inspection.templates.length} template(s) listed. A template's files are downloaded when you select it, and it can be inserted once they pass the checks.`,
                     )}
               </p>
               {inspection.templates.length > 0 && (
@@ -252,7 +252,7 @@ export function AddSourceDialog({ onClose, onAdded }: AddSourceDialogProps) {
             {inspection
               ? l("信任并添加", "Trust and add")
               : busy
-                ? l("正在下载并检查…", "Downloading and checking…")
+                ? l("正在读取目录…", "Reading catalog…")
                 : l("查看仓库", "Look up")}
           </button>
         </div>

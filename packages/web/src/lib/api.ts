@@ -60,6 +60,7 @@ import type {
   SkillDetail,
   SkillInfo,
   TemplateInspection,
+  TemplateIssue,
   TemplateSourceRecord,
   TemplateUpdateCheck,
   SkillLintReport,
@@ -616,6 +617,14 @@ export const api = {
 
   listMarketTemplates(): Promise<{ templates: MarketTemplate[] }> {
     return requestJson("/api/cut/market/templates");
+  },
+
+  /** Downloads and checks one template; the answer says what is wrong with it, if anything. */
+  prepareMarketTemplate(sourceId: string, name: string): Promise<{ issue: TemplateIssue | null }> {
+    return requestJson(
+      `/api/cut/market/templates/${encodeURIComponent(sourceId)}/${encodeURIComponent(name)}/prepare`,
+      { method: "POST" },
+    );
   },
 
   inspectTemplateRepo(body: {

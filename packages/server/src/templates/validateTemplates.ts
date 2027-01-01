@@ -1,15 +1,16 @@
-import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type { TemplateIssue, TemplateIssueCode } from "@cut/shared";
 import type { BlockParam, RegistryItem } from "@cut/core/registry";
 import { TemplateMarketError } from "./errors.js";
-import { isSafeRelativePath } from "./githubArchive.js";
+import { forEachLimited, isSafeRelativePath, type RepoFile } from "./githubRepo.js";
 
 const MAX_TEMPLATES = 500;
 const MAX_FILES_PER_TEMPLATE = 200;
 const MAX_FILE_BYTES = 30 * 1024 * 1024;
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+const MAX_TEMPLATE_BYTES = 100 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 512 * 1024;
+const MANIFEST_DOWNLOADS = 12;
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const TYPE_DIRS = {
@@ -46,20 +47,21 @@ const NETWORK_CODE_RE =
   /\b(WebSocket|WebTransport|EventSource|RTCPeerConnection|sendBeacon|importScripts|serviceWorker|SharedWorker)\b/;
 const EMBED_RE = /<\s*(iframe|object|embed|base|portal)\b|http-equiv\s*=\s*["']?refresh/i;
 
-export interface ValidatedTemplate {
+export interface CatalogTemplate {
   item: RegistryItem;
-  /** Path inside the template folder; the composition comes first. */
-  files: { path: string; sha256: string }[];
-  poster: string | null;
-  video: string | null;
+  /** The template's folder in the repository. */
+  folder: string;
+  /** Paths are relative to `folder`; the composition comes first. */
+  files: RepoFile[];
+  poster: RepoFile | null;
+  video: RepoFile | null;
 }
 
-export interface ValidatedRepo {
+/** What a commit offers according to its file list and manifests, before any template is fetched. */
+export interface TemplateCatalog {
   name: string;
-  templates: ValidatedTemplate[];
+  templates: CatalogTemplate[];
   issues: TemplateIssue[];
-  /** `<template>/<path>` of everything worth keeping. */
-  contents: Map<string, Buffer>;
 }
 
 class Rejected extends Error {
@@ -180,20 +182,27 @@ function readParams(raw: unknown): BlockParam[] | undefined {
   });
 }
 
-function previewPath(raw: unknown, allowed: Set<string>, own: Map<string, Buffer>): string | null {
+function previewFile(
+  raw: unknown,
+  allowed: Set<string>,
+  own: Map<string, RepoFile>,
+): RepoFile | null {
   if (typeof raw !== "string" || !raw) return null;
   const path = raw.replace(/^\.\//, "");
   if (!isSafeRelativePath(path) || !allowed.has(posix.extname(path).toLowerCase())) return null;
-  const data = own.get(path);
-  return data && data.length <= MAX_FILE_BYTES ? path : null;
+  const file = own.get(path);
+  return file && file.size <= MAX_FILE_BYTES ? file : null;
 }
 
-function validateTemplate(
+/** Checks everything that the manifest and the file list tell. */
+function readTemplate(
   name: string,
   type: keyof typeof TYPE_DIRS,
-  own: Map<string, Buffer>,
-): ValidatedTemplate {
-  const manifest = parseJson(own.get("registry-item.json"));
+  folder: string,
+  own: Map<string, RepoFile>,
+  manifestData: Buffer | undefined,
+): CatalogTemplate {
+  const manifest = parseJson(manifestData);
   if (!manifest || manifest.name !== name || manifest.type !== type) {
     throw new Rejected("invalid_manifest", "registry-item.json");
   }
@@ -222,22 +231,14 @@ function validateTemplate(
     if (!isSafeRelativePath(path)) throw new Rejected("unsafe_path", path.slice(0, 160));
     const ext = posix.extname(path).toLowerCase();
     if (!TEXT_EXT.has(ext) && !BINARY_EXT.has(ext)) throw new Rejected("unsupported_file", path);
-    const data = own.get(path);
-    if (!data) throw new Rejected("missing_file", path);
-    if (data.length > (TEXT_EXT.has(ext) ? MAX_TEXT_BYTES : MAX_FILE_BYTES)) {
+    const file = own.get(path);
+    if (!file) throw new Rejected("missing_file", path);
+    if (file.size > (TEXT_EXT.has(ext) ? MAX_TEXT_BYTES : MAX_FILE_BYTES)) {
       throw new Rejected("file_too_large", path);
     }
-    if (!TEXT_EXT.has(ext) || ext === ".md" || ext === ".txt") continue;
-    const source = data.toString("utf8");
-    const address = findForbiddenAddress(source);
-    if (address) throw new Rejected("external_url", `${path}: ${address}`);
-    const blocked = NETWORK_CODE_RE.exec(source) ?? EMBED_RE.exec(source);
-    if (blocked) throw new Rejected("network_code", `${path}: ${blocked[0].trim()}`);
-    for (const reference of literalReferences(path, source)) {
-      if (!listed.has(reference)) {
-        throw new Rejected("unlisted_reference", `${path}: ${reference.slice(0, 120)}`);
-      }
-    }
+  }
+  if (declared.reduce((sum, { path }) => sum + own.get(path)!.size, 0) > MAX_TEMPLATE_BYTES) {
+    throw new Rejected("file_too_large");
   }
 
   const composition =
@@ -277,22 +278,56 @@ function validateTemplate(
   const preview = (manifest.preview ?? {}) as Record<string, unknown>;
   return {
     item,
-    files: ordered.map(({ path }) => ({
-      path,
-      sha256: createHash("sha256").update(own.get(path)!).digest("hex"),
-    })),
-    poster: previewPath(preview.poster, POSTER_EXT, own),
-    video: previewPath(preview.video, VIDEO_EXT, own),
+    folder,
+    files: ordered.map(({ path }) => own.get(path)!),
+    poster: previewFile(preview.poster, POSTER_EXT, own),
+    video: previewFile(preview.video, VIDEO_EXT, own),
   };
 }
 
-/** Checks a downloaded repository. Templates that fail are listed in `issues` and left out. */
-export function validateTemplateRepo(
-  files: Map<string, Buffer>,
+function rejection(name: string, err: unknown): TemplateIssue {
+  if (!(err instanceof Rejected)) throw err;
+  return { name: name.slice(0, 80), code: err.code, ...(err.detail ? { detail: err.detail } : {}) };
+}
+
+/** Checks the content of a downloaded template. `files` holds every file its manifest lists. */
+export function checkTemplateFiles(name: string, files: Map<string, Buffer>): TemplateIssue | null {
+  try {
+    for (const [path, data] of files) {
+      const ext = posix.extname(path).toLowerCase();
+      if (!TEXT_EXT.has(ext) || ext === ".md" || ext === ".txt") continue;
+      const source = data.toString("utf8");
+      const address = findForbiddenAddress(source);
+      if (address) throw new Rejected("external_url", `${path}: ${address}`);
+      const blocked = NETWORK_CODE_RE.exec(source) ?? EMBED_RE.exec(source);
+      if (blocked) throw new Rejected("network_code", `${path}: ${blocked[0].trim()}`);
+      for (const reference of literalReferences(path, source)) {
+        if (!files.has(reference)) {
+          throw new Rejected("unlisted_reference", `${path}: ${reference.slice(0, 120)}`);
+        }
+      }
+    }
+    return null;
+  } catch (err) {
+    return rejection(name, err);
+  }
+}
+
+/**
+ * Reads what a commit offers, fetching only registry.json and the manifests. Templates that fail
+ * are listed in `issues` and left out.
+ */
+export async function readTemplateCatalog(
+  files: Map<string, RepoFile>,
+  fetchFile: (file: RepoFile) => Promise<Buffer>,
   fallbackName: string,
-): ValidatedRepo {
+): Promise<TemplateCatalog> {
   const root = files.has("registry.json") ? "" : files.has("registry/registry.json") ? "registry/" : null;
-  const registry = root === null ? null : parseJson(files.get(`${root}registry.json`));
+  const fetchJson = async (path: string): Promise<Buffer | undefined> => {
+    const file = files.get(path);
+    return file && file.size <= MAX_MANIFEST_BYTES ? fetchFile(file) : undefined;
+  };
+  const registry = root === null ? null : parseJson(await fetchJson(`${root}registry.json`));
   if (root === null || !registry || !Array.isArray(registry.items)) {
     throw new TemplateMarketError(
       "no_registry",
@@ -301,23 +336,23 @@ export function validateTemplateRepo(
     );
   }
 
-  const result: ValidatedRepo = {
-    name: text(registry.name, 80) ?? fallbackName,
-    templates: [],
-    issues: [],
-    contents: new Map(),
-  };
-  const byFolder = new Map<string, Map<string, Buffer>>();
-  for (const [path, data] of files) {
+  const byFolder = new Map<string, Map<string, RepoFile>>();
+  for (const [path, file] of files) {
     if (!path.startsWith(root)) continue;
     const [kind, name, ...rest] = path.slice(root.length).split("/");
     if (!name || rest.length === 0) continue;
-    const key = `${kind}/${name}`;
-    const own = byFolder.get(key) ?? new Map<string, Buffer>();
-    own.set(rest.join("/"), data);
-    byFolder.set(key, own);
+    const folder = `${root}${kind}/${name}`;
+    const own = byFolder.get(folder) ?? new Map<string, RepoFile>();
+    own.set(rest.join("/"), { ...file, path: rest.join("/") });
+    byFolder.set(folder, own);
   }
 
+  const catalog: TemplateCatalog = {
+    name: text(registry.name, 80) ?? fallbackName,
+    templates: [],
+    issues: [],
+  };
+  const wanted: { name: string; type: keyof typeof TYPE_DIRS; folder: string }[] = [];
   const seen = new Set<string>();
   for (const raw of registry.items.slice(0, MAX_TEMPLATES) as unknown[]) {
     const entry = (raw ?? {}) as Record<string, unknown>;
@@ -331,20 +366,23 @@ export function validateTemplateRepo(
       }
       if (seen.has(name)) throw new Rejected("duplicate_name");
       seen.add(name);
-      const own = byFolder.get(`${TYPE_DIRS[entry.type]}/${name}`) ?? new Map<string, Buffer>();
-      const template = validateTemplate(name, entry.type, own);
-      result.templates.push(template);
-      for (const path of [...template.files.map((f) => f.path), template.poster, template.video]) {
-        if (path) result.contents.set(`${name}/${path}`, own.get(path)!);
-      }
+      wanted.push({ name, type: entry.type, folder: `${root}${TYPE_DIRS[entry.type]}/${name}` });
     } catch (err) {
-      if (!(err instanceof Rejected)) throw err;
-      result.issues.push({
-        name: name.slice(0, 80),
-        code: err.code,
-        ...(err.detail ? { detail: err.detail } : {}),
-      });
+      catalog.issues.push(rejection(name, err));
     }
   }
-  return result;
+
+  const manifests = new Map<string, Buffer | undefined>();
+  await forEachLimited(wanted, MANIFEST_DOWNLOADS, async ({ folder }) => {
+    manifests.set(folder, await fetchJson(`${folder}/registry-item.json`));
+  });
+  for (const { name, type, folder } of wanted) {
+    try {
+      const own = byFolder.get(folder) ?? new Map<string, RepoFile>();
+      catalog.templates.push(readTemplate(name, type, folder, own, manifests.get(folder)));
+    } catch (err) {
+      catalog.issues.push(rejection(name, err));
+    }
+  }
+  return catalog;
 }

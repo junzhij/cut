@@ -809,7 +809,7 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
 
     async installRegistryBlock(opts) {
       const result = options.templateMarket
-        ? options.templateMarket.install(opts.project.dir, opts.blockName)
+        ? await options.templateMarket.install(opts.project.dir, opts.blockName)
         : installOfflineRegistryBlock({
             projectDir: opts.project.dir,
             blockName: opts.blockName,

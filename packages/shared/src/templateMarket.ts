@@ -38,12 +38,12 @@ export interface TemplateSourceRecord {
   repo: string | null;
   /** Branch or tag to follow; null follows the repository's default branch. */
   ref: string | null;
-  /** The exact commit whose files are in use; null until the first download. */
+  /** The exact commit whose templates are offered; null until it was first read. */
   commit: string | null;
   enabled: boolean;
   templateCount: number;
   issues: TemplateIssue[];
-  /** False when the downloaded files are gone and have to be fetched again. */
+  /** False when the saved catalog is gone and has to be read again. */
   ready: boolean;
   updatedAt: number | null;
 }
@@ -90,6 +90,10 @@ export interface MarketTemplate {
   fileCount: number;
   posterUrl: string | null;
   videoUrl: string | null;
+  /** False until the files are fetched, which happens when the template is selected. */
+  downloaded: boolean;
+  /** Set when the downloaded files did not pass the checks. */
+  issue: TemplateIssue | null;
 }
 
 export type TemplateMarketErrorCode =
@@ -100,7 +104,8 @@ export type TemplateMarketErrorCode =
   | "repo_empty"
   | "network"
   | "too_large"
-  | "bad_archive"
+  | "bad_download"
+  | "rate_limited"
   | "no_registry"
   | "no_templates"
   | "source_not_found"
@@ -109,5 +114,6 @@ export type TemplateMarketErrorCode =
   | "source_not_ready"
   | "builtin_source"
   | "template_not_found"
+  | "template_rejected"
   | "unsafe_project_path"
   | "invalid_request";

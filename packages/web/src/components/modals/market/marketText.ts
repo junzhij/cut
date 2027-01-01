@@ -20,19 +20,23 @@ const ERROR_TEXT: Partial<Record<TemplateMarketErrorCode, Pair>> = {
     "连不上 GitHub，请检查运行 Cut 的电脑的网络",
     "Could not reach GitHub. Check the network of the computer running Cut",
   ],
-  too_large: ["仓库太大，超过了下载上限", "The repository is over the download size limit"],
-  bad_archive: ["下载的文件已损坏，请重试", "The download is damaged. Try again"],
+  too_large: ["仓库或文件太大，超过了下载上限", "Over the download size limit"],
+  bad_download: ["下载的文件已损坏，请重试", "The download is damaged. Try again"],
+  rate_limited: [
+    "GitHub 对当前网络的每小时访问次数已用完，请过一会儿再试",
+    "GitHub's hourly limit for this network is used up. Try again later",
+  ],
   no_registry: [
     "仓库里没有可用的 registry.json，它不是模板仓库",
     "No usable registry.json here, so this is not a template repository",
   ],
-  no_templates: ["仓库里没有通过检查的模板", "No template in this repository passed the checks"],
+  no_templates: ["仓库里没有可用的模板", "This repository has no usable template"],
   source_not_found: ["这个来源已被移除", "This source has been removed"],
   source_exists: ["这个仓库已经添加过了", "This repository is already added"],
   source_disabled: ["这个来源已停用", "This source is turned off"],
   source_not_ready: [
-    "这个来源的文件不在了，请在「来源」里重新下载",
-    "This source's files are missing. Download them again under Sources",
+    "这个来源的目录不在了，请在「来源」里重新读取",
+    "This source's catalog is missing. Read it again under Sources",
   ],
 };
 

@@ -28,15 +28,19 @@ export function createTemplateMarketRoutes(market: TemplateMarketService): Hono 
 
   app.get(`${base}/templates`, (c) => c.json({ templates: market.listTemplates() }));
 
-  app.get(`${base}/templates/:sourceId/:name/:kind`, (c) => {
+  app.get(`${base}/templates/:sourceId/:name/:kind`, async (c) => {
     const kind = c.req.param("kind");
     if (kind !== "poster" && kind !== "video") return c.json({ error: "Not found" }, 404);
-    const file = market.resolvePreviewFile(c.req.param("sourceId"), c.req.param("name"), kind);
+    const file = await market.resolvePreviewFile(c.req.param("sourceId"), c.req.param("name"), kind);
     const res = streamFileWithRange(c.req.raw, file, getMimeType(file));
     res.headers.set("X-Content-Type-Options", "nosniff");
     res.headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
     return res;
   });
+
+  app.post(`${base}/templates/:sourceId/:name/prepare`, async (c) =>
+    c.json({ issue: await market.prepare(c.req.param("sourceId"), c.req.param("name")) }),
+  );
 
   app.post(`${base}/sources/inspect`, async (c) => {
     const body = await readBody(c);

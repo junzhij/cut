@@ -148,10 +148,10 @@ function SourceRow({
             {source.commit && <span className="cut-mono"> @ {source.commit.slice(0, 7)}</span>}
             {" · "}
             {syncing
-              ? l("正在下载…", "Downloading…")
+              ? l("正在读取目录…", "Reading catalog…")
               : source.ready
                 ? l(`${source.templateCount} 个模板`, `${source.templateCount} template(s)`)
-                : l("还没有下载", "Not downloaded yet")}
+                : l("还没有读取", "Not read yet")}
           </div>
         </div>
         <label
@@ -216,7 +216,7 @@ function SourceRow({
               ) : (
                 <ArrowsClockwise size={12} />
               )}
-              {source.ready ? l("检查更新", "Check for updates") : l("下载", "Download")}
+              {source.ready ? l("检查更新", "Check for updates") : l("读取", "Read")}
             </button>
           )}
           {source.kind === "github" &&

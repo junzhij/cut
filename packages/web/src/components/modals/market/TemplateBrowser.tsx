@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import type { MarketTemplate, TemplateSourceRecord } from "@cut/shared";
-import { ArrowLeft, FilmSlate, MagnifyingGlass, Plus, Sparkle } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MarketTemplate, TemplateIssue, TemplateSourceRecord } from "@cut/shared";
+import { ArrowLeft, FilmSlate, MagnifyingGlass, Plus, Sparkle, SpinnerGap } from "@phosphor-icons/react";
+import { api } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
+import { marketErrorText, marketIssueText } from "./marketText";
 import {
   commonTags,
   EMPTY_MARKET_FILTER,
@@ -17,14 +19,65 @@ interface TemplateBrowserProps {
   inProject: boolean;
   canInsert: boolean;
   onInsert: (template: MarketTemplate) => void;
+  /** Called after a template's files were fetched, so that lists and counts are read again. */
+  onPrepared: () => Promise<unknown>;
   onOpenSources: () => void;
 }
 
+type Preparation =
+  | { state: "loading" }
+  | { state: "ready" }
+  | { state: "rejected"; issue: TemplateIssue }
+  | { state: "failed"; error: unknown };
+
+/** Fetches and checks the selected template; it may be inserted only once that is done. */
+function usePreparation(template: MarketTemplate | null, onPrepared: () => Promise<unknown>) {
+  const [result, setResult] = useState<{ id: string; value: Preparation } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const onPreparedRef = useRef(onPrepared);
+  onPreparedRef.current = onPrepared;
+  const id = template?.id ?? null;
+  const sourceId = template?.sourceId;
+  const name = template?.name;
+
+  useEffect(() => {
+    if (!id || !sourceId || !name) return;
+    let cancelled = false;
+    const finish = (value: Preparation) => {
+      if (!cancelled) setResult({ id, value });
+    };
+    setResult(null);
+    api.prepareMarketTemplate(sourceId, name).then(
+      ({ issue }) => {
+        finish(issue ? { state: "rejected", issue } : { state: "ready" });
+        void onPreparedRef.current();
+      },
+      (error: unknown) => finish({ state: "failed", error }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [id, sourceId, name, attempt]);
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const preparation: Preparation =
+    result && result.id === id ? result.value : { state: "loading" };
+  return { preparation, retry };
+}
+
 /** Plays pictures and films only; a template's own page is never run inside the market. */
-function TemplatePreview({ template, autoPlay }: { template: MarketTemplate; autoPlay: boolean }) {
+function TemplatePreview({
+  template,
+  allowVideo,
+  autoPlay,
+}: {
+  template: MarketTemplate;
+  allowVideo: boolean;
+  autoPlay: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [template.id]);
-  if (!failed && template.videoUrl && (autoPlay || !template.posterUrl)) {
+  if (!failed && allowVideo && template.videoUrl && (autoPlay || !template.posterUrl)) {
     return (
       <video
         src={template.videoUrl}
@@ -68,9 +121,10 @@ export function TemplateBrowser({
   inProject,
   canInsert,
   onInsert,
+  onPrepared,
   onOpenSources,
 }: TemplateBrowserProps) {
-  const { l } = useI18n();
+  const { locale, l } = useI18n();
   const [filter, setFilter] = useState<MarketFilter>(EMPTY_MARKET_FILTER);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -86,6 +140,7 @@ export function TemplateBrowser({
     [templates, filter.sourceId],
   );
   const selected = visible.find((t) => t.id === selectedId) ?? null;
+  const { preparation, retry } = usePreparation(selected, onPrepared);
   const enabledSources = sources.filter((s) => s.enabled && s.templateCount > 0);
   const patch = (next: Partial<MarketFilter>) => setFilter((f) => ({ ...f, ...next }));
 
@@ -219,8 +274,16 @@ export function TemplateBrowser({
                       containIntrinsicSize: "168px 158px",
                     }}
                   >
-                    <div className="aspect-video" style={{ background: "var(--cut-code-bg)" }}>
-                      <TemplatePreview template={template} autoPlay={hoverId === template.id} />
+                    {/* A picture swapped for its film between press and release would swallow the click */}
+                    <div
+                      className="aspect-video [&>*]:pointer-events-none"
+                      style={{ background: "var(--cut-code-bg)" }}
+                    >
+                      <TemplatePreview
+                        template={template}
+                        allowVideo={template.downloaded}
+                        autoPlay={hoverId === template.id}
+                      />
                     </div>
                     <div className="px-2.5 py-2 space-y-0.5">
                       <div
@@ -266,7 +329,7 @@ export function TemplateBrowser({
               className="aspect-video rounded-lg overflow-hidden"
               style={{ background: "var(--cut-code-bg)", border: "1px solid var(--cut-border)" }}
             >
-              <TemplatePreview template={selected} autoPlay />
+              <TemplatePreview template={selected} allowVideo autoPlay />
             </div>
             <div className="space-y-1">
               <h3 className="text-[14px] font-semibold" style={{ color: "var(--cut-heading)" }}>
@@ -320,6 +383,33 @@ export function TemplateBrowser({
             className="p-3 space-y-2 shrink-0"
             style={{ borderTop: "1px solid var(--cut-border)" }}
           >
+            {preparation.state === "rejected" && (
+              <p
+                role="alert"
+                data-testid="market-template-issue"
+                className="text-[11.5px] break-words"
+                style={{ color: "var(--cut-accent-red)" }}
+              >
+                {l("没有通过检查，不能插入。", "Did not pass the checks and cannot be inserted. ")}
+                {marketIssueText(preparation.issue, locale)}
+              </p>
+            )}
+            {preparation.state === "failed" && (
+              <div
+                role="alert"
+                className="text-[11.5px] flex items-center justify-between gap-2"
+                style={{ color: "var(--cut-accent-red)" }}
+              >
+                <span className="min-w-0">{marketErrorText(preparation.error, locale)}</span>
+                <button
+                  type="button"
+                  onClick={retry}
+                  className="cut-btn-secondary h-7 px-2.5 text-[11.5px] shrink-0"
+                >
+                  {l("重试", "Retry")}
+                </button>
+              </div>
+            )}
             {!canInsert && (
               <p className="text-[11.5px]" style={{ color: "var(--cut-text-secondary)" }}>
                 {inProject
@@ -330,12 +420,18 @@ export function TemplateBrowser({
             <button
               type="button"
               data-testid="market-insert-btn"
-              disabled={!canInsert}
+              disabled={!canInsert || preparation.state !== "ready"}
               onClick={() => onInsert(selected)}
               className="cut-btn-primary w-full h-9 text-[12.5px] inline-flex items-center justify-center gap-1.5"
             >
-              <Plus size={13} />
-              {l("插入到播放头位置", "Insert at playhead")}
+              {preparation.state === "loading" ? (
+                <SpinnerGap size={13} className="animate-spin" />
+              ) : (
+                <Plus size={13} />
+              )}
+              {preparation.state === "loading"
+                ? l("正在下载并检查…", "Downloading and checking…")
+                : l("插入到播放头位置", "Insert at playhead")}
             </button>
           </div>
         </aside>

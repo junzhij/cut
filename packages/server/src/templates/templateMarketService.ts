@@ -8,17 +8,13 @@ import {
   type TemplateUpdateCheck,
 } from "@cut/shared";
 import type { RegistryItem } from "@cut/core/registry";
-import { randomBytes } from "node:crypto";
 import {
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { defaultCutHomeDir } from "../db/client.js";
 import {
   installOfflineRegistryBlock,
@@ -28,14 +24,24 @@ import { atomicWriteFileSync } from "../projects/projectStatePaths.js";
 import { TemplateMarketError } from "./errors.js";
 import {
   COMMIT_RE,
-  downloadGithubFiles,
+  downloadGithubFile,
+  forEachLimited,
+  gitBlobSha,
+  listGithubFiles,
   parseGithubRepo,
   resolveGithubCommit,
   type FetchLike,
-} from "./githubArchive.js";
+  type RepoFile,
+} from "./githubRepo.js";
 import { installTemplateFiles } from "./installTemplate.js";
-import { validateTemplateRepo, type ValidatedTemplate } from "./validateTemplates.js";
+import {
+  checkTemplateFiles,
+  readTemplateCatalog,
+  type CatalogTemplate,
+  type TemplateCatalog,
+} from "./validateTemplates.js";
 
+const FILE_DOWNLOADS = 6;
 const OFFICIAL_REPO = { owner: "junzhij", repo: "cut-template" } as const;
 
 /** One GitHub source as saved in sources.json. */
@@ -55,11 +61,16 @@ interface StoredState {
   sources: StoredSource[];
 }
 
-/** What one downloaded commit holds, written beside its files. */
-interface SourceIndex {
-  name: string;
-  templates: ValidatedTemplate[];
-  issues: TemplateIssue[];
+/** What one commit offers. Saved per commit; templates are downloaded beside it when selected. */
+interface SavedCatalog extends TemplateCatalog {
+  /** Templates whose files were downloaded and did not pass, by name. */
+  rejected: Record<string, TemplateIssue>;
+}
+
+interface FoundTemplate {
+  source: StoredSource;
+  commit: string;
+  template: CatalogTemplate;
 }
 
 export interface TemplateMarketOptions {
@@ -99,7 +110,7 @@ function officialSource(): StoredSource {
 function toMarketTemplate(
   source: { id: string; name: string },
   item: RegistryItem,
-  preview: { poster: string | null; video: string | null },
+  state: { poster: boolean; video: boolean; downloaded: boolean; issue: TemplateIssue | null },
 ): MarketTemplate {
   const previewBase = `/api/cut/market/templates/${encodeURIComponent(source.id)}/${item.name}`;
   return {
@@ -119,8 +130,10 @@ function toMarketTemplate(
       ({ key, label, type }) => ({ key, label, type }),
     ),
     fileCount: item.files.length,
-    posterUrl: preview.poster ? `${previewBase}/poster` : null,
-    videoUrl: preview.video ? `${previewBase}/video` : null,
+    posterUrl: state.poster ? `${previewBase}/poster` : null,
+    videoUrl: state.video ? `${previewBase}/video` : null,
+    downloaded: state.downloaded,
+    issue: state.issue,
   };
 }
 
@@ -128,7 +141,8 @@ export class TemplateMarketService {
   readonly dir: string;
   private readonly registryDir?: string;
   private readonly fetchImpl: FetchLike;
-  private readonly indexes = new Map<string, SourceIndex>();
+  private readonly catalogs = new Map<string, SavedCatalog>();
+  private readonly downloads = new Map<string, Promise<Buffer>>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(options: TemplateMarketOptions = {}) {
@@ -171,62 +185,112 @@ export class TemplateMarketService {
     return source;
   }
 
-  // ── Downloaded commits ──────────────────────────────────────────────────
+  // ── Catalogs and files of a commit ──────────────────────────────────────
 
   private commitDir(sourceId: string, commit: string): string {
     return join(this.dir, "cache", sourceId, commit);
   }
 
-  private readIndex(sourceId: string, commit: string | null): SourceIndex | null {
+  private catalogPath(sourceId: string, commit: string): string {
+    return join(this.commitDir(sourceId, commit), "catalog.json");
+  }
+
+  private readCatalog(sourceId: string, commit: string | null): SavedCatalog | null {
     if (!commit) return null;
-    const path = join(this.commitDir(sourceId, commit), "index.json");
+    const path = this.catalogPath(sourceId, commit);
     if (!existsSync(path)) {
-      this.indexes.delete(path);
+      this.catalogs.delete(path);
       return null;
     }
-    const cached = this.indexes.get(path);
+    const cached = this.catalogs.get(path);
     if (cached) return cached;
     try {
-      const index = JSON.parse(readFileSync(path, "utf8")) as SourceIndex;
-      this.indexes.set(path, index);
-      return index;
+      const catalog = JSON.parse(readFileSync(path, "utf8")) as SavedCatalog;
+      this.catalogs.set(path, catalog);
+      return catalog;
     } catch {
       return null;
     }
   }
 
-  private async ensureCommit(
+  private writeCatalog(sourceId: string, commit: string, catalog: SavedCatalog): void {
+    const path = this.catalogPath(sourceId, commit);
+    atomicWriteFileSync(path, JSON.stringify(catalog));
+    this.catalogs.set(path, catalog);
+  }
+
+  /** Fetches the file list and the manifests of a commit, and nothing else. */
+  private async ensureCatalog(
     source: Pick<StoredSource, "id" | "owner" | "repo">,
     commit: string,
-  ): Promise<SourceIndex> {
+  ): Promise<SavedCatalog> {
     // The commit becomes a folder name below
     if (!COMMIT_RE.test(commit)) throw new TemplateMarketError("invalid_ref", "Invalid commit");
-    const existing = this.readIndex(source.id, commit);
+    const existing = this.readCatalog(source.id, commit);
     if (existing) return existing;
-    const files = await downloadGithubFiles(source, commit, this.fetchImpl);
-    const repo = validateTemplateRepo(files, `${source.owner}/${source.repo}`);
-    const index: SourceIndex = {
-      name: repo.name,
-      templates: repo.templates,
-      issues: repo.issues,
-    };
-    const target = this.commitDir(source.id, commit);
-    const staging = `${target}.tmp-${randomBytes(4).toString("hex")}`;
-    try {
-      for (const [path, data] of repo.contents) {
-        const file = join(staging, "templates", ...path.split("/"));
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, data);
+    const catalog = await readTemplateCatalog(
+      await listGithubFiles(source, commit, this.fetchImpl),
+      (file) => downloadGithubFile(source, commit, file, this.fetchImpl),
+      `${source.owner}/${source.repo}`,
+    );
+    const saved: SavedCatalog = { ...catalog, rejected: {} };
+    this.writeCatalog(source.id, commit, saved);
+    return saved;
+  }
+
+  private localPath({ source, commit, template }: FoundTemplate, file: RepoFile): string {
+    return join(
+      this.commitDir(source.id, commit),
+      "templates",
+      template.item.name,
+      ...file.path.split("/"),
+    );
+  }
+
+  /** A template's file at the saved commit: the local copy while intact, else a new download. */
+  private loadFile(found: FoundTemplate, file: RepoFile): Promise<Buffer> {
+    const path = this.localPath(found, file);
+    const running = this.downloads.get(path);
+    if (running) return running;
+    const load = (async () => {
+      if (existsSync(path)) {
+        const local = readFileSync(path);
+        if (gitBlobSha(local) === file.sha) return local;
       }
-      mkdirSync(staging, { recursive: true });
-      writeFileSync(join(staging, "index.json"), JSON.stringify(index));
-      rmSync(target, { recursive: true, force: true });
-      renameSync(staging, target);
-    } catch (err) {
-      rmSync(staging, { recursive: true, force: true });
-      throw err;
+      const data = await downloadGithubFile(
+        found.source,
+        found.commit,
+        { ...file, path: `${found.template.folder}/${file.path}` },
+        this.fetchImpl,
+      );
+      atomicWriteFileSync(path, data);
+      return data;
+    })().finally(() => this.downloads.delete(path));
+    this.downloads.set(path, load);
+    return load;
+  }
+
+  /** Fetches a template's files and checks their content. Insertion goes through here as well. */
+  private async loadTemplate(
+    found: FoundTemplate,
+  ): Promise<{ files: Map<string, Buffer>; issue: TemplateIssue | null }> {
+    const { source, commit, template } = found;
+    const name = template.item.name;
+    const loaded = new Map<string, Buffer>();
+    await forEachLimited(template.files, FILE_DOWNLOADS, async (file) => {
+      loaded.set(file.path, await this.loadFile(found, file));
+    });
+    const files = new Map(template.files.map(({ path }) => [path, loaded.get(path)!]));
+    const issue = checkTemplateFiles(name, files);
+    // The source may have moved on to another commit meanwhile
+    const catalog = this.readCatalog(source.id, commit);
+    if (catalog && JSON.stringify(catalog.rejected[name] ?? null) !== JSON.stringify(issue)) {
+      const rejected = { ...catalog.rejected };
+      if (issue) rejected[name] = issue;
+      else delete rejected[name];
+      this.writeCatalog(source.id, commit, { ...catalog, rejected });
     }
-    return index;
+    return { files, issue };
   }
 
   /** Removes downloads that no saved source uses, such as a repository that was looked at only. */
@@ -248,19 +312,21 @@ export class TemplateMarketService {
   // ── Sources ─────────────────────────────────────────────────────────────
 
   private describe(source: StoredSource): TemplateSourceRecord {
-    const index = this.readIndex(source.id, source.commit);
+    const catalog = this.readCatalog(source.id, source.commit);
     return {
       id: source.id,
       kind: source.id === OFFICIAL_TEMPLATE_SOURCE_ID ? "official" : "github",
-      name: index?.name ?? `${source.owner}/${source.repo}`,
+      name: catalog?.name ?? `${source.owner}/${source.repo}`,
       owner: source.owner,
       repo: source.repo,
       ref: source.ref,
       commit: source.commit,
       enabled: source.enabled,
-      templateCount: index?.templates.length ?? 0,
-      issues: index?.issues ?? [],
-      ready: index !== null,
+      templateCount: catalog
+        ? catalog.templates.length - Object.keys(catalog.rejected).length
+        : 0,
+      issues: catalog ? [...catalog.issues, ...Object.values(catalog.rejected)] : [],
+      ready: catalog !== null,
       updatedAt: source.updatedAt,
     };
   }
@@ -289,13 +355,13 @@ export class TemplateMarketService {
     ];
   }
 
-  /** Downloads and checks a repository without adding it. */
+  /** Reads what a repository offers without adding it. */
   inspect(input: { repo: string; ref?: string | null }): Promise<TemplateInspection> {
     return this.exclusive(async () => {
       const target = parseGithubRepo(input.repo, input.ref);
       const id = githubSourceId(target.owner, target.repo);
       const commit = await resolveGithubCommit(target, this.fetchImpl);
-      const index = await this.ensureCommit({ id, ...target }, commit);
+      const catalog = await this.ensureCatalog({ id, ...target }, commit);
       const state = this.readState();
       this.pruneCache(state, { id, commit });
       return {
@@ -304,13 +370,13 @@ export class TemplateMarketService {
         repo: target.repo,
         ref: target.ref,
         commit,
-        name: index.name,
-        templates: index.templates.map(({ item }) => ({
+        name: catalog.name,
+        templates: catalog.templates.map(({ item }) => ({
           name: item.name,
           title: item.title,
           license: item.license ?? null,
         })),
-        issues: index.issues,
+        issues: catalog.issues,
         alreadyAdded: state.sources.some((s) => s.id === id),
       };
     });
@@ -328,8 +394,8 @@ export class TemplateMarketService {
       if (this.readState().sources.some((s) => s.id === id)) {
         throw new TemplateMarketError("source_exists", "This repository is already added", 409);
       }
-      const index = await this.ensureCommit({ id, ...target }, input.commit);
-      if (index.templates.length === 0) {
+      const catalog = await this.ensureCatalog({ id, ...target }, input.commit);
+      if (catalog.templates.length === 0) {
         throw new TemplateMarketError(
           "no_templates",
           "This repository has no template that can be used",
@@ -355,8 +421,8 @@ export class TemplateMarketService {
     return this.exclusive(async () => {
       const source = this.findSource(this.readState(), id);
       const latestCommit = await resolveGithubCommit(source, this.fetchImpl);
-      const current = this.readIndex(id, source.commit);
-      const latest = await this.ensureCommit(source, latestCommit);
+      const current = this.readCatalog(id, source.commit);
+      const latest = await this.ensureCatalog(source, latestCommit);
       this.pruneCache(this.readState(), { id, commit: latestCommit });
 
       const before = new Map(current?.templates.map((t) => [t.item.name, t]) ?? []);
@@ -365,8 +431,8 @@ export class TemplateMarketService {
       for (const [name, next] of after) {
         const previous = before.get(name);
         if (!previous) continue;
-        const old = new Map(previous.files.map((f) => [f.path, f.sha256]));
-        const now = new Map(next.files.map((f) => [f.path, f.sha256]));
+        const old = new Map(previous.files.map((f) => [f.path, f.sha]));
+        const now = new Map(next.files.map((f) => [f.path, f.sha]));
         const files = [...new Set([...old.keys(), ...now.keys()])].filter(
           (path) => old.get(path) !== now.get(path),
         );
@@ -386,13 +452,13 @@ export class TemplateMarketService {
     });
   }
 
-  /** Switches a source to a commit, or downloads its current one again. */
+  /** Switches a source to a commit, or reads its current one again. */
   applyUpdate(id: string, commit?: string): Promise<TemplateSourceRecord> {
     return this.exclusive(async () => {
       const source = this.findSource(this.readState(), id);
       const target =
         commit ?? source.commit ?? (await resolveGithubCommit(source, this.fetchImpl));
-      await this.ensureCommit(source, target);
+      await this.ensureCatalog(source, target);
       const state = this.readState();
       const saved = this.findSource(state, id);
       saved.commit = target;
@@ -437,62 +503,76 @@ export class TemplateMarketService {
     const fromRepos = state.sources
       .filter((source) => source.enabled)
       .flatMap((source) => {
-        const index = this.readIndex(source.id, source.commit);
-        return (index?.templates ?? []).map((t) =>
-          toMarketTemplate({ id: source.id, name: index!.name }, t.item, t),
-        );
+        const catalog = this.readCatalog(source.id, source.commit);
+        return (catalog?.templates ?? []).map((template) => {
+          const found = { source, commit: source.commit!, template };
+          return toMarketTemplate({ id: source.id, name: catalog!.name }, template.item, {
+            poster: template.poster !== null,
+            video: template.video !== null,
+            downloaded: template.files.every((file) => existsSync(this.localPath(found, file))),
+            issue: catalog!.rejected[template.item.name] ?? null,
+          });
+        });
       });
     const bundled = state.bundledEnabled
       ? listOfflineRegistryCatalog(this.registryDir).map((item) =>
           toMarketTemplate({ id: BUNDLED_TEMPLATE_SOURCE_ID, name: "Cut" }, item, {
-            poster: null,
-            video: null,
+            poster: false,
+            video: false,
+            downloaded: true,
+            issue: null,
           }),
         )
       : [];
     return [...fromRepos, ...bundled];
   }
 
-  private findTemplate(
-    sourceId: string,
-    name: string,
-  ): { source: StoredSource; index: SourceIndex; template: ValidatedTemplate; dir: string } {
+  private findTemplate(sourceId: string, name: string): FoundTemplate {
     const source = this.findSource(this.readState(), sourceId);
     if (!source.enabled) {
       throw new TemplateMarketError("source_disabled", "This template source is turned off", 409);
     }
-    const index = this.readIndex(sourceId, source.commit);
-    if (!index) {
+    const catalog = this.readCatalog(sourceId, source.commit);
+    if (!catalog) {
       throw new TemplateMarketError(
         "source_not_ready",
         "This template source has to be downloaded again",
         409,
       );
     }
-    const template = index.templates.find((t) => t.item.name === name);
+    const template = catalog.templates.find((t) => t.item.name === name);
     if (!template) {
       throw new TemplateMarketError("template_not_found", "Template not found", 404);
     }
-    return {
-      source,
-      index,
-      template,
-      dir: join(this.commitDir(sourceId, source.commit!), "templates", name),
-    };
+    return { source, commit: source.commit!, template };
   }
 
-  resolvePreviewFile(sourceId: string, name: string, kind: "poster" | "video"): string {
-    const { template, dir } = this.findTemplate(sourceId, name);
-    const path = template[kind];
-    const file = path ? join(dir, ...path.split("/")) : null;
-    if (!file || !existsSync(file)) {
+  /** Downloads and checks one template. Resolves to what is wrong with it, or null. */
+  async prepare(sourceId: string, name: string): Promise<TemplateIssue | null> {
+    if (sourceId === BUNDLED_TEMPLATE_SOURCE_ID) return null;
+    return (await this.loadTemplate(this.findTemplate(sourceId, name))).issue;
+  }
+
+  async resolvePreviewFile(
+    sourceId: string,
+    name: string,
+    kind: "poster" | "video",
+  ): Promise<string> {
+    const found = this.findTemplate(sourceId, name);
+    const file = found.template[kind];
+    if (!file) {
       throw new TemplateMarketError("template_not_found", "This template has no preview", 404);
     }
-    return file;
+    const path = this.localPath(found, file);
+    if (!existsSync(path)) await this.loadFile(found, file);
+    return path;
   }
 
   /** `name` is a bundled item's name or a market id such as `owner~repo/name`. */
-  install(projectDir: string, name: string): { written: string[]; block: RegistryItem } {
+  async install(
+    projectDir: string,
+    name: string,
+  ): Promise<{ written: string[]; block: RegistryItem }> {
     const id = name.trim();
     const slash = id.indexOf("/");
     const sourceId = slash === -1 ? BUNDLED_TEMPLATE_SOURCE_ID : id.slice(0, slash);
@@ -504,19 +584,25 @@ export class TemplateMarketService {
         registryDir: this.registryDir,
       });
     }
-    const { source, template, dir } = this.findTemplate(sourceId, templateName);
+    const found = this.findTemplate(sourceId, templateName);
+    const { source, commit, template } = found;
+    const { files, issue } = await this.loadTemplate(found);
+    if (issue) {
+      throw new TemplateMarketError(
+        "template_rejected",
+        `This template did not pass the checks (${issue.code}${issue.detail ? `: ${issue.detail}` : ""})`,
+        422,
+      );
+    }
     const written = installTemplateFiles({
       projectDir,
       sourceId,
       name: templateName,
-      files: template.files.map(({ path }) => ({
-        path,
-        data: readFileSync(join(dir, ...path.split("/"))),
-      })),
+      files: [...files].map(([path, data]) => ({ path, data })),
       origin: {
         template: id,
         repository: `https://github.com/${source.owner}/${source.repo}`,
-        commit: source.commit,
+        commit,
         ...(template.item.author ? { author: template.item.author } : {}),
         ...(template.item.license ? { license: template.item.license } : {}),
       },

@@ -19,6 +19,8 @@ const make = (name: string, over: Partial<MarketTemplate> = {}): MarketTemplate 
   fileCount: 1,
   posterUrl: null,
   videoUrl: null,
+  downloaded: true,
+  issue: null,
   ...over,
 });
 

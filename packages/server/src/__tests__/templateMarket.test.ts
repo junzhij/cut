@@ -13,13 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installOfflineRegistryBlock } from "../projects/offlineRegistry.js";
 import { createTemplateMarketRoutes } from "../routes/templateMarket.js";
-import { parseGithubRepo, readTarFiles } from "../templates/githubArchive.js";
+import { listGithubFiles, parseGithubRepo } from "../templates/githubRepo.js";
 import { TemplateMarketService } from "../templates/templateMarketService.js";
-import { findForbiddenAddress, validateTemplateRepo } from "../templates/validateTemplates.js";
+import { findForbiddenAddress } from "../templates/validateTemplates.js";
 import {
   compositionHtml,
   FakeGithub,
-  makeTar,
   PNG,
   repoFiles,
   templateFiles,
@@ -53,14 +52,22 @@ async function codeOf(promise: Promise<unknown>): Promise<string | undefined> {
   );
 }
 
-const asMap = (files: Record<string, string | Buffer>) =>
-  new Map(Object.entries(files).map(([path, data]) => [path, Buffer.from(data)]));
+let checked = 0;
 
-function issueFor(options: Parameters<typeof templateFiles>[1], extra = {}): string | undefined {
-  const files = { ...repoFiles({ x1: templateFiles("x1", options) }), ...extra };
-  const result = validateTemplateRepo(asMap(files), "x");
-  expect(result.templates.length + result.issues.length).toBe(1);
-  return result.issues[0]?.code;
+/** The reason one template is refused, whether its catalog entry or its content is at fault. */
+async function issueFor(
+  options: Parameters<typeof templateFiles>[1],
+  extra = {},
+): Promise<string | undefined> {
+  const commit = (++checked).toString(16).padStart(40, "0");
+  github.commit(REPO, commit, { ...repoFiles({ x1: templateFiles("x1", options) }), ...extra });
+  const seen = await market.inspect({ repo: REPO });
+  expect(seen.templates.length + seen.issues.length).toBe(1);
+  if (seen.issues[0]) return seen.issues[0].code;
+  await market.addSource({ repo: REPO, commit });
+  const issue = await market.prepare(SOURCE, "x1");
+  await market.removeSource(SOURCE);
+  return issue?.code;
 }
 
 describe("repository addresses", () => {
@@ -94,71 +101,46 @@ describe("repository addresses", () => {
   });
 });
 
-describe("archives", () => {
-  test("keeps regular files inside the repository folder only", () => {
-    const files = readTarFiles(
-      makeTar([
-        { path: "r-1/ok.txt", data: "ok" },
-        { path: "r-1/link.txt", type: "2", link: "/etc/passwd" },
-        { path: "r-1/../../up.txt", data: "x" },
-        { path: "r-1/.git/config", data: "x" },
-        { path: "r-1/a\\b.txt", data: "x" },
-      ]),
-    );
-    expect([...files.keys()]).toEqual(["ok.txt"]);
-  });
-
-  test("reads the long names git writes", () => {
-    const long = `r-1/${"d".repeat(60)}/${"f".repeat(80)}.txt`;
-    const body = ` path=${long}\n`;
-    const length = body.length + String(body.length + 3).length;
-    const files = readTarFiles(
-      makeTar([
-        { path: "pax", type: "x", data: `${length}${body}` },
-        { path: "r-1/short", data: "long" },
-      ]),
-    );
-    expect([...files.keys()]).toEqual([long.slice(4)]);
-  });
-
-  test("reports a cut-off archive", () => {
-    const tar = makeTar([{ path: "r-1/ok.txt", data: "x".repeat(2000) }]);
-    expect(() => readTarFiles(tar.subarray(0, 1024))).toThrow("damaged");
-  });
+test("the file list keeps regular files with safe names only", async () => {
+  github.commit(
+    REPO,
+    B,
+    { "ok.txt": "ok", ".git/config": "x", "a\\b.txt": "x", "../up.txt": "x" },
+    { links: ["link.txt"] },
+  );
+  const files = await listGithubFiles({ owner: "demo", repo: "motion-kit" }, B, github.fetch);
+  expect([...files.keys()]).toEqual(["ok.txt"]);
 });
 
 describe("template checks", () => {
-  test("a normal template passes and keeps its composition first", () => {
-    const result = validateTemplateRepo(asMap(repoFiles({ x1: templateFiles("x1") })), "x");
-    expect(result.issues).toEqual([]);
-    expect(result.templates[0]!.files.map((f) => f.path)).toEqual(["x1.html", "assets/mark.png"]);
-    expect(result.templates[0]!.poster).toBe("poster.png");
+  test("a normal template passes", async () => {
+    expect(await issueFor({})).toBeUndefined();
   });
 
-  test("refuses what could reach outside the template", () => {
+  test("refuses what could reach outside the template", async () => {
     const html = (extra: string) => ({ html: compositionHtml("x1", "x", extra) });
-    expect(issueFor(html('<img src="https://evil.example/a.png">'))).toBe("external_url");
-    expect(issueFor(html('<script src="//evil.example/a.js"></script>'))).toBe("external_url");
+    expect(await issueFor(html('<img src="https://evil.example/a.png">'))).toBe("external_url");
+    expect(await issueFor(html('<script src="//evil.example/a.js"></script>'))).toBe("external_url");
     expect(
-      issueFor(html('<script src="https://cdn.jsdelivr.net/gh/a/b@1.0.0/x.js"></script>')),
+      await issueFor(html('<script src="https://cdn.jsdelivr.net/gh/a/b@1.0.0/x.js"></script>')),
     ).toBe("external_url");
-    expect(issueFor(html("<script>new WebSocket(u)</script>"))).toBe("network_code");
-    expect(issueFor(html('<iframe src="x1.html"></iframe>'))).toBe("network_code");
-    expect(issueFor(html('<img src="../../index.html">'))).toBe("unlisted_reference");
-    expect(issueFor(html('<img src="assets/gone.png">'))).toBe("unlisted_reference");
+    expect(await issueFor(html("<script>new WebSocket(u)</script>"))).toBe("network_code");
+    expect(await issueFor(html('<iframe src="x1.html"></iframe>'))).toBe("network_code");
+    expect(await issueFor(html('<img src="../../index.html">'))).toBe("unlisted_reference");
+    expect(await issueFor(html('<img src="assets/gone.png">'))).toBe("unlisted_reference");
   });
 
-  test("refuses broken or unsupported manifests", () => {
+  test("refuses broken or unsupported manifests", async () => {
     const files = (path: string) => ({ manifest: { files: [{ path }] } });
-    expect(issueFor(files("../../../etc/passwd"))).toBe("unsafe_path");
-    expect(issueFor(files("/etc/passwd"))).toBe("unsafe_path");
-    expect(issueFor(files("gone.html"))).toBe("missing_file");
-    expect(issueFor(files("run.sh"), { "blocks/x1/run.sh": "x" })).toBe("unsupported_file");
-    expect(issueFor(files("assets/mark.png"))).toBe("no_composition");
-    expect(issueFor({ manifest: { registryDependencies: ["y"] } })).toBe("has_dependencies");
-    expect(issueFor({ manifest: { duration: -1 } })).toBe("invalid_field");
-    expect(issueFor({ manifest: { name: "other" } })).toBe("invalid_manifest");
-    expect(issueFor({ manifest: { params: [{ key: "a;b", type: "text" }] } })).toBe("invalid_field");
+    expect(await issueFor(files("../../../etc/passwd"))).toBe("unsafe_path");
+    expect(await issueFor(files("/etc/passwd"))).toBe("unsafe_path");
+    expect(await issueFor(files("gone.html"))).toBe("missing_file");
+    expect(await issueFor(files("run.sh"), { "blocks/x1/run.sh": "x" })).toBe("unsupported_file");
+    expect(await issueFor(files("assets/mark.png"))).toBe("no_composition");
+    expect(await issueFor({ manifest: { registryDependencies: ["y"] } })).toBe("has_dependencies");
+    expect(await issueFor({ manifest: { duration: -1 } })).toBe("invalid_field");
+    expect(await issueFor({ manifest: { name: "other" } })).toBe("invalid_manifest");
+    expect(await issueFor({ manifest: { params: [{ key: "a;b", type: "text" }] } })).toBe("invalid_field");
   });
 
   test("licence links and namespaces are not addresses it loads", () => {
@@ -190,11 +172,14 @@ describe("sources", () => {
     expect(market.listSources()).toHaveLength(2);
 
     await market.addSource({ repo: REPO, commit: seen.commit });
-    // One ref list and one archive: confirming used the files already checked
-    expect(github.requests).toHaveLength(2);
+    // Confirming used what was already read, and no template was downloaded
+    expect(github.requests).toHaveLength(4);
+    expect(github.downloads).toEqual(["registry.json", "blocks/intro/registry-item.json"]);
     expect(market.listTemplates().find((t) => t.id === `${SOURCE}/intro`)).toMatchObject({
       type: "block",
       license: "MIT",
+      downloaded: false,
+      issue: null,
       posterUrl: `/api/cut/market/templates/${SOURCE}/intro/poster`,
     });
     expect(await codeOf(market.addSource({ repo: REPO, commit: A }))).toBe("source_exists");
@@ -216,6 +201,16 @@ describe("sources", () => {
       fetchImpl: () => Promise.reject(new Error("down")),
     });
     expect(await codeOf(offline.inspect({ repo: REPO }))).toBe("network");
+    const limited = new TemplateMarketService({
+      dir: join(root, "limited"),
+      fetchImpl: (url) =>
+        url.startsWith("https://api.")
+          ? Promise.resolve(
+              new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+            )
+          : github.fetch(url),
+    });
+    expect(await codeOf(limited.inspect({ repo: REPO }))).toBe("rate_limited");
   });
 
   test("stays at its commit until the person updates it", async () => {
@@ -250,7 +245,7 @@ describe("sources", () => {
     expect(market.listTemplates().map((t) => t.id)).toEqual([`${SOURCE}/intro`]);
     await market.setEnabled(SOURCE, false);
     expect(market.listTemplates()).toEqual([]);
-    expect(() => market.install(project, `${SOURCE}/intro`)).toThrow("turned off");
+    await expect(market.install(project, `${SOURCE}/intro`)).rejects.toThrow("turned off");
     expect(await codeOf(market.removeSource("cut-template"))).toBe("builtin_source");
     await market.removeSource(SOURCE);
     expect(existsSync(join(root, "market", "cache", SOURCE))).toBe(false);
@@ -269,8 +264,8 @@ describe("inserting", () => {
   const first = `compositions/templates/${SOURCE}/intro/intro.html`;
   beforeEach(() => market.addSource({ repo: REPO, commit: A }));
 
-  test("writes inside the template's own folder whatever the manifest asks for", () => {
-    const { written, block } = market.install(project, `${SOURCE}/intro`);
+  test("writes inside the template's own folder whatever the manifest asks for", async () => {
+    const { written, block } = await market.install(project, `${SOURCE}/intro`);
     expect(written).toEqual([first, `compositions/templates/${SOURCE}/intro/assets/mark.png`]);
     expect(block.name).toBe("intro");
     expect(readFileSync(join(project, "index.html"), "utf8")).toBe("my page");
@@ -281,40 +276,87 @@ describe("inserting", () => {
     expect(origin).toMatchObject({ repository: "https://github.com/demo/motion-kit", commit: A });
   });
 
-  test("reuses an untouched copy and never writes over an edited one", () => {
-    market.install(project, `${SOURCE}/intro`);
-    expect(market.install(project, `${SOURCE}/intro`).written[0]).toBe(first);
+  test("reuses an untouched copy and never writes over an edited one", async () => {
+    await market.install(project, `${SOURCE}/intro`);
+    expect((await market.install(project, `${SOURCE}/intro`)).written[0]).toBe(first);
     writeFileSync(join(project, first), "my edit");
-    expect(market.install(project, `${SOURCE}/intro`).written[0]).toBe(
+    expect((await market.install(project, `${SOURCE}/intro`)).written[0]).toBe(
       `compositions/templates/${SOURCE}/intro-2/intro.html`,
     );
     expect(readFileSync(join(project, first), "utf8")).toBe("my edit");
   });
 
-  test("does not follow a project link that leads outside", () => {
+  test("does not follow a project link that leads outside", async () => {
     const outside = join(root, "outside");
     mkdirSync(outside);
     symlinkSync(outside, join(project, "compositions"));
-    expect(() => market.install(project, `${SOURCE}/intro`)).toThrow("leaves the project");
+    await expect(market.install(project, `${SOURCE}/intro`)).rejects.toThrow("leaves the project");
     expect(() => installOfflineRegistryBlock({ projectDir: project, blockName: "aurora" })).toThrow(
       "leaves the project",
     );
     expect(readdirSync(outside)).toEqual([]);
   });
 
-  test("the bundled catalog keeps files that are already in the project", () => {
-    const { written } = market.install(project, "aurora");
-    expect(market.install(project, "cut/aurora").written).toEqual(written);
+  test("the bundled catalog keeps files that are already in the project", async () => {
+    const { written } = await market.install(project, "aurora");
+    expect((await market.install(project, "cut/aurora")).written).toEqual(written);
     writeFileSync(join(project, written[0]!), "my edit");
-    market.install(project, "aurora");
+    await market.install(project, "aurora");
     expect(readFileSync(join(project, written[0]!), "utf8")).toBe("my edit");
   });
 
-  test("every bundled item may still be installed", () => {
+  test("every bundled item may still be installed", async () => {
     for (const { name } of market.listTemplates().filter((t) => t.sourceId === "cut")) {
-      expect(market.install(project, name).written.length).toBeGreaterThan(0);
+      expect((await market.install(project, name)).written.length).toBeGreaterThan(0);
     }
     expect(readFileSync(join(project, "index.html"), "utf8")).toBe("my page");
+  });
+
+  test("fetches only the selected template, once, from the saved commit", async () => {
+    await market.removeSource(SOURCE);
+    github.commit(
+      REPO,
+      A,
+      repoFiles({ intro: templateFiles("intro"), outro: templateFiles("outro") }),
+    );
+    await market.addSource({ repo: REPO, commit: A });
+    github.commit(REPO, B, repoFiles({ intro: templateFiles("intro", { mark: Buffer.from("x") }) }));
+    const before = github.requests.length;
+    expect(await market.prepare(SOURCE, "intro")).toBeNull();
+    const base = `https://raw.githubusercontent.com/${REPO}/${A}/blocks/intro`;
+    expect(github.requests.slice(before).sort()).toEqual([
+      `${base}/assets/mark.png`,
+      `${base}/intro.html`,
+    ]);
+    const ready = market.listTemplates().filter((t) => t.sourceId === SOURCE && t.downloaded);
+    expect(ready.map((t) => t.name)).toEqual(["intro"]);
+    await market.install(project, `${SOURCE}/intro`);
+    expect(github.requests).toHaveLength(before + 2);
+  });
+
+  test("a template that fails the checks is never written to a project", async () => {
+    await market.removeSource(SOURCE);
+    const html = compositionHtml("intro", "x", "<script>new WebSocket(u)</script>");
+    github.commit(REPO, A, repoFiles({ intro: templateFiles("intro", { html }) }));
+    await market.addSource({ repo: REPO, commit: A });
+    expect(await codeOf(market.install(project, `${SOURCE}/intro`))).toBe("template_rejected");
+    expect(existsSync(join(project, "compositions"))).toBe(false);
+    const source = market.listSources().find((s) => s.id === SOURCE)!;
+    expect([source.templateCount, source.issues[0]?.code]).toEqual([0, "network_code"]);
+    expect(market.listTemplates().find((t) => t.sourceId === SOURCE)?.issue?.code).toBe(
+      "network_code",
+    );
+  });
+
+  test("refuses a download that differs from the commit and replaces a changed local copy", async () => {
+    github.tampered.set("blocks/intro/intro.html", "other");
+    expect(await codeOf(market.install(project, `${SOURCE}/intro`))).toBe("bad_download");
+    github.tampered.clear();
+    await market.prepare(SOURCE, "intro");
+    const local = join(root, "market", "cache", SOURCE, A, "templates", "intro", "intro.html");
+    writeFileSync(local, "changed on disk");
+    const { written } = await market.install(project, `${SOURCE}/intro`);
+    expect(readFileSync(join(project, written[0]!), "utf8")).toBe(compositionHtml("intro", "intro"));
   });
 });
 
@@ -328,6 +370,7 @@ test("the routes answer with a reason code and serve previews locked down", asyn
   expect(await missing.json()).toMatchObject({ code: "repo_not_found" });
 
   expect((await post("/sources", { repo: REPO, commit: A })).status).toBe(200);
+  expect(await (await post(`/templates/${SOURCE}/intro/prepare`, {})).json()).toEqual({ issue: null });
   const poster = await app.request(`/api/cut/market/templates/${SOURCE}/intro/poster`);
   expect(poster.headers.get("content-type")).toBe("image/png");
   expect(poster.headers.get("x-content-type-options")).toBe("nosniff");

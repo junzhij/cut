@@ -191,6 +191,7 @@ function TemplateMarketDialog({ inProject, onInsert, onClose }: TemplateMarketMo
                 onInsert?.(template.id);
                 onClose();
               }}
+              onPrepared={load}
               onOpenSources={() => setTab("sources")}
             />
           ) : (

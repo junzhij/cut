@@ -284,6 +284,7 @@ export const StudioRightPanels = memo(function StudioRightPanels({
   } else if (activeBlockParams) {
     designBody = (
       <BlockParamsPanel
+        key={activeBlockParams.compositionPath}
         blockName={activeBlockParams.blockName}
         blockTitle={activeBlockParams.blockTitle}
         params={activeBlockParams.params}
