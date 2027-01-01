@@ -33,6 +33,7 @@ import {
   useIsDesktop,
 } from "../../lib/desktopBridge";
 import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
+import { describeSkippedUploads } from "../../lib/uploadSummary";
 import {
   broadcastComposerMentions,
   broadcastPlayheadSeek,
@@ -253,7 +254,7 @@ export function ReferencePanel({
         l(
           `已从本地添加 ${res.uploadedCount} 个参考视频`,
           `Added ${res.uploadedCount} reference video(s)`,
-        ),
+        ) + describeSkippedUploads(res.skipped, locale),
       );
     } catch (err) {
       flashStatus(localizeServerError(err instanceof Error ? err.message : String(err), locale), true);
@@ -320,12 +321,13 @@ export function ReferencePanel({
         );
         return;
       }
-      const skipText =
-        totalSkipped > 0
-          ? l(`（跳过 ${totalSkipped} 个）`, ` (${totalSkipped} skipped)`)
-          : "";
+      const skipped = [
+        ...res.skipped,
+        ...invalidFiles.map((f) => ({ filename: f.name, reason: "Unsupported reference file format" })),
+      ];
       flashStatus(
-        l(`已添加 ${res.added.length} 个参考视频${skipText}`, `Added ${res.added.length} reference video(s)${skipText}`),
+        l(`已添加 ${res.added.length} 个参考视频`, `Added ${res.added.length} reference video(s)`) +
+          describeSkippedUploads(skipped, locale),
       );
       if (res.added[0]) {
         void handleAnalyze(res.added[0].id);

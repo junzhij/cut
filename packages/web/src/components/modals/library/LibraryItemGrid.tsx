@@ -29,6 +29,7 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../../../lib/api";
 import { tryDesktopIngestDroppedFiles } from "../../../lib/desktopBridge";
+import { describeSkippedUploads } from "../../../lib/uploadSummary";
 import { isImeComposing, localizeServerError, useI18n } from "../../../lib/i18n";
 import { useLibraryStore } from "../../../stores/libraryStore";
 import { useProjectStore } from "../../../stores/projectStore";
@@ -287,7 +288,7 @@ export function LibraryItemGrid({
           l(
             `已导入 ${desktopIngest.uploadedCount} 个素材到全局库`,
             `Imported ${desktopIngest.uploadedCount} item(s) to Global Library`,
-          ),
+          ) + describeSkippedUploads(desktopIngest.skipped, locale),
         );
         return;
       }
@@ -300,15 +301,12 @@ export function LibraryItemGrid({
       if (res.items.length > 0) {
         void selectItem(res.items[0]!.id);
       }
-      const skipNote =
-        res.skipped.length > 0
-          ? l(`（跳过 ${res.skipped.length} 个不支持文件）`, ` (${res.skipped.length} skipped)`)
-          : "";
       onToast(
         l(
-          `已上传 ${res.items.length} 个素材到全局库${skipNote}`,
-          `Uploaded ${res.items.length} item(s) to Global Library${skipNote}`,
-        ),
+          `已上传 ${res.items.length} 个素材到全局库`,
+          `Uploaded ${res.items.length} item(s) to Global Library`,
+        ) + describeSkippedUploads(res.skipped, locale),
+        res.items.length === 0,
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);

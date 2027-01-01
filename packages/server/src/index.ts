@@ -2,6 +2,7 @@ import type { Server } from "bun";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { MAX_UPLOAD_FILE_BYTES } from "@cut/shared";
 import {
   createCutApp,
   type CreateCutAppOptions,
@@ -21,7 +22,8 @@ export {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-export const MAX_REQUEST_BODY_SIZE = 512 * 1024 * 1024; // 512 MiB
+/** One 512 MiB file plus the rest of its form. */
+export const MAX_REQUEST_BODY_SIZE = MAX_UPLOAD_FILE_BYTES + 1024 * 1024;
 
 export interface StartCutServerOptions extends Omit<CreateCutAppOptions, "getPort"> {
   host?: string;

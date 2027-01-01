@@ -88,7 +88,8 @@ describe("FileIngestor & RenderDownloader", () => {
     });
     expect(assetRes).toEqual({ ok: true, uploadedCount: 2 });
 
-    expect(recordedRequests.length).toBe(4);
+    // Library files share a request; references and assets go one by one
+    expect(recordedRequests.length).toBe(5);
     expect(recordedRequests[0]).toEqual({
       path: "/api/cut/library/items/upload",
       auth: "Bearer tok-ingest-1",
@@ -98,20 +99,46 @@ describe("FileIngestor & RenderDownloader", () => {
     expect(recordedRequests[1]).toEqual({
       path: "/api/cut/projects/proj-1/references",
       auth: "Bearer tok-ingest-1",
-      fieldKeys: ["files:clip1.mp4", "files:clip2.mp4"],
+      fieldKeys: ["files:clip1.mp4"],
       folderId: null,
     });
-    expect(recordedRequests[2]).toEqual({
+    expect(recordedRequests[2]?.fieldKeys).toEqual(["files:clip2.mp4"]);
+    expect(recordedRequests[3]).toEqual({
       path: "/api/cut/projects/proj-1/media-upload",
       auth: "Bearer tok-ingest-1",
       fieldKeys: ["file:clip1.mp4"],
       folderId: null,
     });
-    expect(recordedRequests[3]).toEqual({
+    expect(recordedRequests[4]).toEqual({
       path: "/api/cut/projects/proj-1/media-upload",
       auth: "Bearer tok-ingest-1",
       fieldKeys: ["file:clip2.mp4"],
       folderId: null,
+    });
+  });
+
+  test("one bad file does not stop the others, and every file left out is reported", async () => {
+    const tmp = makeTempDir();
+    const good = join(tmp, "good.mp4");
+    const refused = join(tmp, "notes.txt");
+    writeFileSync(good, "video");
+    writeFileSync(refused, "text");
+    const ingestor = new FileIngestor({
+      getActiveOrigin: () => "http://127.0.0.1:1",
+      getAuthToken: () => null,
+      getFetchFn: () => async () =>
+        Response.json({ items: [{}], skipped: [{ filename: "notes.txt", reason: "Unsupported" }] }),
+    });
+    expect(
+      await ingestor.ingestLocalFiles([join(tmp, "gone.mp4"), good, refused, tmp], { scope: "library" }),
+    ).toMatchObject({
+      ok: true,
+      uploadedCount: 1,
+      skipped: [
+        { filename: "gone.mp4", reason: "文件不存在" },
+        { reason: "不是有效的文件" },
+        { filename: "notes.txt", reason: "Unsupported" },
+      ],
     });
   });
 

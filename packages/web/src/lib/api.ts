@@ -66,7 +66,9 @@ import type {
   UpdateSettingsRequest,
   UpsertSkillRequest,
   WsTicketResponse,
+  UploadSkip,
 } from "@cut/shared";
+import { batchUploads, sendUploadBatches } from "@cut/shared";
 
 export class ApiError extends Error {
   status: number;
@@ -121,6 +123,15 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   return data as T;
+}
+
+interface ReferencesUploadResponse {
+  references: ProjectReferenceRecord[];
+  added: ProjectReferenceRecord[];
+  skipped: UploadSkip[];
+  quota: ReferenceQuotaStatus;
+  projectWritable: boolean;
+  storageMode: "project" | "cut_home_fallback";
 }
 
 export interface SessionHistoryResponse {
@@ -809,28 +820,29 @@ export const api = {
     );
   },
 
-  uploadProjectReferences(
+  /** One file per request, so a file over the project's quota does not affect the others. */
+  async uploadProjectReferences(
     projectId: string,
     files: File[],
     opts?: { roleTag?: string; notes?: string },
-  ): Promise<{
-    references: ProjectReferenceRecord[];
-    added: ProjectReferenceRecord[];
-    skipped: Array<{ filename: string; reason: string }>;
-    quota: ReferenceQuotaStatus;
-    projectWritable: boolean;
-    storageMode: "project" | "cut_home_fallback";
-  }> {
-    const form = new FormData();
-    for (const file of files) {
-      form.append("files", file);
-    }
-    if (opts?.roleTag) form.append("roleTag", opts.roleTag);
-    if (opts?.notes) form.append("notes", opts.notes);
-    return requestJson(
-      `/api/cut/projects/${encodeURIComponent(projectId)}/references`,
-      { method: "POST", body: form },
-    );
+  ): Promise<ReferencesUploadResponse> {
+    const { results, skipped } = await sendUploadBatches(batchUploads(files, { files: 1 }), (batch) => {
+      const form = new FormData();
+      for (const file of batch) form.append("files", file);
+      if (opts?.roleTag) form.append("roleTag", opts.roleTag);
+      if (opts?.notes) form.append("notes", opts.notes);
+      return requestJson<ReferencesUploadResponse>(
+        `/api/cut/projects/${encodeURIComponent(projectId)}/references`,
+        { method: "POST", body: form },
+      );
+    });
+    const last = results.at(-1);
+    if (!last) throw new ApiError(400, "Missing 'file' or 'files' field");
+    return {
+      ...last,
+      added: results.flatMap((r) => r.added),
+      skipped: [...results.flatMap((r) => r.skipped), ...skipped],
+    };
   },
 
   linkProjectAssetsAsReferences(
@@ -1008,25 +1020,29 @@ export const api = {
     return requestJson<LibrarySearchResponse>(`/api/cut/library/items${suffix}`);
   },
 
-  uploadLibraryFiles(input: {
+  async uploadLibraryFiles(input: {
     files: File[];
     folderId?: string | null;
     description?: string;
     tags?: string[];
     kind?: LibraryAssetKind;
   }): Promise<{ items: LibraryItemRecord[]; skipped: Array<{ filename: string; reason: string }> }> {
-    const form = new FormData();
-    for (const file of input.files) {
-      form.append("files", file);
-    }
-    if (input.folderId) form.append("folderId", input.folderId);
-    if (input.description) form.append("description", input.description);
-    if (input.tags && input.tags.length > 0) form.append("tags", JSON.stringify(input.tags));
-    if (input.kind) form.append("kind", input.kind);
-    return requestJson<{ items: LibraryItemRecord[]; skipped: Array<{ filename: string; reason: string }> }>(
-      "/api/cut/library/items/upload",
-      { method: "POST", body: form },
-    );
+    const { results, skipped } = await sendUploadBatches(batchUploads(input.files), (batch) => {
+      const form = new FormData();
+      for (const file of batch) form.append("files", file);
+      if (input.folderId) form.append("folderId", input.folderId);
+      if (input.description) form.append("description", input.description);
+      if (input.tags && input.tags.length > 0) form.append("tags", JSON.stringify(input.tags));
+      if (input.kind) form.append("kind", input.kind);
+      return requestJson<{ items: LibraryItemRecord[]; skipped: UploadSkip[] }>(
+        "/api/cut/library/items/upload",
+        { method: "POST", body: form },
+      );
+    });
+    return {
+      items: results.flatMap((r) => r.items),
+      skipped: [...results.flatMap((r) => r.skipped), ...skipped],
+    };
   },
 
   getLibraryItem(itemId: string): Promise<{ item: LibraryItemRecord }> {
