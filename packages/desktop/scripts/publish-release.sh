@@ -5,15 +5,13 @@ set -euo pipefail
 
 cd "$1"
 assets=()
-for arch in arm64 x64; do
-  for ext in dmg zip; do
-    file="Cut-$VERSION-mac-$arch.$ext"
-    if [ ! -s "$file" ]; then
-      echo "::error::Missing installer: $file"
-      exit 1
-    fi
-    assets+=("$file")
-  done
+for ext in dmg zip; do
+  file="Cut-$VERSION-mac-arm64.$ext"
+  if [ ! -s "$file" ]; then
+    echo "::error::Missing installer: $file"
+    exit 1
+  fi
+  assets+=("$file")
 done
 sha256sum "${assets[@]}" | tee SHA256SUMS.txt
 
@@ -22,12 +20,11 @@ notes="$(mktemp)"
   cat <<NOTES
 ## 下载
 
-| 你的 Mac | 安装包 |
-| :-- | :-- |
-| Apple 芯片（M 系列） | \`Cut-$VERSION-mac-arm64.dmg\` |
-| Intel 芯片 | \`Cut-$VERSION-mac-x64.dmg\` |
+下载 \`Cut-$VERSION-mac-arm64.dmg\`。需要 Apple 芯片（M 系列）的 Mac 和 macOS 13 或更高版本。
 
-需要 macOS 13 或更高版本。打开 DMG，把 Cut 拖进「应用程序」。渲染视频还需要本机装有 Chrome 或 Chromium、FFmpeg 和 Git。
+从 0.4.0 起不再提供 Intel Mac 安装包。Intel Mac 可以继续使用 [0.3.1](https://github.com/$GITHUB_REPOSITORY/releases/tag/desktop-v0.3.1)。
+
+打开 DMG，把 Cut 拖进「应用程序」。渲染视频还需要本机装有 Chrome 或 Chromium、FFmpeg 和 Git。
 NOTES
   if [ "$SIGNING" != certificate ]; then
     cat <<'NOTES'

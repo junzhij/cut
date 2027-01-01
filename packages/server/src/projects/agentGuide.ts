@@ -27,7 +27,7 @@ Work with two things together:
 | Server | Covers |
 | --- | --- |
 | \`cut_studio\` | This project's video: look, check, tweak, play, export |
-| \`cut_app\` | Everything shared: the global asset library, brand kits, other projects |
+| \`cut_app\` | Everything shared: the global asset library, ready-made motion designs, brand kits, other projects |
 
 ## Which tool to use
 
@@ -50,6 +50,9 @@ Work with two things together:
 | Bring library items into this project | \`library_import_to_project\`: several at once with \`itemIds\` |
 | Keep a good project file for later videos | \`library_save_from_project\` |
 | Add files from the user's disk to the library | \`library_ingest_files\` (up to 50 per call) |
+| Find a ready-made scene, title, transition, chart, caption or effect | \`motion_search\`, before you build one by hand |
+| Read when to use a motion, its parameters, timing and design notes | \`motion_get\` |
+| Put a motion on the timeline with your texts and colors | \`motion_insert\` with \`values\` |
 | Tidy the library | \`library_audit\`, then \`library_batch_organize\` |
 | Use, update or read a brand | \`brand_list_kits\`, \`brand_get_kit\`, \`project_brand\` |
 | Manage reference videos or the script | \`project_references\`, \`project_script\` |
@@ -60,6 +63,10 @@ Work with two things together:
 **Start any edit.** \`studio_look\` first: the user may have changed things since your last turn. If the job involves media, also \`studio_media_info\`.
 
 **Use the user's own assets.** Check what is already here (\`.media/index.md\` lists library files in this project), then \`library_search\` before you make, download or ask for anything. \`library_preview\` the best few, then import all your picks in one call: \`library_import_to_project({ itemIds: [...], destSubdir: "broll" })\`. Use the returned \`projectRelativePath\` in HTML.
+
+**Use a ready-made motion.** \`motion_search\` with words in both Chinese and English (official templates are described in Chinese, built-in items in English), \`motion_get\` the best one or two, then \`motion_insert({ motionId, start, values: { title1: "..." } })\`. Check it with \`studio_frames\`. For changes beyond the parameters, edit the returned \`compositionFile\`; its \`reference\` notes say what is safe to change. Replace every sample text and number with the user's own.
+
+**Build a new motion in the style of an existing one.** \`motion_get\` and follow its \`reference\` for timing, layers and easing; add \`includeSource: true\` only if you need to see how it is built. Don't search the disk for templates: these tools read them for you, including ones not downloaded yet.
 
 **Cut to music or a voice.** \`studio_audio_markers\` on the audio file, place \`data-start\` and tweens on the returned \`compositionTime\`, then \`studio_render_preview\` across a few cuts.
 

@@ -53,12 +53,15 @@ import {
 import type { ProjectService } from "../projects/projectService.js";
 import type { CutStudioAdapterHandle } from "../projects/studioAdapter.js";
 import type { SessionController } from "../routes/sessions.js";
+import { TemplateMarketError } from "../templates/errors.js";
+import type { TemplateMarketService } from "../templates/templateMarketService.js";
 import {
   AppUndoJournalService,
   captureFileMirror,
   type LibraryItemUndoSnapshot,
 } from "./appUndoJournal.js";
 import { LibraryMcpHandlers } from "./libraryMcpHandlers.js";
+import { MotionMcpHandlers } from "./motionMcpHandlers.js";
 import { waitUntil } from "./waitUntil.js";
 
 export interface AppMcpInvokeContext {
@@ -76,6 +79,7 @@ export interface AppMcpHandlersDeps {
   projectService: ProjectService;
   libraryService: GlobalLibraryService;
   brandKitService: GlobalBrandKitService;
+  templateMarket?: TemplateMarketService | null;
   studioHandle: CutStudioAdapterHandle;
   sessionController?: SessionController | null;
   getServerOrigin?: () => string | undefined;
@@ -134,9 +138,13 @@ const CONFIG_TARGET_BY_TOOL: Record<string, string> = {
 
 export class AppMcpHandlers {
   private readonly libraryHandlers: LibraryMcpHandlers;
+  private readonly motionHandlers: MotionMcpHandlers | null;
 
   constructor(private readonly deps: AppMcpHandlersDeps) {
     this.libraryHandlers = new LibraryMcpHandlers(deps.libraryService);
+    this.motionHandlers = deps.templateMarket
+      ? new MotionMcpHandlers(deps.templateMarket, deps.studioHandle)
+      : null;
   }
 
   private buildWorkspaceUrl(projectId: string): string {
@@ -322,7 +330,7 @@ export class AppMcpHandlers {
       if (err instanceof LibraryServiceError) {
         return { ok: false, code: err.code, status: err.status, error: err.message };
       }
-      if (err instanceof MediaRouteError) {
+      if (err instanceof MediaRouteError || err instanceof TemplateMarketError) {
         return { ok: false, code: err.code, status: err.status, error: err.message };
       }
       if (err instanceof FsAccessDeniedError) {
@@ -592,6 +600,37 @@ export class AppMcpHandlers {
           code: "INVALID_ACTION",
           error: "action must be one of 'list', 'mount', 'rescan', 'update_meta', or 'unmount'",
         };
+      }
+
+      // ── Motion catalog ─────────────────────────────────────────────────────
+      case "motion_search":
+      case "motion_get":
+      case "motion_insert": {
+        const motions = this.motionHandlers;
+        if (!motions) {
+          return { ok: false, code: "UNAVAILABLE", error: "The motion catalog is not available here" };
+        }
+        if (toolName === "motion_search") return motions.search(args);
+        if (toolName === "motion_get") return motions.get(args);
+
+        const jCtx = this.resolveAppJournalContext(ctx);
+        const project = this.resolveTargetProject(args.projectId, ctx);
+        const { result, insertion, title } = await motions.insert(project, args);
+        // The session's own project is already in the turn's file snapshot
+        if (jCtx && insertion && project.id !== jCtx.projectId) {
+          jCtx.journal.recordEntry({
+            sessionId: jCtx.sessionId,
+            turnId: jCtx.turnId,
+            toolName,
+            actionKind: "project_insert_motion",
+            reversible: true,
+            label: `向「${project.name}」插入动效「${title}」`,
+            targetId: project.id,
+            targetName: project.name,
+            undoPayload: { projectId: project.id, insertion },
+          });
+        }
+        return result;
       }
 
       // ── Domain B: Global Brand Kit Library ────────────────────────────────

@@ -659,6 +659,12 @@
       "import": "./src/compiler/htmlTokens.ts",
       "types": "./src/compiler/htmlTokens.ts"
     },
+    "./compiler/component-backdrop": {
+      "bun": "./src/compiler/componentBackdrop.ts",
+      "node": "./dist/compiler/componentBackdrop.js",
+      "import": "./src/compiler/componentBackdrop.ts",
+      "types": "./src/compiler/componentBackdrop.ts"
+    },
     "./compiler/html-document": {
       "bun": "./src/compiler/htmlDocument.ts",
       "node": "./dist/compiler/htmlDocument.js",
@@ -1371,6 +1377,11 @@
         "import": "./dist/compiler/htmlTokens.js",
         "types": "./dist/compiler/htmlTokens.d.ts",
         "default": "./dist/compiler/htmlTokens.js"
+      },
+      "./compiler/component-backdrop": {
+        "import": "./dist/compiler/componentBackdrop.js",
+        "types": "./dist/compiler/componentBackdrop.d.ts",
+        "default": "./dist/compiler/componentBackdrop.js"
       },
       "./compiler/html-document": {
         "import": "./dist/compiler/htmlDocument.js",

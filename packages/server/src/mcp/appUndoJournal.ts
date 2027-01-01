@@ -17,6 +17,7 @@ import { detachProjectBrandKit, type GlobalBrandKitService } from "../media/bran
 import type { GlobalLibraryService } from "../media/libraryService.js";
 import type { ProjectService } from "../projects/projectService.js";
 import type { CutStudioAdapterHandle } from "../projects/studioAdapter.js";
+import { unmountMotion, type MotionInsertion } from "../templates/mountMotion.js";
 
 export interface LibraryItemUndoSnapshot {
   itemId: string;
@@ -332,6 +333,7 @@ export class AppUndoJournalService {
         case "project_configure_brand_kit":
         case "project_configure_script":
         case "project_import_assets":
+        case "project_insert_motion":
           counts.projectsConfigured += n;
           break;
         case "project_dispatch_task":
@@ -645,6 +647,17 @@ export class AppUndoJournalService {
               studioHandle.emitFileChange(projectId, "script.md");
               restoredEntityKeys.add(`project_script:${projectId}`);
             }
+          }
+          break;
+        }
+
+        case "project_insert_motion": {
+          const project = typeof payload.projectId === "string" ? projectsRepo.getById(payload.projectId) : null;
+          const insertion = payload.insertion as MotionInsertion | undefined;
+          if (project && insertion && existsSync(project.dir)) {
+            unmountMotion(project.dir, insertion);
+            studioHandle.invalidateProjectSignature(project.dir);
+            studioHandle.emitFileChange(project.id, "index.html");
           }
           break;
         }

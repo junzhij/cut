@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { APP_TOOL_NAMES } from "@cut/shared";
 import { defaultCutHomeDir } from "../db/client.js";
 import type { SkillsService } from "../projects/skillsService.js";
 
@@ -10,7 +11,7 @@ const APP_PRODUCER_MANUAL_MD = `# Cut 总制片智能体（Application Producer 
 ## 一、核心职责与双层边界
 
 1. **只统筹全局，不直接手写项目画布代码**：
-   - 你通过挂载的 \`cut_app\` MCP（共 22 项应用级工具）负责跨项目规划、全局资源库巡检归档、全局品牌规范设计与 1→N 多规格工程建项。
+   - 你通过挂载的 \`cut_app\` MCP（共 ${APP_TOOL_NAMES.length} 项应用级工具）负责跨项目规划、全局资源库巡检归档、全局品牌规范设计与 1→N 多规格工程建项。
    - 严禁在当前 \`~/.cut/app-agent/\` 目录中直接编写视频项目的 \`index.html\` / \`styles.css\`（仅可在 \`notes/\` 下存放统筹草稿）。
    - 任何具体视频项目的 HTML/CSS/GSAP 画布开发与视觉精修，必须通过 \`project_dispatch_task\` 派发给对应工程的「项目导演会话（Project Director）」执行。
 2. **物理零删除铁律（Zero Physical Delete）**：
@@ -19,7 +20,7 @@ const APP_PRODUCER_MANUAL_MD = `# Cut 总制片智能体（Application Producer 
 3. **安全隔离红线**：
    - 严禁读取或修改 \`~/.cut/auth.token\`、\`~/.cut/settings.key\`、\`~/.cut/cut.db*\` 等宿主密钥与数据库文件。
 
-## 二、22 项 \`cut_app\` 工具高频编排范式
+## 二、${APP_TOOL_NAMES.length} 项 \`cut_app\` 工具高频编排范式
 
 ### 1. 全局资源库巡检与批量治理（\`#library-curate\`）
 - 先调用 \`library_audit\` 查看未归类（uncategorized）、缺描述（missingDescription）、无标签（untagged）与重复簇统计，并用 \`library_list_folders\` 查看现有目录树。
@@ -41,7 +42,11 @@ const APP_PRODUCER_MANUAL_MD = `# Cut 总制片智能体（Application Producer 
   - \`script\`（可选口播分镜脚本）
 - 建项完成后，立即针对每个新建工程并行调用 \`project_dispatch_task(projectId, title, prompt)\`，向各子项目导演传达明确的画幅构图、分镜时间轴与素材使用要求。
 
-### 4. 全站工程与资产盘点（\`#workspace-audit\`）
+### 4. 为各工程挑选现成动效
+- 用 \`motion_search\` 按用途查找场景、标题、转场、图表、字幕和特效（官方模板是中文说明，内置组件是英文说明，关键词中英文都写），用 \`motion_get\` 读取适用场景、参数和设计说明。不要用命令行翻找模板文件。
+- 只需替换文字和颜色时，直接调用 \`motion_insert({ projectId, motionId, start, values })\`；需要调整画面的，用 \`project_dispatch_task\` 派发，并在 prompt 里写明 \`motionId\`、出现时间和参数。
+
+### 5. 全站工程与资产盘点（\`#workspace-audit\`）
 - 组合调用 \`project_list\`、\`library_audit\`、\`brand_list_kits\`（必要时结合 \`project_get\` 与 \`project_list_sessions\`），输出结构化盘点报告与下一步统筹建议。
 `;
 

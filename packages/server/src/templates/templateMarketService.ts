@@ -19,6 +19,7 @@ import { defaultCutHomeDir } from "../db/client.js";
 import {
   installOfflineRegistryBlock,
   listOfflineRegistryCatalog,
+  readOfflineRegistryItem,
 } from "../projects/offlineRegistry.js";
 import { atomicWriteFileSync } from "../projects/projectStatePaths.js";
 import { TemplateMarketError } from "./errors.js";
@@ -42,6 +43,7 @@ import {
 } from "./validateTemplates.js";
 
 const FILE_DOWNLOADS = 6;
+const REFERENCE_FILE = "REFERENCE.md";
 const OFFICIAL_REPO = { owner: "junzhij", repo: "cut-template" } as const;
 
 /** One GitHub source as saved in sources.json. */
@@ -71,6 +73,18 @@ interface FoundTemplate {
   source: StoredSource;
   commit: string;
   template: CatalogTemplate;
+}
+
+/** One template with the contents an agent reads before using it. */
+export interface TemplateContents {
+  template: MarketTemplate;
+  item: RegistryItem;
+  /** The composition page. */
+  html: string;
+  /** The designer's notes: REFERENCE.md, or the comment a page opens with. */
+  reference: string | null;
+  /** Paths inside the template; the composition comes first. */
+  files: string[];
 }
 
 export interface TemplateMarketOptions {
@@ -107,6 +121,27 @@ function officialSource(): StoredSource {
   };
 }
 
+/** A bundled item's name, or a market id such as `owner~repo/name`. */
+function parseTemplateId(id: string): { sourceId: string; name: string } {
+  const slash = id.indexOf("/");
+  return {
+    sourceId: slash === -1 ? BUNDLED_TEMPLATE_SOURCE_ID : id.slice(0, slash),
+    name: id.slice(slash + 1),
+  };
+}
+
+function leadingComment(html: string): string | null {
+  return /^\s*(?:<!doctype[^>]*>\s*)?<!--([\s\S]*?)-->/i.exec(html)?.[1]?.trim() || null;
+}
+
+function rejectedError(issue: TemplateIssue): TemplateMarketError {
+  return new TemplateMarketError(
+    "template_rejected",
+    `This template did not pass the checks (${issue.code}${issue.detail ? `: ${issue.detail}` : ""})`,
+    422,
+  );
+}
+
 function toMarketTemplate(
   source: { id: string; name: string },
   item: RegistryItem,
@@ -136,6 +171,14 @@ function toMarketTemplate(
     issue: state.issue,
   };
 }
+
+const describeBundled = (item: RegistryItem): MarketTemplate =>
+  toMarketTemplate({ id: BUNDLED_TEMPLATE_SOURCE_ID, name: "Cut" }, item, {
+    poster: false,
+    video: false,
+    downloaded: true,
+    issue: null,
+  });
 
 export class TemplateMarketService {
   readonly dir: string;
@@ -498,33 +541,60 @@ export class TemplateMarketService {
 
   // ── Templates ───────────────────────────────────────────────────────────
 
+  private describeTemplate(found: FoundTemplate, catalog: SavedCatalog): MarketTemplate {
+    const { source, template } = found;
+    return toMarketTemplate({ id: source.id, name: catalog.name }, template.item, {
+      poster: template.poster !== null,
+      video: template.video !== null,
+      downloaded: template.files.every((file) => existsSync(this.localPath(found, file))),
+      issue: catalog.rejected[template.item.name] ?? null,
+    });
+  }
+
   listTemplates(): MarketTemplate[] {
     const state = this.readState();
     const fromRepos = state.sources
       .filter((source) => source.enabled)
       .flatMap((source) => {
         const catalog = this.readCatalog(source.id, source.commit);
-        return (catalog?.templates ?? []).map((template) => {
-          const found = { source, commit: source.commit!, template };
-          return toMarketTemplate({ id: source.id, name: catalog!.name }, template.item, {
-            poster: template.poster !== null,
-            video: template.video !== null,
-            downloaded: template.files.every((file) => existsSync(this.localPath(found, file))),
-            issue: catalog!.rejected[template.item.name] ?? null,
-          });
-        });
+        return (catalog?.templates ?? []).map((template) =>
+          this.describeTemplate({ source, commit: source.commit!, template }, catalog!),
+        );
       });
     const bundled = state.bundledEnabled
-      ? listOfflineRegistryCatalog(this.registryDir).map((item) =>
-          toMarketTemplate({ id: BUNDLED_TEMPLATE_SOURCE_ID, name: "Cut" }, item, {
-            poster: false,
-            video: false,
-            downloaded: true,
-            issue: null,
-          }),
-        )
+      ? listOfflineRegistryCatalog(this.registryDir).map(describeBundled)
       : [];
     return [...fromRepos, ...bundled];
+  }
+
+  /** Reads a template for someone who has to decide on it or learn from it; downloads it if needed. */
+  async read(id: string): Promise<TemplateContents> {
+    const { sourceId, name } = parseTemplateId(id.trim());
+    if (sourceId === BUNDLED_TEMPLATE_SOURCE_ID) {
+      const bundled = readOfflineRegistryItem(name, this.registryDir);
+      if (!bundled || bundled.item.type === "hyperframes:example") {
+        throw new TemplateMarketError("template_not_found", "Template not found", 404);
+      }
+      const { item, html } = bundled;
+      return {
+        template: describeBundled(item),
+        item,
+        html,
+        reference: leadingComment(html),
+        files: item.files.map((file) => file.path),
+      };
+    }
+    const found = this.findTemplate(sourceId, name);
+    const { files, issue } = await this.loadTemplate(found);
+    if (issue) throw rejectedError(issue);
+    const html = [...files.values()][0]!.toString("utf8");
+    return {
+      template: this.describeTemplate(found, this.readCatalog(sourceId, found.commit)!),
+      item: found.template.item,
+      html,
+      reference: files.get(REFERENCE_FILE)?.toString("utf8") ?? leadingComment(html),
+      files: [...files.keys()],
+    };
   }
 
   private findTemplate(sourceId: string, name: string): FoundTemplate {
@@ -568,37 +638,37 @@ export class TemplateMarketService {
     return path;
   }
 
-  /** `name` is a bundled item's name or a market id such as `owner~repo/name`. */
+  /**
+   * `name` is a bundled item's name or a market id such as `owner~repo/name`. `editPage` changes the
+   * composition before it is copied; a copy another scene already uses is never changed.
+   */
   async install(
     projectDir: string,
     name: string,
+    editPage: (html: string, item: RegistryItem) => string = (html) => html,
   ): Promise<{ written: string[]; block: RegistryItem }> {
     const id = name.trim();
-    const slash = id.indexOf("/");
-    const sourceId = slash === -1 ? BUNDLED_TEMPLATE_SOURCE_ID : id.slice(0, slash);
-    const templateName = id.slice(slash + 1);
+    const { sourceId, name: templateName } = parseTemplateId(id);
     if (sourceId === BUNDLED_TEMPLATE_SOURCE_ID) {
       return installOfflineRegistryBlock({
         projectDir,
         blockName: templateName,
         registryDir: this.registryDir,
+        editPage,
       });
     }
     const found = this.findTemplate(sourceId, templateName);
     const { source, commit, template } = found;
     const { files, issue } = await this.loadTemplate(found);
-    if (issue) {
-      throw new TemplateMarketError(
-        "template_rejected",
-        `This template did not pass the checks (${issue.code}${issue.detail ? `: ${issue.detail}` : ""})`,
-        422,
-      );
-    }
+    if (issue) throw rejectedError(issue);
     const written = installTemplateFiles({
       projectDir,
       sourceId,
       name: templateName,
-      files: [...files].map(([path, data]) => ({ path, data })),
+      files: [...files].map(([path, data], index) => ({
+        path,
+        data: index === 0 ? Buffer.from(editPage(data.toString("utf8"), template.item)) : data,
+      })),
       origin: {
         template: id,
         repository: `https://github.com/${source.owner}/${source.repo}`,

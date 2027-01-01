@@ -1,5 +1,7 @@
 # Searching the catalog
 
+> In Cut, use the `cut_app` tools `motion_search`, `motion_get` and `motion_insert` instead of the `npx hyperframes` and `curl` commands on this page; the command line tool does not come with Cut.
+
 How `hyperframes catalog` ranks, what its `--json` envelope means, offline behaviour, and reporting a miss.
 
 Use the CLI as the primary discovery surface. **Search by intent before browsing:** the registry holds more items than you can scan by eye, so listing them and matching on names or tags is the slow path, and it fails whenever the author's wording differs from yours.

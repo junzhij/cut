@@ -55,7 +55,7 @@ Inside Cut Studio, composition inspection, surgical live editing, server-authori
    - `studio_render_preview` on critical transitions or audio-synced moments
 4. Loop the edited section for live human review with `studio_playback({ action: "loop_range", inPoint, outPoint })`, then deliver with `studio_export`.
 
-## Application-Level `cut_app` MCP Tools (22 Tools, Zero Physical Delete)
+## Application-Level `cut_app` MCP Tools (27 Tools, Zero Physical Delete)
 
 Use `cut_app` (`--scope=app`) whenever working across projects, curating the Global Asset Library, managing Global Brand Kits, or configuring project references/scripts:
 
@@ -63,5 +63,6 @@ Use `cut_app` (`--scope=app`) whenever working across projects, curating the Glo
 | --- | --- |
 | **Global Asset Library (Browse, Multimodal Preview, Import & Archive)** | `library_list_folders`, `library_search`, `library_get_item`, `library_preview` (returns inline `_mcpImages` 6-frame contact sheet), `library_import_to_project` (into `assets/` or reference videos; pass `itemIds` to link up to 100 items in one call), `library_save_from_project`, `library_manage_folder`, `library_update_item` |
 | **Global Asset Library Curation & Mounts** | `library_audit` (uncategorized, missing description/tags, SHA-256 duplicate clusters, missing-on-disk), `library_batch_organize` (atomic batch move/tag/describe up to 100 items), `library_ingest_files`, `library_manage_roots` (`list \| mount \| rescan \| update_meta \| unmount`) |
+| **Ready-Made Motion Designs** | `motion_search` (find by use, tags, aspect), `motion_get` (parameters, poster, timing & design notes), `motion_insert` (copy into the project, place on the timeline, apply `values`) |
 | **Global Brand Kits** | `brand_list_kits`, `brand_get_kit`, `brand_upsert_kit` |
 | **Project Lifecycle, Creative Config & Task Dispatch** | `project_list`, `project_get`, `project_manage` (`create \| import_dir \| update \| unregister`), `project_list_resources`, `project_references`, `project_brand`, `project_script`, `project_list_sessions`, `project_dispatch_task` (recursion-guarded) |

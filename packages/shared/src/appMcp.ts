@@ -7,8 +7,9 @@ import {
 import { WAIT_SECONDS_SCHEMA, type StudioMcpToolDefinition } from "./mcp.js";
 
 /**
- * 24 Application-Level MCP tools exposed by `cut_app` (`--scope=app`).
+ * 27 Application-Level MCP tools exposed by `cut_app` (`--scope=app`).
  * Unifies Global Asset Library curation (12 tools), Global Brand Kit library (3 tools),
+ * the motion catalog (3 tools),
  * Project lifecycle & creative config management (7 tools), and Session / Task Dispatch (2 tools).
  *
  * Strictly enforces Zero Physical Delete: no tool in `cut_app` ever deletes files or folders on disk.
@@ -23,6 +24,8 @@ export type AppBrandToolName =
   | "brand_list_kits"
   | "brand_get_kit"
   | "brand_upsert_kit";
+
+export type AppMotionToolName = "motion_search" | "motion_get" | "motion_insert";
 
 export type AppProjectToolName =
   | "project_list"
@@ -44,6 +47,7 @@ export type AppToolName =
   | LibraryToolName
   | AppExtraLibraryToolName
   | AppBrandToolName
+  | AppMotionToolName
   | AppProjectToolName
   | AppSessionToolName;
 
@@ -52,6 +56,8 @@ export const APP_READ_ONLY_TOOL_NAMES: readonly AppToolName[] = [
   "library_audit",
   "brand_list_kits",
   "brand_get_kit",
+  "motion_search",
+  "motion_get",
   "project_list",
   "project_get",
   "project_list_resources",
@@ -64,6 +70,7 @@ export const APP_MUTATING_TOOL_NAMES: readonly AppToolName[] = [
   "library_ingest_files",
   "library_manage_roots",
   "brand_upsert_kit",
+  "motion_insert",
   "project_manage",
   "project_references",
   "project_brand",
@@ -931,8 +938,138 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
   },
 ];
 
+/** Motion catalog: Cut's built-in items, the official cut-template repository and linked repositories. */
+const MOTION_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
+  {
+    name: "motion_search",
+    title: "Search ready-made motion designs",
+    readOnly: true,
+    description:
+      "Find ready-made motion designs: full scenes, titles, transitions, charts, captions, overlays and effects, from Cut's built-in catalog, the official template repository and repositories the user linked. Call it before building a motion by hand, and instead of reading registry or template files. Without `query` it lists everything, scene templates first. Returns id, use, tags, size and length per item; pass the id to motion_get next.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          maxLength: 256,
+          description:
+            "What the motion should show or do. Built-in items are described in English and the official templates in Chinese, so include words in both languages, e.g. 'price list 价目表'. Results that match more words come first.",
+        },
+        source: {
+          type: "string",
+          maxLength: 200,
+          description: "Only this source ID, from `sources` in an earlier answer.",
+        },
+        type: {
+          type: "string",
+          enum: ["block", "component"],
+          description:
+            "'block': a complete scene with its own size and length. 'component': an effect or element that fills the host's size and length.",
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 20,
+          description: "Require all listed tags.",
+        },
+        aspectRatio: {
+          type: "string",
+          enum: ["16:9", "9:16", "1:1", "other"],
+          description: "Only blocks designed for this aspect ratio.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          description: "Maximum items to return (default 20, max 50).",
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          description: "Items to skip; pass nextOffset from the previous answer.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "motion_get",
+    title: "Read one motion design's full description",
+    readOnly: true,
+    description:
+      "Everything needed to choose, use or learn from one motion design: when to use it, every parameter with its type, default and options, its files, and a poster image if it has one. `reference` holds the designer's notes on timing, layers, easing and what may be changed; use them to adapt the motion or to build a new one in the same style. Downloads and checks the files if needed, and changes nothing in the project. Follow with motion_insert.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        motionId: {
+          type: "string",
+          maxLength: 300,
+          description: "ID from motion_search, e.g. 'cut-template/data-argument'.",
+        },
+        includeSource: {
+          type: "boolean",
+          description:
+            "Also return the composition's HTML (default false; long). Only for studying how it is built: after motion_insert the file is in the project.",
+        },
+      },
+      required: ["motionId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "motion_insert",
+    title: "Insert a motion design into a project",
+    readOnly: false,
+    description:
+      "Copy a motion design into the project and place it on the index.html timeline in one call, with your texts, colors and options applied through `values`. Returns the composition file, the host element's id and the track; edit the copied file for deeper changes. Never overwrites existing files, and lengthens the video if the motion ends later. Items with usage 'paste' are only copied; the answer says how to add them to a scene. Call motion_get first for the parameter keys, and check the result with studio_frames.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        motionId: {
+          type: "string",
+          maxLength: 300,
+          description: "ID from motion_search.",
+        },
+        projectId: CONFIG_PROJECT_ID,
+        start: {
+          type: "number",
+          minimum: 0,
+          description: "Start time in seconds on the timeline (default 0).",
+        },
+        duration: {
+          type: "number",
+          minimum: 0.1,
+          maximum: 3600,
+          description:
+            "Seconds on the timeline. Default: the block's own length, or the rest of the video for a component. A shorter value cuts the end of the motion off.",
+        },
+        track: {
+          type: "integer",
+          minimum: 0,
+          maximum: 999,
+          description: "Timeline track (default: the first track that is free at that time).",
+        },
+        values: {
+          type: "object",
+          additionalProperties: { type: ["string", "number", "boolean"] },
+          description:
+            "Parameter values by key, e.g. { \"title1\": \"夏日新发型\", \"accent\": \"#f0541e\" }. Keys come from motion_get `params`; parameters left out keep their defaults. Plain text only, no HTML.",
+        },
+        mount: {
+          type: "boolean",
+          description:
+            "false copies the files without placing them, and returns `hostHtml` to put into index.html or another composition yourself (default true).",
+        },
+      },
+      required: ["motionId"],
+      additionalProperties: false,
+    },
+  },
+];
+
 export const APP_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
   ...LIBRARY_TOOL_DEFINITIONS,
+  ...MOTION_TOOL_DEFINITIONS,
   ...APP_EXTRA_TOOL_DEFINITIONS,
 ];
 

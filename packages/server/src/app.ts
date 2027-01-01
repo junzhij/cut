@@ -89,6 +89,7 @@ export interface CutServerContext {
   globalLibraryService: GlobalLibraryService;
   projectService: ProjectService;
   appAgentDir: string;
+  templateMarket: TemplateMarketService;
   studioHandle: CutStudioAdapterHandle;
   studioAdapter: StudioApiAdapter;
   emitSseFileChange: (projectId: string, relPath?: string) => void;
@@ -277,6 +278,7 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
     globalLibraryService,
     projectService,
     appAgentDir,
+    templateMarket,
     studioHandle,
     studioAdapter: studioHandle.adapter,
     emitSseFileChange: studioHandle.emitFileChange,
