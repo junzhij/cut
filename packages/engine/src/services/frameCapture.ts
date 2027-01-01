@@ -2146,7 +2146,7 @@ export function buildZeroDurationDiagnostic(diag: HfDiagnostic, timeoutMs?: numb
     );
   }
   if (!diag.hasPlayer) {
-    hints.push("window.__player was never set: the HyperFrames runtime did not initialize.");
+    hints.push("window.__player was never set: the runtime did not initialize.");
   }
   if (diag.renderReady && !diag.hasTimeline) {
     hints.push(

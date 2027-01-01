@@ -35,7 +35,7 @@
       "role": "content",
       "label": "Answer paragraph 1",
       "description": "First streamed paragraph. It names the brand this video promotes and says what that brand does.",
-      "default": "You do not need an editor. HyperFrames renders the HTML you already write into deterministic, pixel-perfect video."
+      "default": "You do not need an editor. Cut Studio renders the HTML you already write into deterministic, pixel-perfect video."
     },
     {
       "id": "answer2",
@@ -101,7 +101,7 @@
       "label": "End-card CTA",
       "description": "Closing-card button label, which names the brand this video promotes. Use the real name of that brand.",
       "portrays": ["subject_name"],
-      "default": "Try HyperFrames"
+      "default": "Try Cut Studio"
     },
     {
       "id": "ecFooter",

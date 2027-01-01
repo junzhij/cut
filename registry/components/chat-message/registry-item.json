@@ -51,7 +51,7 @@
       "role": "content",
       "label": "Card title",
       "description": "Link-card title (Link card type only).",
-      "default": "HyperFrames — Write HTML, render pixel-perfect video"
+      "default": "Cut Studio — Write HTML, render pixel-perfect video"
     },
     {
       "id": "cardDomain",

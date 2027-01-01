@@ -287,7 +287,7 @@ export function useRenderQueue(
           id: generateId(),
           status: "failed",
           progress: 0,
-          error: `Could not reach render server: ${cause}. Use \`hyperframes render\` from the CLI instead.`,
+          error: `Could not reach render server: ${cause}. Check that Cut is still running, then try again.`,
           filename: "Export failed",
           createdAt: startTime,
         };

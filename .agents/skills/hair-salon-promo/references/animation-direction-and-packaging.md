@@ -354,4 +354,4 @@ Cut Studio 通过根目录 `frame.md`（向下兼容 `DESIGN.md`）管理门店�
 ```
 
 - **品牌色不抢发色与高对比自保护**：① 若门店 `--accent` 明度过低（深宝蓝/深墨绿），严禁直接作暗底文字高亮色，改用**白字实心胶囊背景**或 `color-mix(in srgb, var(--brand-accent) 35%, #ffffff)` 派生亮色；② 若仅提供深色 Logo 叠加在暗调沙龙画面上，置入轻量浅磨砂胶囊（`rgba(247,244,238,0.88)`，圆角 `999px`），严禁生硬贴白底矩形 JPG。
-- **发版前包装 QA 闭环**：在钩子、诊断峰值、口播密句、Reveal 高潮与结尾团购卡 5 处时间戳调用 `studio_layout_snapshot`（核验零 `out_of_canvas`/`text_clipped`/`low_contrast`/`unexpected_multiline_wrap`，且挂 POI 视频满足 `box.y + box.height` 不超过 `1248`），配合 `studio_contact_sheet` 复核 5 大发型禁飞区无遮挡与 Reveal 净屏熄字，最后以 `studio_diagnose(checkDeterminism: true)` 确认中文零豆腐块与 `@cut/lint` 零错误。
+- **发版前包装 QA 闭环**：在钩子、诊断峰值、口播密句、Reveal 高潮与结尾团购卡 5 处时间戳调用 `studio_layout_snapshot`（核验零 `out_of_canvas`/`text_clipped`/`low_contrast`/`unexpected_multiline_wrap`，且挂 POI 视频满足 `box.y + box.height` 不超过 `1248`），配合 `studio_frames` 复核 5 大发型禁飞区无遮挡与 Reveal 净屏熄字，最后以 `studio_diagnose(checkDeterminism: true)` 确认中文零豆腐块与 `@cut/lint` 零错误。

@@ -1107,7 +1107,7 @@ describe("patch builders and prompt builder", () => {
       tagSnippet: `<div id="editable-card" style="position:absolute; left: 108px; top: 112px; width: 380px; height: 196px; color: rgb(248, 250, 252)"`,
     });
 
-    expect(prompt).toContain("## HyperFrames element edit request v1");
+    expect(prompt).toContain("## Element edit request v1");
     expect(prompt).toContain("Schema version: 1");
     expect(prompt).toContain('Source file: "index.html"');
     expect(prompt).toContain('Selector: "#editable-card"');

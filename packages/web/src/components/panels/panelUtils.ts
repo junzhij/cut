@@ -202,7 +202,7 @@ export function buildBrandKitMarkdownPreview(
 
   return `# ${kit.name.trim() || "Brand Kit"} — frame.md
 
-> ${kit.tagline.trim() || "Brand design system and motion tokens for HyperFrames compositions."}
+> ${kit.tagline.trim() || "Brand design system and motion tokens for video compositions."}
 
 ## Color Tokens
 
@@ -438,7 +438,8 @@ export function extractCutAppEntityLinks(
     if (candidate && candidate.trim()) brandKitId = candidate.trim();
   }
 
-  if (toolName === "project_configure") {
+  // The result of each of these names its target; project_configure is their name in older sessions
+  if (/^project_(?:references|brand|script|configure)$/.test(toolName)) {
     const target =
       (typeof outObj?.target === "string" && outObj.target) ||
       (typeof argObj?.target === "string" && argObj.target) ||

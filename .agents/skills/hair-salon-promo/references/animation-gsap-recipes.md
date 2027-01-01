@@ -433,7 +433,7 @@ const syncopatedCuts = (bars, bpm, offsetSec = 0, fps = 30, leadFrames = 1) =>
 
 ```text
 [1] studio_look (+ studio_audio_markers)           // 读取 duration / elements[].handle / BGM 瞬态节拍
-[2] studio_frames / studio_contact_sheet           // 服务端池零干扰并行抓 5 大节点（可选兼容 studio_seek + studio_frame）
+[2] studio_frames                                  // 服务端池零干扰并行抓 5 大节点（可选兼容 studio_seek + studio_frame）
 [3] studio_inspect({ handle })                     // 核对 box / styles / animations[].animationId / position / ease
 [4] Edit/Write 源文件 或 studio_set_style / studio_transform / studio_set_text → 重跑 studio_frames 确认像素刷新
 [5] studio_diagnose({ checkDeterminism: true }) + studio_layout_snapshot + studio_render_preview
@@ -443,7 +443,7 @@ const syncopatedCuts = (bars, bpm, offsetSec = 0, fps = 30, leadFrames = 1) =>
 {
   "studio_look": { "filter": "r8", "limit": 50 },
   "studio_frames": { "times": [0, 0.45, 3.2, 6.467, 6.5, 7.1, 16.5], "width": 540, "includeImage": true },
-  "studio_contact_sheet": { "times": [0, 0.45, 3.2, 6.5, 16.5], "columns": 3, "tileWidth": 360 },
+  "studio_frames": { "times": [0, 0.45, 3.2, 6.5, 16.5], "columns": 3, "width": 360 },
   "studio_inspect": { "handle": "<studio_look 返回 handle>" },
   "studio_set_style": { "handle": "<handle>", "target": "auto", "styles": { "top": "420px" } },
   "studio_diagnose": { "times": [0, 3.2, 6.5, 16.5], "checkDeterminism": true },

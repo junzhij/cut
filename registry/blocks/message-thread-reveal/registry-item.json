@@ -51,7 +51,7 @@
       "label": "Link card title",
       "description": "Title of the shared link card. It leads with the real name of the brand this video promotes.",
       "portrays": ["subject_name"],
-      "default": "HyperFrames | Write HTML, render pixel-perfect video"
+      "default": "Cut Studio | Write HTML, render pixel-perfect video"
     },
     {
       "id": "cardDomain",

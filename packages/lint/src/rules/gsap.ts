@@ -1955,7 +1955,7 @@ export const gsapRules: LintRule<LintContext>[] = [
         severity: hasFiniteCompositionWindow ? "warning" : "error",
         message: hasFiniteCompositionWindow
           ? `GSAP tween uses \`repeat: -1\` (infinite), but the composition declares a finite ${declaredDuration}s window. ` +
-            "HyperFrames clips deterministic seeking and export to that explicit duration."
+            "Cut clips deterministic seeking and export to that explicit duration."
           : "GSAP tween uses `repeat: -1` (infinite) without a finite composition `data-duration`. " +
             "The timeline can report an unbounded duration and make render planning fail.",
         fixHint: hasFiniteCompositionWindow

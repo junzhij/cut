@@ -547,7 +547,7 @@ describe("Browser E2E Acceptance (Headless Chromium CDP)", () => {
     await page.keyboard.press("Enter");
 
     await page.type(composerSelector, "/");
-    await waitForText(page, "Commands & HyperFrames skills");
+    await waitForText(page, "Commands & skills");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");

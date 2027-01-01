@@ -182,7 +182,7 @@ export function LoginScreen() {
                   className="text-[11.5px] mt-1.5 leading-none truncate"
                   style={{ color: "var(--cut-text-secondary)" }}
                 >
-                  {l("HyperFrames AI 视频工作台", "HyperFrames AI Studio")}
+                  {l("AI 视频工作台", "AI Video Studio")}
                 </p>
               </div>
             </div>

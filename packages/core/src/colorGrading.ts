@@ -395,13 +395,13 @@ export const HF_COLOR_GRADING_PALETTES = [
   {
     id: "warm-print",
     label: "Warm Print",
-    group: "HyperFrames",
+    group: "Cut",
     colors: ["#17121a", "#824c50", "#e09873", "#f7ddb1"],
   },
   {
     id: "electric-ink",
     label: "Electric Ink",
-    group: "HyperFrames",
+    group: "Cut",
     colors: ["#080717", "#3c185f", "#7e2278", "#d9339f", "#ff6b66", "#aafae0"],
   },
 ] as const;

@@ -64,7 +64,7 @@ describe("buildElementAgentPrompt", () => {
     });
     expect(prompt).toBe(
       [
-        "## HyperFrames element edit request v1",
+        "## Element edit request v1",
         "Schema version: 1",
         "",
         "Make this bigger",
@@ -88,7 +88,7 @@ describe("buildElementAgentPrompt", () => {
         "- Make a targeted change to this element only, unless the request is a timeline edit.",
         "- Preserve the rest of the composition and its timing, except what a timeline edit changes.",
         "- Do not modify other elements' data-* attributes or positioning, except where the requested timeline edit requires it (split, retime, reorder, copy a group, swap media).",
-        "- For timeline edits (trim, split, speed, volume, copy, swap), use the `hyperframes timeline` edit commands (`hyperframes-cli` skill) or the exact attribute forms in the `hyperframes` skill's `references/format.md`.",
+        "- For timeline edits (trim, split, speed, volume, copy, swap), use the exact attribute forms in the `hyperframes` skill's `references/format.md`.",
         "- Prefer existing inline styles or existing CSS rules for this element over adding unrelated selectors.",
       ].join("\n"),
     );
@@ -194,7 +194,7 @@ describe("buildPickerAgentPrompt", () => {
   it("produces a plain comment prompt when nothing is selected", () => {
     const prompt = buildPickerAgentPrompt({ selection: null, userInstruction: "Add a border" });
     expect(prompt).toBe(
-      ["## HyperFrames element edit request v1", "Schema version: 1", "", "Add a border"].join(
+      ["## Element edit request v1", "Schema version: 1", "", "Add a border"].join(
         "\n",
       ),
     );
@@ -224,7 +224,7 @@ describe("buildPickerAgentPrompt", () => {
       "- Make a targeted change to this element only, unless the request is a timeline edit.",
       "- Preserve the rest of the composition and its timing, except what a timeline edit changes.",
       "- Do not modify other elements' data-* attributes or positioning, except where the requested timeline edit requires it (split, retime, reorder, copy a group, swap media).",
-      "- For timeline edits (trim, split, speed, volume, copy, swap), use the `hyperframes timeline` edit commands (`hyperframes-cli` skill) or the exact attribute forms in the `hyperframes` skill's `references/format.md`.",
+      "- For timeline edits (trim, split, speed, volume, copy, swap), use the exact attribute forms in the `hyperframes` skill's `references/format.md`.",
       "- Prefer existing inline styles or existing CSS rules for this element over adding unrelated selectors.",
     ].join("\n");
     expect(domPrompt.endsWith(guardrails)).toBe(true);

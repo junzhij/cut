@@ -26,7 +26,7 @@ export function augmentProtocolTimeoutError(err: unknown, effectiveTimeoutMs: nu
   if (!PROTOCOL_TIMEOUT_MATCHER.test(err.message)) return err;
   const augmented = new Error(
     `${err.message}\n\n` +
-      `HyperFrames effective protocolTimeout: ${effectiveTimeoutMs} ms.\n\n` +
+      `Effective protocolTimeout: ${effectiveTimeoutMs} ms.\n\n` +
       `To raise the timeout:\n` +
       `  Env: PRODUCER_PUPPETEER_PROTOCOL_TIMEOUT_MS=<higher-ms>\n` +
       `  CLI: --protocol-timeout <higher-ms>\n\n` +

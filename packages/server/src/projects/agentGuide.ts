@@ -17,7 +17,7 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 
 const GUIDE_BODY = `# Cut video project
 
-This folder is one video, built as HTML and rendered frame by frame (HyperFrames). The user sees it live in Cut Studio. Skills are in \`.agents/skills/\`; read \`/hyperframes\` before your first composition edit.
+This folder is one video, built as HTML and rendered frame by frame. The user sees it live in Cut Studio. Skills are in \`.agents/skills/\`; read \`/hyperframes\` before your first composition edit.
 
 Work with two things together:
 
@@ -34,8 +34,8 @@ Work with two things together:
 | You need to | Call |
 | --- | --- |
 | Know what is on screen, what the user selected, and element handles | \`studio_look\`, then \`studio_inspect\` for one element |
-| See the whole video at a glance | \`studio_contact_sheet\` |
-| See exact moments | \`studio_frames\` with \`times\` |
+| See the whole video at a glance | \`studio_frames\` with no arguments |
+| See exact moments | \`studio_frames\` with \`times\`; one time gives the largest picture |
 | Check motion, a transition or sound | \`studio_render_preview\` with \`start\` and \`end\` |
 | Find errors, missing files, broken animations or fonts | \`studio_diagnose\` |
 | Find overlap, clipped text, low contrast or content off screen | \`studio_layout_snapshot\` at a \`time\` |
@@ -44,16 +44,16 @@ Work with two things together:
 | Change one text, style or position | \`studio_set_text\`, \`studio_set_style\`, \`studio_transform\` |
 | Show the user a part | \`studio_seek\`, \`studio_select\`, \`studio_playback\` |
 | Mark chapters, todos or beats on the timeline | \`studio_timeline_markers\` |
-| Deliver the video | \`studio_export\` (\`start\`, then \`status\`) |
+| Deliver the video | \`studio_export\` with \`action: "start"\` and \`waitSeconds: 45\`; while \`timedOut\` is true, \`action: "status"\` with its \`jobId\` and \`waitSeconds\` |
 | Find footage, music, sounds, images or fonts the user already has | \`library_search\`; \`library_list_folders\` shows how they are organized |
 | See a library item before choosing it | \`library_preview\` |
 | Bring library items into this project | \`library_import_to_project\`: several at once with \`itemIds\` |
 | Keep a good project file for later videos | \`library_save_from_project\` |
 | Add files from the user's disk to the library | \`library_ingest_files\` (up to 50 per call) |
 | Tidy the library | \`library_audit\`, then \`library_batch_organize\` |
-| Use, update or read a brand | \`brand_list_kits\`, \`brand_get_kit\`, \`project_configure\` with \`target: "brand_kit"\` |
-| Manage reference videos or the script | \`project_configure\` with \`target: "references"\` or \`"script"\` |
-| Look at or hand work to another project | \`project_list\`, \`project_get\`, \`project_dispatch_task\` |
+| Use, update or read a brand | \`brand_list_kits\`, \`brand_get_kit\`, \`project_brand\` |
+| Manage reference videos or the script | \`project_references\`, \`project_script\` |
+| Look at or hand work to another project | \`project_list\`, \`project_get\`, \`project_dispatch_task\`; \`project_list_sessions\` with \`sessionId\` and \`waitSeconds\` tells you when it is done |
 
 ## Common jobs, step by step
 
@@ -67,16 +67,17 @@ Work with two things together:
 
 **Finish an edit.** Every time, before you reply:
 1. \`studio_diagnose\` and fix what it reports.
-2. \`studio_contact_sheet\`, and \`studio_layout_snapshot\` at the busiest moments. Look at the images.
+2. \`studio_frames\`, and \`studio_layout_snapshot\` at the busiest moments. Look at the images.
 3. \`studio_render_preview\` if motion, transitions or sound changed.
 4. \`studio_playback\` with \`action: "loop_range"\` on the part you changed, so the user sees it.
 
 ## Reading tool results
 
-- \`ok: false\` comes with the reason. Fix the input and try again; don't switch to a script.
+- \`ok: false\` comes with \`error\` (the reason) and \`kind\`. Fix the input and try again; don't switch to a script.
 - \`kind: "needs-approval"\` means the user confirms each change and the project is not open. Ask them to open it.
 - \`studioOpen: false\` means nobody is watching. Your playback or selection was not seen, so describe the result in your reply.
 - \`declined\` means the user said no to that change. Ask what they want instead of retrying.
+- \`nextOffset\` means there are more results. Pass it as \`offset\` to get them.
 - Handles come from \`studio_look\`. Get fresh ones after you edit the HTML.
 - Checks run on the server and never move the user's playhead. \`studio_seek\`, \`studio_select\` and \`studio_playback\` do move their view.
 - Independent read-only calls can run at the same time.

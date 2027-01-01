@@ -35,6 +35,7 @@ import {
   localizeBrandPreset,
   localizeServerError,
   localizeSkillDescription,
+  skillDisplayName,
   localizeWorkflowTool,
   useI18n,
 } from "../../lib/i18n";
@@ -822,7 +823,7 @@ export function RichComposer({
       );
     }
 
-    // `/` commands + HyperFrames skills
+    // `/` commands + skills
     const slashItems: AutocompleteCandidate[] = [
       {
         id: "cmd-clear",
@@ -844,7 +845,7 @@ export function RichComposer({
         id: `skill-${s.name}`,
         trigger: "/" as const,
         kind: "skill" as const,
-        label: s.name,
+        label: skillDisplayName(s.name),
         value: s.name,
         detail: localizeSkillDescription(s.name, s.description, locale),
       })),
@@ -855,6 +856,7 @@ export function RichComposer({
         (item) =>
           !q ||
           item.label.toLowerCase().includes(q) ||
+          item.value.toLowerCase().includes(q) ||
           item.detail.toLowerCase().includes(q),
       )
       .slice(0, 30);
@@ -1302,7 +1304,7 @@ export function RichComposer({
                   ? isAppScope
                     ? l("总制片工作流指令", "Application Producer workflows")
                     : l("工作流工具", "Workflow tools")
-                  : l("斜杠指令与 HyperFrames 技能", "Commands & HyperFrames skills")}
+                  : l("斜杠指令与技能", "Commands & skills")}
             </span>
             <span className="cut-autocomplete-hint shrink-0 whitespace-nowrap opacity-80">
               {l("↑↓ 选择 · Enter 插入 · Esc", "↑↓ · Enter · Esc")}

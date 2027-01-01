@@ -44,8 +44,8 @@ export function recordStartupError(error: unknown): void {
   }
   detail = detail.replace(/\s+/g, " ").trim();
   (window as Window & { __hfStartupError?: string }).__hfStartupError =
-    `HyperFrames runtime failed: ${detail}. Check the composition's scripts and window.__timelines ` +
-    `entries; if they look right, report this as a HyperFrames bug.`;
+    `Cut runtime failed: ${detail}. Check the composition's scripts and window.__timelines ` +
+    `entries; if they look right, report this as a Cut bug.`;
 }
 
 /** Starts the warning for a scene callback that threw; the render log shows it once per render. */

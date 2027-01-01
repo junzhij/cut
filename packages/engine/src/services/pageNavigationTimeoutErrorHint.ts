@@ -94,7 +94,7 @@ export function augmentPageNavigationTimeoutError(
 
   const augmented = new Error(
     `${err.message}\n\n` +
-      `HyperFrames effective page.goto navigation timeout: ${effectiveTimeoutMs} ms.\n\n` +
+      `Effective page.goto navigation timeout: ${effectiveTimeoutMs} ms.\n\n` +
       `To raise the timeout:\n` +
       `  Env: PRODUCER_PAGE_NAVIGATION_TIMEOUT_MS=<higher-ms>  (milliseconds)\n` +
       `  CLI: --browser-timeout <seconds>                     (seconds)\n\n` +

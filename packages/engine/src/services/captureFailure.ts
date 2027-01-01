@@ -124,7 +124,7 @@ const VERIFICATION_ERROR_PATTERNS = [
   /blank drawElement frame/i,
 ];
 
-const RUNTIME_STARTUP_PREFIX = "HyperFrames runtime failed:";
+const RUNTIME_STARTUP_PREFIX = "Cut runtime failed:";
 const THROWN_AT_PREFIX = "[thrown at:";
 const COMPOSITION_FRAME_TOKEN = /\bhyperframes-composition:\/\//;
 const RUNTIME_FRAME_TOKEN = /\bhyperframes:\/\/|\bhyperframe\.runtime(?:\.|$)/i;

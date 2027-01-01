@@ -447,7 +447,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                         id: "en" as const,
                         label: "English",
                         badge: "EN",
-                        desc: "Full English workspace & HyperFrames Studio",
+                        desc: "Full English workspace & Studio",
                       },
                     ] as const
                   ).map((opt) => {

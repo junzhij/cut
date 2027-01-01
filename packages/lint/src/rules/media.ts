@@ -338,7 +338,7 @@ function findImperativeMediaControlFindings(ctx: LintContext): HyperframeLintFin
         findings.push({
           code: "imperative_media_control",
           severity: "error",
-          message: `Inline <script> imperatively controls managed media via ${kind}. HyperFrames must own media play/pause/seek to keep preview, timeline, and renders deterministic.`,
+          message: `Inline <script> imperatively controls managed media via ${kind}. Cut must own media play/pause/seek to keep preview, timeline, and renders deterministic.`,
           elementId: elementId || undefined,
           fixHint:
             "Remove imperative media play/pause/currentTime/muted control. Express timing with data-start/data-duration and media offsets like data-media-start or data-playback-start instead.",
@@ -377,7 +377,7 @@ function findImperativeMediaControlFindings(ctx: LintContext): HyperframeLintFin
           findings.push({
             code: "imperative_media_control",
             severity: "error",
-            message: `Inline <script> imperatively controls managed media via ${kind}. HyperFrames must own media play/pause/seek to keep preview, timeline, and renders deterministic.`,
+            message: `Inline <script> imperatively controls managed media via ${kind}. Cut must own media play/pause/seek to keep preview, timeline, and renders deterministic.`,
             elementId,
             fixHint:
               "Remove imperative media play/pause/currentTime/muted control. Express timing with data-start/data-duration and media offsets like data-media-start or data-playback-start instead.",
@@ -752,7 +752,7 @@ export const mediaRules: Array<(ctx: LintContext) => HyperframeLintFinding[]> = 
         findings.push({
           code: "media_missing_data_start",
           severity: "error",
-          message: `<${tag.name}${hasId ? ` id="${hasId}"` : ""}> has src but no data-start. HyperFrames cannot own playback for untimed media, so preview and render behavior can diverge.`,
+          message: `<${tag.name}${hasId ? ` id="${hasId}"` : ""}> has src but no data-start. Cut cannot own playback for untimed media, so preview and render behavior can diverge.`,
           elementId: hasId || undefined,
           fixHint: wrapper
             ? `This <${tag.name}> sits inside the timed <${wrapper.name}${wrapper.id ? ` id="${wrapper.id}"` : ""}> (data-start="${wrapper.start}") and takes no timing from it, so without its own data-start it plays from composition time 0, and a data-start on it would clash with the wrapper's. Move the <${tag.name}> out as a direct child of the stage and give it that wrapper's data-start="${wrapper.start}"${wrapper.duration ? ` and data-duration="${wrapper.duration}"` : ""}.`

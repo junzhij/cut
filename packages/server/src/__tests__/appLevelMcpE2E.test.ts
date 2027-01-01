@@ -288,7 +288,7 @@ describe("Application-Level MCP (cut_app) Settings Connection Center & Live SSE 
       });
 
       await waitForText(page, "应用级 MCP 外部接入（cut_app）");
-      await waitForText(page, "22 个应用级工具");
+      await waitForText(page, "24 个应用级工具");
       await waitForText(page, `本机免重启自动读取 ${tokenFilePath}`);
       const tokenBadgeText = await page.$eval(
         '[data-testid="settings-app-mcp-token-badge"]',
@@ -430,7 +430,7 @@ describe("Application-Level MCP (cut_app) Settings Connection Center & Live SSE 
       );
 
       const toolsList = step1Responses.get(2)?.result as { tools?: Array<{ name: string }> };
-      expect(toolsList?.tools?.length).toBe(22);
+      expect(toolsList?.tools?.length).toBe(24);
 
       const brandPayload = JSON.parse(
         ((step1Responses.get(3)?.result as { content: Array<{ text: string }> }).content[0]?.text) ??
@@ -772,7 +772,7 @@ describe("Application-Level MCP (cut_app) Settings Connection Center & Live SSE 
 
       // Wait for the 9:16 (1080x1920, 15s) Studio composition preview, transport & starter timeline clips to load!
       await waitForText(page, "00:00/00:15", 20_000);
-      await waitForText(page, "HyperFrames Studio", 20_000);
+      await waitForText(page, "Cut Studio", 20_000);
       await page
         .waitForFunction(
           () => {

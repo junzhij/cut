@@ -17,5 +17,5 @@ export function inertRefusal(status: 400 | 404, fixedMessage: string): Response 
 export { carriesSignInReturn as carriesOAuthReturn } from "@cut/share/signInReturn.mjs";
 
 export function refuseOAuthReturn(): Response {
-  return inertRefusal(400, "This HyperFrames preview server does not accept sign-in returns.");
+  return inertRefusal(400, "This preview server does not accept sign-in returns.");
 }

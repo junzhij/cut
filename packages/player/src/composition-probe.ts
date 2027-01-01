@@ -29,7 +29,7 @@ import {
 import { RUNTIME_CDN_URL, runtimeCdnUrlForVersion } from "./runtime-url.js";
 
 const ANOTHER_SITE_FIX =
-  "A player can't add the HyperFrames runtime to a composition from another site: include the runtime script in it.";
+  "A player can't add the Cut runtime to a composition from another site: include the runtime script in it.";
 
 export function timelineNotFound(limitMs: number, runtimeOutOfReach = false): string {
   const message = `Composition timeline not found after ${limitMs / 1000}s`;
@@ -372,7 +372,7 @@ export class CompositionProbe {
         if (this._runtimeScript !== script || this._iframe.contentDocument !== doc) return;
         this.stop();
         this._failure = { document: doc, deadline: false };
-        this._callbacks.onError("HyperFrames runtime failed to load from " + script.src);
+        this._callbacks.onError("Cut runtime failed to load from " + script.src);
       };
       (doc.head || doc.documentElement).appendChild(script);
       this._callbacks.onRuntimeInjected?.();

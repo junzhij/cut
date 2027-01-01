@@ -27,7 +27,7 @@
       "label": "Sender",
       "description": "Name of the brand this video promotes, shown as the sender offering the item. Use the real name of that brand.",
       "portrays": ["subject_name"],
-      "default": "HyperFrames"
+      "default": "Cut Studio"
     },
     {
       "id": "itemLabel",

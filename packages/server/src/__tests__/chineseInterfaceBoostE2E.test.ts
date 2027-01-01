@@ -643,7 +643,7 @@ describe("Full Chinese Interface & Boost E2E (Real Chromium)", () => {
       // Lint modal
       await clickButtonByText(page, "规范检查");
       await waitForText(page, "所有检查已通过");
-      await waitForText(page, "HyperFrames 规范检查结果");
+      await waitForText(page, "合成规范检查结果");
       await page.keyboard.press("Escape");
       await new Promise((r) => setTimeout(r, 250));
 

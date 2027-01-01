@@ -851,7 +851,7 @@ const EXACT_ZH: Record<string, string> = {
 
   // ── Deep Inspector, Lint, Shortcuts, Code, Color & Timeline Audit ────
   "All checks passed": "所有检查已通过",
-  "HyperFrame Lint Results": "HyperFrames 规范检查结果",
+  "HyperFrame Lint Results": "合成规范检查结果",
   Go: "跳转",
   "Not set": "未设置",
   "frame number": "输入帧号",
@@ -1856,7 +1856,7 @@ const PALETTE_GROUP_ZH: Record<string, string> = {
   Classic: "经典",
   Mood: "氛围",
   Mono: "单色",
-  HyperFrames: "HyperFrames",
+  Cut: "Cut",
 };
 
 function localizeKeyframeProp(raw: string): string {
@@ -1974,7 +1974,7 @@ const PATTERN_RULES: Array<{ re: RegExp; replace: (...args: string[]) => string 
     replace: (_, mode, status) => `${translateStudioText(mode)}，${translateStudioText(status)}`,
   },
   {
-    re: /^(Classic|Mood|Mono|HyperFrames):\s*(.+)$/,
+    re: /^(Classic|Mood|Mono|Cut):\s*(.+)$/,
     replace: (_, grp, name) => `${PALETTE_GROUP_ZH[grp] ?? grp}：${translateStudioText(name)}`,
   },
   {

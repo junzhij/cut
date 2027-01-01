@@ -2557,7 +2557,7 @@ export function ConversationThread({
                 >
                   {isAppScope
                     ? l("总制片智能体 · 跨项目统筹与资产治理", "App Producer · Cross-Project & Asset Governance")
-                    : l("随时准备执导你的 HyperFrames 视频", "Ready to direct HyperFrames")}
+                    : l("随时准备执导你的视频", "Ready to direct your video")}
                 </div>
                 <p
                   className="text-[11.5px] leading-relaxed"

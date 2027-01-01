@@ -494,7 +494,7 @@ export function CommandPaletteModal({
           group: homeActionGroup,
           label: l("导入本地项目目录", "Import Host Directory"),
           detail: l(
-            "就地挂载宿主机已有 HyperFrames / HTML 目录",
+            "就地挂载宿主机已有视频工程 / HTML 目录",
             "Mount an existing host folder in-place",
           ),
           keywords: "import directory folder host 导入 本地 目录 文件夹",

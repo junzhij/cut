@@ -3,7 +3,7 @@
   "name": "stagger-lattice",
   "type": "hyperframes:component",
   "title": "Stagger Lattice",
-  "description": "A staggered grid reveal inspired by Anime.js v4 stagger utilities, implemented with GSAP for HyperFrames.",
+  "description": "A staggered grid reveal inspired by Anime.js v4 stagger utilities, implemented with GSAP for Cut Studio.",
   "tags": ["advanced-motion", "anime-inspired", "hyperframes-native"],
   "files": [
     {
