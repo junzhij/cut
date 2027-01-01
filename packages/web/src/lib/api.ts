@@ -34,6 +34,7 @@ import type {
   LibrarySearchQuery,
   LibrarySearchResponse,
   LoginResponse,
+  MarketTemplate,
   McpBridgeStatus,
   MountProjectBrandKitRequest,
   PatchTranscriptRequest,
@@ -58,6 +59,9 @@ import type {
   SettingsResponse,
   SkillDetail,
   SkillInfo,
+  TemplateInspection,
+  TemplateSourceRecord,
+  TemplateUpdateCheck,
   SkillLintReport,
   TranscribeMediaRequest,
   UpdateBrandKitRequest,
@@ -72,10 +76,13 @@ import { batchUploads, sendUploadBatches } from "@cut/shared";
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** Stable reason some endpoints send beside the message. */
+  code: string | null;
+  constructor(status: number, message: string, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -119,7 +126,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       data && typeof data === "object" && "error" in data && typeof data.error === "string"
         ? data.error
         : `Request failed (${res.status})`;
-    throw new ApiError(res.status, errMsg);
+    const code =
+      data && typeof data === "object" && "code" in data && typeof data.code === "string"
+        ? data.code
+        : null;
+    throw new ApiError(res.status, errMsg, code);
   }
 
   return data as T;
@@ -596,6 +607,65 @@ export const api = {
     excludeCut = true,
   ): string {
     return `/api/cut/projects/${encodeURIComponent(projectId)}/transcript/export?format=${format}&excludeCut=${excludeCut}`;
+  },
+
+  // ── Template Market ─────────────────────────────────────────────────────
+  listTemplateSources(): Promise<{ sources: TemplateSourceRecord[] }> {
+    return requestJson("/api/cut/market/sources");
+  },
+
+  listMarketTemplates(): Promise<{ templates: MarketTemplate[] }> {
+    return requestJson("/api/cut/market/templates");
+  },
+
+  inspectTemplateRepo(body: {
+    repo: string;
+    ref?: string;
+  }): Promise<{ inspection: TemplateInspection }> {
+    return requestJson("/api/cut/market/sources/inspect", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  addTemplateSource(body: {
+    repo: string;
+    ref?: string | null;
+    commit: string;
+  }): Promise<{ source: TemplateSourceRecord }> {
+    return requestJson("/api/cut/market/sources", { method: "POST", body: JSON.stringify(body) });
+  },
+
+  checkTemplateSource(sourceId: string): Promise<{ check: TemplateUpdateCheck }> {
+    return requestJson(`/api/cut/market/sources/${encodeURIComponent(sourceId)}/check`, {
+      method: "POST",
+    });
+  },
+
+  updateTemplateSource(
+    sourceId: string,
+    commit?: string,
+  ): Promise<{ source: TemplateSourceRecord }> {
+    return requestJson(`/api/cut/market/sources/${encodeURIComponent(sourceId)}/update`, {
+      method: "POST",
+      body: JSON.stringify({ commit }),
+    });
+  },
+
+  setTemplateSourceEnabled(
+    sourceId: string,
+    enabled: boolean,
+  ): Promise<{ source: TemplateSourceRecord }> {
+    return requestJson(`/api/cut/market/sources/${encodeURIComponent(sourceId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    });
+  },
+
+  removeTemplateSource(sourceId: string): Promise<{ ok: true }> {
+    return requestJson(`/api/cut/market/sources/${encodeURIComponent(sourceId)}`, {
+      method: "DELETE",
+    });
   },
 
   // ── Global Brand Kit Library (~/.cut/brand-kits/) ───────────────────────

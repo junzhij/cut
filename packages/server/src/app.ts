@@ -41,6 +41,11 @@ import { createMediaRoutes } from "./routes/media.js";
 import { createProjectRoutes } from "./routes/projects.js";
 import { createSettingsRoutes } from "./routes/settings.js";
 import { createStudioRoutes } from "./routes/studio.js";
+import { createTemplateMarketRoutes } from "./routes/templateMarket.js";
+import {
+  TemplateMarketService,
+  type TemplateMarketOptions,
+} from "./templates/templateMarketService.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -107,6 +112,7 @@ export interface CreateCutAppOptions {
   skillsDir?: string;
   brandKitsDir?: string;
   libraryDir?: string;
+  templateMarket?: TemplateMarketOptions;
   appAgentDir?: string;
   historyRoot?: string;
   webDistDir?: string;
@@ -221,8 +227,10 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
     return `http://${hostForLoopback}:${port}`;
   };
 
+  const templateMarket = new TemplateMarketService(options.templateMarket);
   const studioHandle = createCutStudioAdapter({
     projectsRepo,
+    templateMarket,
     getServerOrigin,
     historyRoot: options.historyRoot,
   });
@@ -318,6 +326,7 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
       getServerOrigin,
     }),
   );
+  app.route("/", createTemplateMarketRoutes(templateMarket));
   app.route(
     "/",
     createMediaRoutes({

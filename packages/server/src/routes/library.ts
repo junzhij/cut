@@ -27,7 +27,7 @@ function handleLibraryError(c: { json: (body: unknown, status: number) => Respon
   return c.json({ error: msg }, 500);
 }
 
-function streamFileWithRange(req: Request, filePath: string, mimeType: string): Response {
+export function streamFileWithRange(req: Request, filePath: string, mimeType: string): Response {
   const st = statSync(filePath);
   const total = st.size;
   const rangeHeader = req.headers.get("range");

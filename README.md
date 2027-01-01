@@ -323,6 +323,7 @@ cut/
 | `CUT_AUTH_TOKEN_FILE` | 令牌文件位置 |
 | `CUT_SETTINGS_KEY_FILE` | 设置加密密钥文件 |
 | `CUT_LIBRARY_DIR` / `CUT_BRAND_KITS_DIR` | 素材库与品牌套件目录 |
+| `CUT_TEMPLATE_SOURCES_DIR` | 模板市场来源的下载目录，默认 `~/.cut/template-sources` |
 | `CUT_SNAPSHOTS_DIR` | 影子 Git 快照目录 |
 | `CUT_SKILLS_DIR` / `CUT_REGISTRY_DIR` | 技能与组件库目录 |
 | `CUT_ASR_CACHE_DIR` | 语音模型缓存目录 |

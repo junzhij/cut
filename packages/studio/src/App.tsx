@@ -549,6 +549,7 @@ export function StudioApp({
       ffmpegMissing: renderQueue.ffmpegMissing,
       triggerExport: triggerExportFromHeader,
       openRendersPanel,
+      insertTemplate: handleAddBlock,
     };
   }, [
     resolving,
@@ -566,6 +567,7 @@ export function StudioApp({
     renderQueue.ffmpegMissing,
     triggerExportFromHeader,
     openRendersPanel,
+    handleAddBlock,
   ]);
   const onHostHeaderStateChangeRef = useRef(onHostHeaderStateChange);
   onHostHeaderStateChangeRef.current = onHostHeaderStateChange;

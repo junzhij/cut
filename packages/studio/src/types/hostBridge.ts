@@ -18,4 +18,6 @@ export interface StudioHostHeaderState {
   ffmpegMissing: boolean;
   triggerExport: () => void;
   openRendersPanel: () => void;
+  /** Adds a catalog item or market template (`<source>/<name>`) at the playhead. */
+  insertTemplate: (templateId: string) => void;
 }

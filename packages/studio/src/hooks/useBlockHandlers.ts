@@ -93,7 +93,8 @@ export function useBlockHandlers({
         return null;
       }
       installingBlockRef.current = true;
-      const progress = showToast(`Adding ${blockName}…`, "info");
+      // Market templates are named `<source>/<name>`
+      const progress = showToast(`Adding ${blockName.split("/").pop()}…`, "info");
       try {
         return await install();
       } finally {

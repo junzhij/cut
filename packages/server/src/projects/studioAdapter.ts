@@ -47,6 +47,7 @@ import {
 } from "../media/referenceService.js";
 import { ensureLocalFontConfigFile, injectLocalCjkFontsIntoHtml } from "./localFonts.js";
 import { installOfflineRegistryBlock, listOfflineRegistryCatalog } from "./offlineRegistry.js";
+import type { TemplateMarketService } from "../templates/templateMarketService.js";
 
 export interface SseFileChangeEvent {
   path: string;
@@ -196,6 +197,8 @@ export interface CutStudioAdapterOptions {
   getServerOrigin: () => string | undefined;
   historyRoot?: string;
   registryDir?: string;
+  /** Installs from every template source; without it only the bundled catalog is available. */
+  templateMarket?: Pick<TemplateMarketService, "install">;
 }
 
 export interface CutStudioAdapterHandle {
@@ -805,11 +808,13 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
     },
 
     async installRegistryBlock(opts) {
-      const result = installOfflineRegistryBlock({
-        projectDir: opts.project.dir,
-        blockName: opts.blockName,
-        registryDir: options.registryDir,
-      });
+      const result = options.templateMarket
+        ? options.templateMarket.install(opts.project.dir, opts.blockName)
+        : installOfflineRegistryBlock({
+            projectDir: opts.project.dir,
+            blockName: opts.blockName,
+            registryDir: options.registryDir,
+          });
       invalidateProjectSignature(opts.project.dir);
       for (const relPath of result.written) {
         emitFileChangeForDir(opts.project.id, opts.project.dir, relPath);
