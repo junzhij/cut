@@ -895,6 +895,9 @@ export function LibraryStudioModal({
                   : null
             }
             onBatchAiOrganize={handleBatchAiOrganize}
+            activeProjectId={activeProjectId}
+            importTarget={mode === "pick_reference" ? "reference" : "asset"}
+            onImportedToProject={onProjectAssetImported}
             mobileVisible={mobilePane === "items"}
             onItemSelectedMobile={() => setMobilePane("inspector")}
           />

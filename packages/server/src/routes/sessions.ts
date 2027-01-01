@@ -31,7 +31,12 @@ import type { AppMcpHandlers } from "../mcp/appMcpHandlers.js";
 import type { AppUndoJournalService } from "../mcp/appUndoJournal.js";
 import type { HeadlessStudioExecutor } from "../mcp/headlessStudioExecutor.js";
 import type { McpRouter } from "../mcp/mcpRouter.js";
-import { getBoundProjectBrandKitPointer, getProjectReferenceSummariesReadOnly } from "../media/index.js";
+import {
+  getBoundProjectBrandKitPointer,
+  getProjectReferenceSummariesReadOnly,
+  PROJECT_MEDIA_INDEX_PATH,
+  syncLibraryMediaManifest,
+} from "../media/index.js";
 
 interface SessionSubscriber {
   ws: ServerWebSocket<CutWsData>;
@@ -524,12 +529,18 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
         getProjectContext: (projectId) => {
           const p = projectsRepo.getById(projectId);
           if (!p) return null;
+          // Also lists files imported before Cut recorded them, and picks up edited library metadata.
+          const libraryMedia = syncLibraryMediaManifest(ctx.libraryRepo, projectId, p.dir);
           return {
             projectDir: p.dir,
             playhead: headlessExecutor.getPlayhead(projectId),
             compositionPath: "index.html",
             boundBrandKit: getBoundProjectBrandKitPointer(p.dir),
             projectReferences: getProjectReferenceSummariesReadOnly(projectId, p.dir),
+            libraryMedia: {
+              count: libraryMedia.count,
+              indexPath: libraryMedia.inventoryReady ? PROJECT_MEDIA_INDEX_PATH : null,
+            },
           };
         },
         getAppContext: () => {

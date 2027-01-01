@@ -64,6 +64,7 @@ export function mountMilestone2Routes(
   const mediaAnalysisTools = new MediaAnalysisToolsService({
     projectsRepo: ctx.projectsRepo,
     artifactCache,
+    libraryRepo: ctx.libraryRepo,
     mcpRouter,
   });
 

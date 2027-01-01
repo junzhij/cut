@@ -11,6 +11,7 @@ import {
   probeMediaMetadata,
   STUDIO_MANUAL_EDITS_PATH,
 } from "@cut/studio-server";
+import type { LibraryRepo } from "../db/libraryRepo.js";
 import type { ProjectsRepo } from "../db/projectsRepo.js";
 import {
   buildMediaStreamUrl,
@@ -19,6 +20,7 @@ import {
   listProjectMediaAssets,
   listProjectReferencesReadOnly,
   resolveContainedProjectFile,
+  toLibraryAssetMetadata,
 } from "../media/index.js";
 import { ensureLocalFontConfigFile } from "../projects/localFonts.js";
 import { resolveChromiumExecutablePath } from "../projects/studioAdapter.js";
@@ -54,6 +56,9 @@ function formatAspectRatio(width?: number, height?: number): string | null {
  * Picks a @cut/producer CanvasResolution preset ONLY when compatible with the
  * composition's aspect ratio (preventing `aspect-mismatch` errors on 4:5, 3:4, 21:9, etc.).
  */
+/** Each listed file is probed, so a full scan stops here and says so. */
+const MAX_LISTED_ASSETS = 64;
+
 export function selectAspectSafePreviewResolution(
   requested: "480p" | "720p" | "source",
   compositionWidth: number,
@@ -397,17 +402,20 @@ function hasCachedProxyReadOnly(projectDir: string, relPath: string): boolean {
 export interface MediaAnalysisToolsDeps {
   projectsRepo: ProjectsRepo;
   artifactCache: ArtifactCacheManager;
+  libraryRepo: LibraryRepo;
   mcpRouter?: McpRouter;
 }
 
 export class MediaAnalysisToolsService {
   private readonly projectsRepo: ProjectsRepo;
   private readonly artifactCache: ArtifactCacheManager;
+  private readonly libraryRepo: LibraryRepo;
   private readonly mcpRouter?: McpRouter;
 
   constructor(deps: MediaAnalysisToolsDeps) {
     this.projectsRepo = deps.projectsRepo;
     this.artifactCache = deps.artifactCache;
+    this.libraryRepo = deps.libraryRepo;
     this.mcpRouter = deps.mcpRouter;
   }
 
@@ -662,6 +670,12 @@ export class MediaAnalysisToolsService {
       }
     }
 
+    const libraryLinks = this.libraryRepo.getProjectLibraryLinkMap(projectId);
+    const libraryMetadata = (itemId: string | null | undefined) => {
+      const item = itemId ? this.libraryRepo.getItemById(itemId) : null;
+      return item ? { library: toLibraryAssetMetadata(item) } : {};
+    };
+
     const inspectOne = async (relPath: string, absPath: string) => {
       const st = statSync(absPath);
       const probed = await probeMediaMetadata(absPath, undefined, signal);
@@ -708,6 +722,7 @@ export class MediaAnalysisToolsService {
         proxyReady,
         isReference: refIds.length > 0,
         referenceIds: refIds,
+        ...libraryMetadata(libraryLinks.get(relPath)),
         ...(loudness ? { loudness } : {}),
         ...(probed.probeError ? { probeError: probed.probeError } : {}),
       };
@@ -724,7 +739,7 @@ export class MediaAnalysisToolsService {
           : null;
       return {
         ok: true,
-        reference: hit.record,
+        reference: { ...hit.record, ...libraryMetadata(hit.record.libraryItemId) },
         asset: probedAsset,
         missingReferences,
       };
@@ -753,7 +768,7 @@ export class MediaAnalysisToolsService {
 
     const listed = listProjectMediaAssets(projectId, project.dir);
     const assets = [];
-    for (const item of listed.slice(0, 64)) {
+    for (const item of listed.slice(0, MAX_LISTED_ASSETS)) {
       try {
         const absPath = resolveContainedProjectFile(project.dir, item.relativePath);
         assets.push(await inspectOne(item.relativePath, absPath));
@@ -764,8 +779,14 @@ export class MediaAnalysisToolsService {
 
     return {
       ok: true,
-      assetCount: assets.length,
+      assetCount: listed.length,
       assets,
+      ...(listed.length > MAX_LISTED_ASSETS
+        ? {
+            truncated: true,
+            hint: `Details cover the first ${MAX_LISTED_ASSETS} of ${listed.length} files. Pass path for any other file; project_list_resources lists them all.`,
+          }
+        : {}),
       ...(includeReferences
         ? {
             referenceCount: refsSnapshot.references.length,

@@ -7,6 +7,7 @@ import type {
   LibraryAppliedImportMode,
   LibraryAssetKind,
   LibraryAuditReport,
+  LibraryBatchImportResult,
   LibraryBatchOrganizePatch,
   LibraryBatchOrganizeResult,
   LibraryChangeEvent,
@@ -46,6 +47,7 @@ import type { ProjectsRepo } from "../db/projectsRepo.js";
 import { getAllowedFsRoots, isRealPathWithinRoots } from "../projects/fsBrowse.js";
 import type { ProjectService } from "../projects/projectService.js";
 import { LibraryProbeService } from "./libraryProbeService.js";
+import { syncLibraryMediaManifest } from "./projectMediaManifest.js";
 
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".mxf"]);
 const AUDIO_EXTS = new Set([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac"]);
@@ -68,6 +70,18 @@ const SKIP_SCAN_DIRS = new Set([
 
 const MAX_LIBRARY_UPLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_SCAN_DEPTH = 10;
+const MAX_BATCH_IMPORT_ITEMS = 100;
+
+interface LibraryImportInput {
+  itemId: string;
+  projectId: string;
+  target?: LibraryImportTarget;
+  destSubdir?: string;
+  filename?: string;
+  importMode?: LibraryImportMode;
+  roleTag?: string;
+  notes?: string;
+}
 
 export class LibraryServiceError extends Error {
   constructor(
@@ -90,6 +104,7 @@ export type LibraryReferenceImporter = (opts: {
   roleTag?: string;
   notes?: string;
   libraryItemId: string;
+  importMode?: LibraryImportMode;
 }) => Promise<{
   referenceId: string;
   relativePath: string;
@@ -186,25 +201,22 @@ function smartCopyFile(
     return "copy";
   }
 
+  // A real `ln`: the project file and the library file are one file on disk
+  if (requestedMode === "hardlink") {
+    try {
+      linkSync(srcPath, destPath);
+      return "hardlink";
+    } catch {
+      // Another disk or a filesystem without hard links: fall back to a clone or copy
+    }
+  }
+
   // Always prefer CoW Reflink on Linux filesystems (btrfs/xfs) — zero extra blocks and mutation-safe!
   try {
     copyFileSync(srcPath, destPath, fsConstants.COPYFILE_FICLONE_FORCE);
     return "reflink";
   } catch {
     // Filesystem doesn't support reflinks or cross-device; continue to fallback
-  }
-
-  // Optional hardlink for immutable large media (video/audio/font/reference)
-  if (
-    requestedMode === "hardlink" &&
-    (kind === "video" || kind === "audio" || kind === "reference" || kind === "font")
-  ) {
-    try {
-      linkSync(srcPath, destPath);
-      return "hardlink";
-    } catch {
-      // Cross-device EXDEV or unsupported FS — fall back to safe copy
-    }
   }
 
   copyFileSync(srcPath, destPath);
@@ -1084,16 +1096,70 @@ export class GlobalLibraryService {
 
   // ── Library <-> Project Bidirectional Flow ──
 
-  async importToProject(input: {
-    itemId: string;
+  /** Links many library items into one project (hard links by default). One bad item never stops the rest. */
+  async importManyToProject(input: {
+    itemIds: string[];
     projectId: string;
     target?: LibraryImportTarget;
     destSubdir?: string;
-    filename?: string;
     importMode?: LibraryImportMode;
     roleTag?: string;
     notes?: string;
-  }): Promise<LibraryImportResult> {
+  }): Promise<LibraryBatchImportResult> {
+    const itemIds = [...new Set(input.itemIds.map((id) => id.trim()).filter(Boolean))];
+    if (itemIds.length === 0) {
+      throw new LibraryServiceError(400, "EMPTY_ITEMS", "itemIds must contain at least 1 library item ID");
+    }
+    if (itemIds.length > MAX_BATCH_IMPORT_ITEMS) {
+      throw new LibraryServiceError(
+        400,
+        "TOO_MANY_ITEMS",
+        `Maximum ${MAX_BATCH_IMPORT_ITEMS} items per batch import`,
+      );
+    }
+    const project = this.projectsRepo.getById(input.projectId);
+    if (!project || !existsSync(project.dir)) {
+      throw new LibraryServiceError(404, "PROJECT_NOT_FOUND", `Project not found: ${input.projectId}`);
+    }
+
+    const target: LibraryImportTarget = input.target ?? "asset";
+    const imported: LibraryBatchImportResult["imported"] = [];
+    const failed: LibraryBatchImportResult["failed"] = [];
+    for (const itemId of itemIds) {
+      try {
+        const res = await this.importOne({
+          itemId,
+          projectId: project.id,
+          target,
+          destSubdir: input.destSubdir,
+          importMode: input.importMode ?? "hardlink",
+          roleTag: input.roleTag,
+          notes: input.notes,
+        });
+        imported.push({
+          itemId,
+          title: res.item.title,
+          kind: res.item.kind,
+          projectRelativePath: res.projectRelativePath,
+          importMode: res.importMode,
+          ...(res.referenceId ? { referenceId: res.referenceId } : {}),
+        });
+      } catch (err) {
+        failed.push({ itemId, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    if (imported.length > 0) syncLibraryMediaManifest(this.repo, project.id, project.dir);
+    return { ok: imported.length > 0, projectId: project.id, target, imported, failed };
+  }
+
+  async importToProject(input: LibraryImportInput): Promise<LibraryImportResult> {
+    const result = await this.importOne(input);
+    const project = this.projectsRepo.getById(result.projectId);
+    if (project) syncLibraryMediaManifest(this.repo, project.id, project.dir);
+    return result;
+  }
+
+  private async importOne(input: LibraryImportInput): Promise<LibraryImportResult> {
     const item = this.getItem(input.itemId);
     const project = this.projectsRepo.getById(input.projectId);
     if (!project || !existsSync(project.dir)) {
@@ -1120,6 +1186,7 @@ export class GlobalLibraryService {
           roleTag: input.roleTag ?? (item.defaultRoleTag || undefined),
           notes: input.notes ?? (item.description || item.notes || undefined),
           libraryItemId: item.id,
+          importMode: input.importMode,
         });
         this.repo.recordProjectLink({
           id: `lnk-${randomUUID().slice(0, 10)}`,

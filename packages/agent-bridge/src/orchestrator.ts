@@ -565,6 +565,7 @@ export class AgentOrchestrator {
                 compositionPath: input.compositionPath ?? projectCtx?.compositionPath,
                 boundBrandKit: projectCtx?.boundBrandKit ?? null,
                 projectReferences: projectCtx?.projectReferences,
+                libraryMedia: projectCtx?.libraryMedia,
                 conversationHistory,
               });
 

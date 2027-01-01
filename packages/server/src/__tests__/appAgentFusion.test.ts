@@ -940,6 +940,16 @@ describe("Application-Level Producer Agent Full-Site Fusion (Schema Migration, S
       srvCtx.globalLibraryService.listRoots().some((r) => r.name === "临时挂载盘"),
     ).toBe(true);
 
+    const mountedReferenceNotes = async () =>
+      (
+        (await handlers.invoke(
+          "project_configure",
+          { projectId: targetProj.id, target: "references", action: "list" },
+          { callerSessionId: appSessId },
+        )) as { references: Array<{ notes: string }> }
+      ).references.map((r) => r.notes);
+    expect(await mountedReferenceNotes()).toContain("参考镜头备注");
+
     // Undo manualTurn via REST endpoint!
     const manualUndo = await apiJson<{ ok: boolean; restoredCount: number }>(
       `/api/cut/sessions/${appSessId}/turns/${manualTurn.id}/undo`,
@@ -955,6 +965,7 @@ describe("Application-Level Producer Agent Full-Site Fusion (Schema Migration, S
     expect(restoredProj.duration).toBe(10);
     expect(readFileSync(join(targetProj.dir, "script.md"), "utf8")).toContain("原始第一版脚本内容");
     expect(existsSync(join(targetProj.dir, "frame.md"))).toBe(false);
+    expect(await mountedReferenceNotes()).not.toContain("参考镜头备注");
     expect(
       srvCtx.globalLibraryService.listRoots().some((r) => r.name === "临时挂载盘"),
     ).toBe(false);

@@ -42,7 +42,11 @@ import {
   updateProjectReference,
 } from "../media/index.js";
 import { FsAccessDeniedError, FsNotFoundError } from "../projects/fsBrowse.js";
-import { getProjectCacheFilePaths, isProjectDirWritable } from "../projects/projectStatePaths.js";
+import {
+  getReferencesManifestPaths,
+  isProjectDirWritable,
+  readNewestExistingPath,
+} from "../projects/projectStatePaths.js";
 import type { ProjectService } from "../projects/projectService.js";
 import type { CutStudioAdapterHandle } from "../projects/studioAdapter.js";
 import type { SessionController } from "../routes/sessions.js";
@@ -1153,9 +1157,16 @@ export class AppMcpHandlers {
           if (action === "list" || action === "get") {
             return { ok: true, target: "references", ...listProjectReferences(project.id, project.dir) };
           }
-          const refPaths = getProjectCacheFilePaths(project.id, project.dir, "references.json");
-          const captureRefMirrors = () =>
-            [refPaths.primary, refPaths.fallback].map(captureFileMirror);
+          const refPaths = getReferencesManifestPaths(project.id, project.dir);
+          // The newest file is the one read, so undo must restore the active one last.
+          const captureRefMirrors = () => {
+            const active = readNewestExistingPath(refPaths.primary, refPaths.fallback)?.location;
+            const paths =
+              active === "cut_home"
+                ? [refPaths.primary, refPaths.fallback]
+                : [refPaths.fallback, refPaths.primary];
+            return paths.map(captureFileMirror);
+          };
           const recordRefJournal = (label: string, mirrors: ReturnType<typeof captureRefMirrors>) => {
             if (!jCtx) return;
             jCtx.journal.recordEntry({

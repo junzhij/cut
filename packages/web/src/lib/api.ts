@@ -25,6 +25,7 @@ import type {
   LibraryFolderRecord,
   LibraryFoldersResponse,
   LibraryImportMode,
+  LibraryBatchImportResult,
   LibraryImportResult,
   LibraryImportTarget,
   LibraryItemRecord,
@@ -1075,6 +1076,18 @@ export const api = {
       `/api/cut/library/items/${encodeURIComponent(itemId)}/import`,
       { method: "POST", body: JSON.stringify(body) },
     );
+  },
+
+  /** Links many library items into a project in one request (hard links, no extra disk space). */
+  importLibraryItemsToProject(body: {
+    itemIds: string[];
+    projectId: string;
+    target?: LibraryImportTarget;
+  }): Promise<LibraryBatchImportResult> {
+    return requestJson<LibraryBatchImportResult>("/api/cut/library/import-batch", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   },
 
   saveProjectFileToLibrary(body: {
