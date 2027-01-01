@@ -21,6 +21,7 @@ import {
   readJsonWithProjectFallback,
   writeWithProjectFallback,
 } from "../projects/projectStatePaths.js";
+import { AsyncSemaphore, spawnAsync } from "./libraryProbeService.js";
 import { LocalAsrError, runLocalAsrTranscription } from "./localAsrRunner.js";
 import { isLocalParakeetReady, isLocalWhisperReady } from "./mediaProbe.js";
 
@@ -102,19 +103,44 @@ function parseFrameRate(raw: unknown): number | undefined {
   return fps > 0 && fps < 240 ? Math.round(fps * 100) / 100 : undefined;
 }
 
-export function probeMediaFile(filePath: string): {
+export interface MediaProbe {
   duration?: number;
   width?: number;
   height?: number;
   fps?: number;
   hasAudio?: boolean;
   hasVideo?: boolean;
-} {
+}
+
+const probeSlots = new AsyncSemaphore(4);
+const probeCache = new Map<string, { stamp: string; probe: Promise<MediaProbe> }>();
+const MAX_CACHED_PROBES = 2000;
+
+/** Asks ffprobe once per version of a file, without holding up the server meanwhile. */
+export function probeMediaFile(filePath: string): Promise<MediaProbe> {
+  const st = statSync(filePath, { throwIfNoEntry: false });
+  if (!st) return Promise.resolve({});
+  const stamp = `${st.size}:${st.mtimeMs}`;
+  const cached = probeCache.get(filePath);
+  if (cached?.stamp === stamp) return cached.probe;
+
+  const probe = probeSlots.run(() => runFfprobe(filePath));
+  const entry = { stamp, probe };
+  probeCache.set(filePath, entry);
+  if (probeCache.size > MAX_CACHED_PROBES) probeCache.delete(probeCache.keys().next().value!);
+  // A failed probe may be a file still being written or a missing ffprobe, so it is not remembered
+  void probe.then((result) => {
+    if (Object.keys(result).length === 0 && probeCache.get(filePath) === entry) probeCache.delete(filePath);
+  });
+  return probe;
+}
+
+async function runFfprobe(filePath: string): Promise<MediaProbe> {
   const ffprobe = getFfprobeBin();
-  if (!ffprobe || !existsSync(filePath)) return {};
+  if (!ffprobe) return {};
 
   try {
-    const proc = Bun.spawnSync(
+    const { exitCode, stdout } = await spawnAsync(
       [
         ffprobe,
         "-v",
@@ -125,10 +151,10 @@ export function probeMediaFile(filePath: string): {
         "json",
         filePath,
       ],
-      { stdout: "pipe", stderr: "pipe" },
+      15_000,
     );
-    if (proc.exitCode !== 0) return {};
-    const parsed = JSON.parse(proc.stdout.toString("utf8")) as {
+    if (exitCode !== 0) return {};
+    const parsed = JSON.parse(stdout) as {
       format?: { duration?: string };
       streams?: Array<{
         codec_type?: string;
@@ -213,11 +239,11 @@ export function resolveContainedProjectFile(projectDir: string, relPath: string)
   return realTarget;
 }
 
-export function listProjectMediaAssets(
+export async function listProjectMediaAssets(
   projectId: string,
   projectDir: string,
-): ProjectMediaAsset[] {
-  const assets: ProjectMediaAsset[] = [];
+): Promise<ProjectMediaAsset[]> {
+  const found: Array<Promise<ProjectMediaAsset>> = [];
 
   const scanDir = (dir: string, depth: number) => {
     if (depth > 3 || !existsSync(dir)) return;
@@ -253,11 +279,11 @@ export function listProjectMediaAssets(
       if (!kind) continue;
 
       const relPath = relative(projectDir, fullPath).replace(/\\/g, "/");
-      const probed = kind === "video" || kind === "audio" ? probeMediaFile(fullPath) : {};
-      assets.push({
+      const assetKind = kind;
+      const describe = (probed: MediaProbe): ProjectMediaAsset => ({
         name: entry,
         relativePath: relPath,
-        kind,
+        kind: assetKind,
         size: st.size,
         duration: probed.duration,
         width: probed.width,
@@ -265,13 +291,17 @@ export function listProjectMediaAssets(
         fps: probed.fps,
         hasAudio: probed.hasAudio,
         hasVideo: probed.hasVideo,
-        isReference: kind === "video" && /^reference-/i.test(entry),
+        isReference: assetKind === "video" && /^reference-/i.test(entry),
         streamUrl: buildMediaStreamUrl(projectId, relPath),
       });
+      found.push(
+        (kind === "image" ? Promise.resolve<MediaProbe>({}) : probeMediaFile(fullPath)).then(describe),
+      );
     }
   };
 
   scanDir(projectDir, 0);
+  const assets = await Promise.all(found);
   assets.sort((a, b) => {
     if (a.kind !== b.kind) {
       const rank = { video: 0, audio: 1, image: 2 };
@@ -426,12 +456,12 @@ export function detectFillerSuggestions(
   return suggestions;
 }
 
-export function getProjectTranscript(
+export async function getProjectTranscript(
   projectId: string,
   projectDir: string,
-): ProjectTranscriptResponse {
+): Promise<ProjectTranscriptResponse> {
   const path = transcriptFilePath(projectDir);
-  const mediaAssets = listProjectMediaAssets(projectId, projectDir);
+  const mediaAssets = await listProjectMediaAssets(projectId, projectDir);
   const meta = readMeta(projectDir);
 
   if (!existsSync(path)) {
@@ -605,11 +635,11 @@ function writeTranscriptFile(projectDir: string, words: RawTranscriptWord[]): vo
   writeFileSync(transcriptFilePath(projectDir), JSON.stringify(payload, null, 2) + "\n", "utf8");
 }
 
-export function importTranscript(
+export async function importTranscript(
   projectId: string,
   projectDir: string,
   req: ImportTranscriptRequest,
-): ProjectTranscriptResponse {
+): Promise<ProjectTranscriptResponse> {
   const content = (req.content ?? "").trim();
   if (!content) {
     throw new MediaRouteError(400, "EMPTY_TRANSCRIPT", "Transcript content is empty");
@@ -634,7 +664,7 @@ export function importTranscript(
     if (!duration && req.sourceAsset) {
       try {
         const assetPath = resolveContainedProjectFile(projectDir, req.sourceAsset);
-        duration = probeMediaFile(assetPath).duration ?? 0;
+        duration = (await probeMediaFile(assetPath)).duration ?? 0;
       } catch {
         // ignore
       }
@@ -661,11 +691,11 @@ export function importTranscript(
   return getProjectTranscript(projectId, projectDir);
 }
 
-export function patchTranscriptState(
+export async function patchTranscriptState(
   projectId: string,
   projectDir: string,
   patch: PatchTranscriptRequest,
-): ProjectTranscriptResponse {
+): Promise<ProjectTranscriptResponse> {
   const path = transcriptFilePath(projectDir);
   if (!existsSync(path)) {
     throw new MediaRouteError(404, "TRANSCRIPT_NOT_FOUND", "No transcript exists for this project");
@@ -715,13 +745,13 @@ function formatCueTime(seconds: number, sepChar: "," | "."): string {
   return `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}${sepChar}${pad3(Math.min(999, ms))}`;
 }
 
-export function exportTranscriptCaptions(
+export async function exportTranscriptCaptions(
   projectId: string,
   projectDir: string,
   format: "srt" | "vtt",
   excludeCut: boolean,
-): string {
-  const transcript = getProjectTranscript(projectId, projectDir);
+): Promise<string> {
+  const transcript = await getProjectTranscript(projectId, projectDir);
   if (!transcript.exists) {
     throw new MediaRouteError(404, "TRANSCRIPT_NOT_FOUND", "No transcript exists for this project");
   }
@@ -823,7 +853,7 @@ async function transcribeWithOpenAi(
       }));
     }
     if (typeof payload.text === "string" && payload.text.trim()) {
-      const probed = probeMediaFile(assetPath);
+      const probed = await probeMediaFile(assetPath);
       return splitCueIntoWords(payload.text.trim(), 0, probed.duration ?? 8);
     }
     return [];
@@ -901,7 +931,7 @@ export async function transcribeProjectAsset(
   }
 
   try {
-    const probed = probeMediaFile(assetPath);
+    const probed = await probeMediaFile(assetPath);
     const result = await runLocalAsrTranscription({
       assetPath,
       engine: requestedEngine,

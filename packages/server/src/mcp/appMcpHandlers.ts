@@ -874,7 +874,7 @@ export class AppMcpHandlers {
         const scriptContent = existsSync(scriptMdPath)
           ? readFileSync(scriptMdPath, "utf8")
           : null;
-        const transcript = getProjectTranscript(project.id, project.dir);
+        const transcript = await getProjectTranscript(project.id, project.dir);
         const sessions = sessionController
           ? await sessionController.listProjectSessions(project.id)
           : [];
@@ -1514,7 +1514,7 @@ export class AppMcpHandlers {
           const scriptPath = join(project.dir, "script.md");
           if (action === "get" || action === "list") {
             const scriptContent = existsSync(scriptPath) ? readFileSync(scriptPath, "utf8") : null;
-            const transcript = getProjectTranscript(project.id, project.dir);
+            const transcript = await getProjectTranscript(project.id, project.dir);
             return {
               ok: true,
               target: "script",

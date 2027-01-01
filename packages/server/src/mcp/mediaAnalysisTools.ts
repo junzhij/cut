@@ -766,7 +766,7 @@ export class MediaAnalysisToolsService {
       };
     }
 
-    const listed = listProjectMediaAssets(projectId, project.dir);
+    const listed = await listProjectMediaAssets(projectId, project.dir);
     const assets = [];
     for (const item of listed.slice(0, MAX_LISTED_ASSETS)) {
       try {
@@ -925,7 +925,7 @@ export class MediaAnalysisToolsService {
       }>;
     } | null = null;
 
-    const transcript = getProjectTranscript(projectId, project.dir);
+    const transcript = await getProjectTranscript(projectId, project.dir);
     if (transcript && Array.isArray(transcript.words) && transcript.words.length > 0) {
       let rawTranscriptSource: string | null =
         typeof transcript.sourceAsset === "string" && transcript.sourceAsset.trim()
