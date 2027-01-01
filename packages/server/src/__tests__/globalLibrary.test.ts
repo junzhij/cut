@@ -168,8 +168,8 @@ describe("Global Library Storage, Hybrid FTS5 Search & Standalone cut_library MC
     Authorization: `Bearer ${AUTH_TOKEN}`,
   };
 
-  test("preserves 17 studio tools & exposes 8 dedicated library tools", () => {
-    expect(STUDIO_TOOL_NAMES).toHaveLength(17);
+  test("preserves 16 studio tools & exposes 8 dedicated library tools", () => {
+    expect(STUDIO_TOOL_NAMES).toHaveLength(16);
     expect(LIBRARY_TOOL_NAMES).toHaveLength(8);
     expect(parseMcpScope(["--scope=library"], {})).toBe("library");
     expect(parseMcpScope([], { CUT_MCP_SCOPE: "library" })).toBe("library");

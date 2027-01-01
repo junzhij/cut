@@ -100,7 +100,7 @@ export const WORKFLOW_TOOLS: readonly WorkflowToolDefinition[] = [
     label: "Remove Background",
     description: "Isolate subject from footage using local background removal pipeline",
     category: "media",
-    promptDirective: "Use the local HyperFrames background removal tooling (`hyperframes remove-background` or media-use skill) to isolate the foreground subject.",
+    promptDirective: "Use the local background removal tooling (`hyperframes remove-background` or media-use skill) to isolate the foreground subject.",
   },
   {
     id: "tts",
@@ -128,7 +128,7 @@ export const WORKFLOW_TOOLS: readonly WorkflowToolDefinition[] = [
     label: "Lint & Validate",
     description: "Run runtime diagnosis, layout geometry audit, and visual frame review",
     category: "qa",
-    promptDirective: "Run `studio_diagnose`, `studio_layout_snapshot`, and `studio_contact_sheet` (or `studio_frames`) across key timestamps to verify lint rules, zero console/tofu errors, layout bounds, contrast, and motion quality.",
+    promptDirective: "Run `studio_diagnose`, `studio_layout_snapshot`, and `studio_frames` across key timestamps to verify lint rules, zero console/tofu errors, layout bounds, contrast, and motion quality.",
   },
   {
     id: "render",
@@ -162,7 +162,7 @@ export const APP_WORKFLOW_TOOLS: readonly WorkflowToolDefinition[] = [
     description: "Design or refine global brand palettes, typography & motion tokens and bind across projects",
     category: "brand",
     promptDirective:
-      "Inspect existing brand kits with `brand_list_kits` / `brand_get_kit`, create or update cohesive color tokens, typography, and GSAP motion rules via `brand_upsert_kit`, and bind or sync target projects via `project_configure(target='brand_kit')` when requested.",
+      "Inspect existing brand kits with `brand_list_kits` / `brand_get_kit`, create or update cohesive color tokens, typography, and GSAP motion rules via `brand_upsert_kit`, and bind or sync target projects via `project_brand` when requested.",
   },
   {
     id: "workspace-audit",

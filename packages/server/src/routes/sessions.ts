@@ -102,6 +102,8 @@ export interface SessionController {
     pendingPermissions: unknown[];
     turns?: SessionTurnOverview[];
   } | null>;
+  /** True once the session has nothing left to run, or waits for the user's permission. */
+  isSessionSettled: (sessionId: string) => boolean;
   dispatchTask: (input: SessionDispatchTaskInput) => Promise<{
     session: ChatSession;
     action: "started" | "steered" | "queued";
@@ -1617,6 +1619,13 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
     listAppSessions: () => handleListAppSessions(false),
     listProjectSessions,
     getSessionDetail,
+    isSessionSettled: (sessionId) => {
+      const orch = getOrchestrator();
+      return (
+        sessionsRepo.listPendingPermissions(sessionId).length > 0 ||
+        (!orch.isRunning(sessionId) && orch.getQueue(sessionId).length === 0)
+      );
+    },
     dispatchTask,
     shutdown: async () => {
       shuttingDown = true;

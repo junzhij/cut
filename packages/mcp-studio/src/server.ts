@@ -1,8 +1,10 @@
 import {
+  APP_LEGACY_TOOL_NAMES,
   APP_TOOL_DEFINITIONS,
   APP_TOOL_NAMES,
   LIBRARY_TOOL_DEFINITIONS,
   LIBRARY_TOOL_NAMES,
+  normalizeToolFailure,
   STUDIO_ALL_CALLABLE_TOOL_NAMES,
   STUDIO_TOOL_DEFINITIONS,
   type McpInvokeResult,
@@ -127,7 +129,7 @@ export interface JsonRpcResponse {
 }
 
 const VALID_STUDIO_TOOL_NAME_SET = new Set<string>(STUDIO_ALL_CALLABLE_TOOL_NAMES);
-const VALID_APP_TOOL_NAME_SET = new Set<string>(APP_TOOL_NAMES);
+const VALID_APP_TOOL_NAME_SET = new Set<string>([...APP_TOOL_NAMES, ...APP_LEGACY_TOOL_NAMES]);
 const VALID_LIBRARY_TOOL_NAME_SET = new Set<string>(LIBRARY_TOOL_NAMES);
 
 interface McpImageBlock {
@@ -484,7 +486,7 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
           if (key) inFlightControllers.set(key, ac);
           try {
             const rawResult = await invokeTool(toolName, args, ac.signal);
-            const unwrapped = unwrapMcpInvokeResult(rawResult);
+            const unwrapped = normalizeToolFailure(unwrapMcpInvokeResult(rawResult));
             const isError = extractIsError(unwrapped);
             const { content } = splitMcpToolResultContent(unwrapped);
             sendResult(id, {
@@ -509,7 +511,7 @@ export function createMcpStudioServer(options: McpStudioServerOptions) {
                   text: JSON.stringify(
                     isAborted
                       ? { ok: false, kind: "cancelled", error: message }
-                      : { ok: false, error: message },
+                      : { ok: false, kind: "failed", error: message },
                   ),
                 },
               ],

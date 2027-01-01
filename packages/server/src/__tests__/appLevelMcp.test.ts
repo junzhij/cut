@@ -58,7 +58,7 @@ function makeSyntheticMp4(outPath: string): void {
   }
 }
 
-describe("cut_app Application-Level MCP Suite (22 Tools, Persistent Auth, Curation & Guardrails)", () => {
+describe("cut_app Application-Level MCP Suite (24 Tools, Persistent Auth, Curation & Guardrails)", () => {
   let rootDir = "";
   let prevFsRoots: string | undefined;
   let prevEnableSandbox: string | undefined;
@@ -184,11 +184,11 @@ describe("cut_app Application-Level MCP Suite (22 Tools, Persistent Auth, Curati
     return { mcp, responses, callTool };
   }
 
-  test("preserves 17 studio tools, exposes 22 cut_app tools (11 RO + 11 mutating), and keeps --scope=library compat", () => {
-    expect(STUDIO_TOOL_NAMES.length).toBe(17);
+  test("preserves 16 studio tools, exposes 24 cut_app tools (11 RO + 13 mutating), and keeps --scope=library compat", () => {
+    expect(STUDIO_TOOL_NAMES.length).toBe(16);
     expect(APP_READ_ONLY_TOOL_NAMES.length).toBe(11);
-    expect(APP_MUTATING_TOOL_NAMES.length).toBe(11);
-    expect(APP_TOOL_NAMES.length).toBe(22);
+    expect(APP_MUTATING_TOOL_NAMES.length).toBe(13);
+    expect(APP_TOOL_NAMES.length).toBe(24);
     expect(LIBRARY_TOOL_NAMES.length).toBe(8);
     for (const libTool of LIBRARY_TOOL_NAMES) {
       expect(APP_TOOL_NAMES).toContain(libTool);
@@ -234,7 +234,7 @@ describe("cut_app Application-Level MCP Suite (22 Tools, Persistent Auth, Curati
       .map((l) => JSON.parse(l) as { id: number; result: Record<string, unknown> });
     expect(lines.length).toBe(3);
     expect((lines[0]!.result.serverInfo as { name: string }).name).toBe(MCP_APP_SERVER_INFO.name);
-    expect((lines[1]!.result.tools as unknown[]).length).toBe(22);
+    expect((lines[1]!.result.tools as unknown[]).length).toBe(24);
 
     const listCall = lines[2]!.result as { isError: boolean; content: Array<{ text: string }> };
     expect(listCall.isError).toBe(false);
@@ -258,7 +258,7 @@ describe("cut_app Application-Level MCP Suite (22 Tools, Persistent Auth, Curati
       snippets: Record<string, unknown>;
     };
     expect(snippetBody.serverName).toBe("cut_app");
-    expect(snippetBody.toolCount).toBe(22);
+    expect(snippetBody.toolCount).toBe(24);
     expect(snippetBody.localAutoAuth).toBe(true);
     expect(typeof snippetBody.snippets.claudeCodeCli).toBe("string");
     expect(typeof snippetBody.snippets.codexToml).toBe("string");
@@ -688,7 +688,8 @@ describe("cut_app Application-Level MCP Suite (22 Tools, Persistent Auth, Curati
     const prompt = buildAgentPrompt({ prompt: "整理全局素材库并检查当前项目配置", playheadTime: 1.5 });
     expect(prompt).toContain("cut_app");
     expect(prompt).toContain("library_batch_organize");
-    expect(prompt).toContain("project_configure");
+    expect(prompt).toContain("project_brand");
+    expect(prompt).not.toContain("project_configure");
   });
 
   test("handles brand_upsert_kit numeric headlineWeight/motion/role aliases, blank-mode script.md, attribute-order-independent index.html sync, REST library audit/batch-organize, and library_preview stream sanitization", async () => {

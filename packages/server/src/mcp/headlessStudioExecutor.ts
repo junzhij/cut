@@ -196,6 +196,27 @@ function parseNumericPx(value: string | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function findElementAnimations(comp: Composition, el: HyperFramesElement) {
+  const ids = new Set(el.animationIds);
+  const selectors = new Set([
+    `[data-hf-id="${el.id}"]`,
+    ...(el.attributes.id ? [`#${el.attributes.id}`] : []),
+  ]);
+  const found: ReturnType<typeof parseGsapScriptAcorn>["animations"] = [];
+  for (const match of comp.serialize().matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+    const body = match[1]?.trim();
+    if (!body) continue;
+    try {
+      for (const anim of parseGsapScriptAcorn(body).animations) {
+        if (ids.has(anim.id) || selectors.has(anim.targetSelector)) found.push(anim);
+      }
+    } catch {
+      // ignore non-GSAP scripts
+    }
+  }
+  return found;
+}
+
 function approximateBox(el: HyperFramesElement): {
   x: number;
   y: number;
@@ -765,28 +786,7 @@ export class HeadlessStudioExecutor {
         if (k.startsWith("data-")) dataAttributes[k] = v;
       }
 
-      let animations: unknown[] = [];
-      const serialized = comp.serialize();
-      const scriptMatches = [...serialized.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
-      const idSet = new Set(el.animationIds);
-      for (const match of scriptMatches) {
-        const body = match[1]?.trim();
-        if (!body) continue;
-        try {
-          const parsedScript = parseGsapScriptAcorn(body);
-          for (const anim of parsedScript.animations) {
-            if (
-              idSet.has(anim.id) ||
-              (el.attributes.id && anim.targetSelector === `#${el.attributes.id}`) ||
-              anim.targetSelector === `[data-hf-id="${el.id}"]`
-            ) {
-              animations.push(anim);
-            }
-          }
-        } catch {
-          // ignore non-GSAP scripts
-        }
-      }
+      let animations: unknown[] = findElementAnimations(comp, el);
       if (animations.length === 0 && el.animationIds.length > 0) {
         animations = el.animationIds.map((id) => ({ id }));
       }
@@ -1046,6 +1046,34 @@ export class HeadlessStudioExecutor {
       }
       const targetId = resolved.element.scopedId;
 
+      const styleUpdates: Record<string, string> = {};
+      if (hasW && hasH) {
+        styleUpdates.width = `${args.width as number}px`;
+        styleUpdates.height = `${args.height as number}px`;
+      }
+      if (hasRotate) {
+        const rotatedByGsap = findElementAnimations(comp, resolved.element).some((anim) =>
+          [anim.properties, anim.fromProperties].some(
+            (props) => props && ("rotation" in props || "rotate" in props || "rotationZ" in props),
+          ),
+        );
+        if (rotatedByGsap) {
+          return {
+            ok: false,
+            kind: "blocked",
+            error: "A GSAP animation already sets this element's rotation",
+            hint: "Change `rotation` in that tween in the source file instead.",
+          };
+        }
+        const turn = `${args.rotate as number}deg`;
+        const transform = resolved.element.inlineStyles.transform ?? "";
+        if (/\brotate\(/.test(transform)) {
+          styleUpdates.transform = transform.replace(/\brotate\([^)]*\)/, `rotate(${turn})`);
+        } else {
+          // Its own property, as the Studio page saves it, so an existing `transform` is kept
+          styleUpdates.rotate = turn;
+        }
+      }
       if (hasX && hasY) {
         comp.dispatch({
           type: "moveElement",
@@ -1053,15 +1081,6 @@ export class HeadlessStudioExecutor {
           x: args.x as number,
           y: args.y as number,
         });
-      }
-
-      const styleUpdates: Record<string, string> = {};
-      if (hasW && hasH) {
-        styleUpdates.width = `${args.width as number}px`;
-        styleUpdates.height = `${args.height as number}px`;
-      }
-      if (hasRotate) {
-        styleUpdates.transform = `rotate(${args.rotate as number}deg)`;
       }
       if (Object.keys(styleUpdates).length > 0) {
         comp.dispatch({ type: "setStyle", target: targetId, styles: styleUpdates });

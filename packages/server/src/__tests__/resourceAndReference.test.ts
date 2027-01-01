@@ -168,7 +168,7 @@ describe("Phase 4: Security Hardening, Read-Only Fallback, 400-Asset Resource In
   });
 
   test("supports multi-reference upload, link, reorder, edit, analyze, ShadowGit exclusion, inode auto-heal & MCP read-only", async () => {
-    expect(STUDIO_TOOL_NAMES).toHaveLength(17);
+    expect(STUDIO_TOOL_NAMES).toHaveLength(16);
 
     // Put a project video in assets/ for zero-copy linking
     writeFileSync(join(projectDir, "assets", "hero-broll.mp4"), readFileSync(sampleVideoPath));

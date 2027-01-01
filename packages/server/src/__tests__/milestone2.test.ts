@@ -262,7 +262,7 @@ describe("Milestone 2B: McpRouter, Headless Fallback & Agent Session Routes", ()
     const afterTransformHtml = readFileSync(join(projectDir, "index.html"), "utf8");
     expect(afterTransformHtml).toContain('data-x="160"');
     expect(afterTransformHtml).toContain('data-y="240"');
-    expect(afterTransformHtml).toContain("rotate(5deg)");
+    expect(afterTransformHtml).toContain("rotate: 5deg");
 
     // 9. studio_add_animation
     const addAnimRes = await invokeInternalMcp("studio_add_animation", {

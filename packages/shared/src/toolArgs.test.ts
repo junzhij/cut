@@ -13,7 +13,7 @@ const errorOf = (name: string, args: Record<string, unknown>) => {
 
 describe("checkToolArgs", () => {
   test("names the mistake and suggests the fix", () => {
-    expect(errorOf("studio_contact_sheet", { tims: [1] })).toContain('Did you mean "times"?');
+    expect(errorOf("studio_frames", { tims: [1] })).toContain('Did you mean "times"?');
     expect(errorOf("library_search", { kind: "vidio" })).toContain('Did you mean "video"?');
     expect(errorOf("library_search", { limit: "2" })).toBe('"limit" must be integer, got "2".');
     expect(errorOf("library_get_item", {})).toBe('Missing required parameter "itemId".');

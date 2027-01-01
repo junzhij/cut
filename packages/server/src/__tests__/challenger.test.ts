@@ -1296,7 +1296,7 @@ describe("Gate 2 Challenger: Security, Concurrency, Crash Recovery, Shadow Git &
     expect(afterTxHtml).toContain('data-y="340"');
     expect(afterTxHtml).toContain("640px");
     expect(afterTxHtml).toContain("160px");
-    expect(afterTxHtml).toContain("rotate(12deg)");
+    expect(afterTxHtml).toContain("rotate: 12deg");
 
     // 3. Full animation round-trip persisted to disk after EACH step
     await invoke("studio_seek", { time: 1.5 });
