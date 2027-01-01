@@ -53,6 +53,7 @@ import { useLibraryStore } from "../../stores/libraryStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useReferencesStore } from "../../stores/referencesStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 import { PendingEditsTray } from "./PendingEditsTray";
 
@@ -246,8 +247,30 @@ export function RichComposer({
 }: RichComposerProps = {}) {
   const isAppScope = scope === "app";
   const { locale, l } = useI18n();
-  const projStore = useSessionStore();
-  const appStore = useAppSessionStore();
+  const projStore = usePicked(
+    useSessionStore,
+    "activeSessionId",
+    "cancelActiveTurn",
+    "clearThreadView",
+    "pendingEdits",
+    "projectId",
+    "sendMessage",
+    "sending",
+    "sessions",
+  );
+  const appStore = usePicked(
+    useAppSessionStore,
+    "activeSessionId",
+    "cancelActiveTurn",
+    "clearThreadView",
+    "composerDraftInsert",
+    "consumeComposerDraftInsert",
+    "consumeComposerMentions",
+    "pendingComposerMentions",
+    "sendMessage",
+    "sending",
+    "sessions",
+  );
 
   const projectId = isAppScope ? null : projStore.projectId;
   const sessions = isAppScope ? appStore.sessions : projStore.sessions;

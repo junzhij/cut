@@ -25,6 +25,7 @@ import { useProjectStore } from "../../stores/projectStore";
 import { useReferencesStore } from "../../stores/referencesStore";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 import { AgentControlsBar } from "../chat/AgentControlsBar";
 import { ConversationThread } from "../chat/ConversationThread";
@@ -52,7 +53,14 @@ export function StandalonePanelView({ projectId, panel }: StandalonePanelViewPro
     loadAgentsStatus,
     openProjectWorkspace,
     closeProjectWorkspace,
-  } = useSessionStore();
+  } = usePicked(
+    useSessionStore,
+    "sessions",
+    "activeSessionId",
+    "loadAgentsStatus",
+    "openProjectWorkspace",
+    "closeProjectWorkspace",
+  );
   const { theme, toggleTheme, setTerminalOpen, studioChatScope, setStudioChatScope } =
     useUiStore();
   const appActivity = useAppAgentActivity();

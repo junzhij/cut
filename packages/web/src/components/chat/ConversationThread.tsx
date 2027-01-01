@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentStreamEvent,
   AgentTurn,
@@ -69,6 +69,8 @@ import { useBrandKitStore } from "../../stores/brandKitStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
+import { groupEventsByTurn } from "../../lib/turnEvents";
 import { useUiStore } from "../../stores/uiStore";
 import {
   extractCutAppEntityLinks,
@@ -234,14 +236,9 @@ interface TurnRenderData {
 
 function buildTurnData(
   turn: AgentTurn,
-  allEvents: AgentStreamEvent[],
+  turnEvents: AgentStreamEvent[],
   globalPermissions: PermissionRequestPayload[],
 ): TurnRenderData {
-  const turnEvents = allEvents.filter((ev) => {
-    if (ev.turnId) return ev.turnId === turn.id;
-    return ev.seq >= turn.seqStart && (turn.seqEnd == null || ev.seq <= turn.seqEnd);
-  });
-
   let thinking = "";
   let text = "";
   const toolCalls: ToolCallItem[] = [];
@@ -1683,7 +1680,8 @@ function AppTurnActionSummaryCard({
   );
 }
 
-function TurnItem({
+/** Memoized: while one turn streams, the finished ones above it must not be drawn again. */
+const TurnItem = memo(function TurnItem({
   turn,
   scope = "project",
   projectId,
@@ -1709,7 +1707,7 @@ function TurnItem({
   pendingPermissions: PermissionRequestPayload[];
   showInlineRehearsal: boolean;
   onUndo: (turnId: string) => Promise<void>;
-  onResolvePermission: (requestId: string, decision: PermissionDecision) => void;
+  onResolvePermission: (requestId: string, decision: PermissionDecision) => Promise<void>;
   onReusePrompt: (prompt: string) => void;
   onOpenProject?: (projectId: string) => void;
   onNotice: (message: string) => void;
@@ -2285,7 +2283,7 @@ function TurnItem({
       </div>
     </div>
   );
-}
+});
 
 export interface ConversationThreadProps {
   scope?: "project" | "app";
@@ -2293,6 +2291,8 @@ export interface ConversationThreadProps {
   hideEmptyStarters?: boolean;
   onOpenProject?: (projectId: string) => void;
 }
+
+const NO_EVENTS: AgentStreamEvent[] = [];
 
 export function ConversationThread({
   scope = "project",
@@ -2302,13 +2302,43 @@ export function ConversationThread({
 }: ConversationThreadProps = {}) {
   const isAppScope = scope === "app";
   const { locale, isZh, l } = useI18n();
-  const projStore = useSessionStore();
-  const appStore = useAppSessionStore();
+  const projStore = usePicked(
+    useSessionStore,
+    "activeSessionId",
+    "clearError",
+    "error",
+    "events",
+    "loadingHistory",
+    "pendingPermissions",
+    "projectId",
+    "queue",
+    "resolvePermission",
+    "turns",
+    "undoTurn",
+  );
+  const appStore = usePicked(
+    useAppSessionStore,
+    "activeSessionId",
+    "clearError",
+    "error",
+    "events",
+    "loadingHistory",
+    "pendingPermissions",
+    "queue",
+    "resolvePermission",
+    "turns",
+    "undoTurn",
+  );
 
   const projectId = isAppScope ? null : projStore.projectId;
   const activeSessionId = isAppScope ? appStore.activeSessionId : projStore.activeSessionId;
   const turns = isAppScope ? appStore.turns : projStore.turns;
   const events = isAppScope ? appStore.events : projStore.events;
+  const eventsByTurnRef = useRef<Map<string, AgentStreamEvent[]>>(new Map());
+  const eventsByTurn = useMemo(
+    () => (eventsByTurnRef.current = groupEventsByTurn(turns, events, eventsByTurnRef.current)),
+    [turns, events],
+  );
   const queue = isAppScope ? appStore.queue : projStore.queue;
   const pendingPermissions = isAppScope
     ? appStore.pendingPermissions
@@ -2638,11 +2668,11 @@ export function ConversationThread({
               projectDir={projectDir}
               filePaths={filePaths}
               standalone={standalone}
-              events={events}
+              events={eventsByTurn.get(turn.id) ?? NO_EVENTS}
               pendingPermissions={pendingPermissions}
               showInlineRehearsal={!isAppScope && turn.id === activeRunningTurnId}
               onUndo={undoTurn}
-              onResolvePermission={(reqId, d) => void resolvePermission(reqId, d)}
+              onResolvePermission={resolvePermission}
               onReusePrompt={requestComposerDraftInsert}
               onOpenProject={onOpenProject}
               onNotice={showNavNotice}

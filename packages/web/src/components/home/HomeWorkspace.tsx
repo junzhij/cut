@@ -70,6 +70,7 @@ import { useBrandKitStore } from "../../stores/brandKitStore";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 import { AppProducerPane } from "../chat/AppProducerPane";
 import { LocaleToggle } from "../common/LocaleToggle";
@@ -264,7 +265,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     updateProject,
     deleteProject,
   } = useProjectStore();
-  const { agents, loadAgentsStatus } = useSessionStore();
+  const { agents, loadAgentsStatus } = usePicked(useSessionStore, "agents", "loadAgentsStatus");
   const {
     theme,
     toggleTheme,

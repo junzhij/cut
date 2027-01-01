@@ -23,7 +23,7 @@ import { SessionSocketConnection } from "../lib/sessionSocket";
 import { useBrandKitStore } from "./brandKitStore";
 import { useLibraryStore } from "./libraryStore";
 import { useProjectStore } from "./projectStore";
-import { mergeStreamEvents, revertPermissionDecision } from "./sessionStore";
+import { hasTurnEnd, mergeStreamEvents, revertPermissionDecision } from "./sessionStore";
 
 export interface AppSessionState {
   initialized: boolean;
@@ -117,11 +117,11 @@ function refreshGlobalStoresAfterAppMutation(): void {
   void useLibraryStore.getState().refreshAll();
 }
 
-function applyAppStreamEvent(
+export function applyAppStreamEvents(
   state: AppSessionState,
-  event: AgentStreamEvent,
+  incoming: AgentStreamEvent[],
 ): Partial<AppSessionState> {
-  const { events, lastSeq } = mergeStreamEvents(state.events, [event]);
+  const { events, lastSeq } = mergeStreamEvents(state.events, incoming);
   let turns = state.turns;
   let sessions = state.sessions;
   let queue = state.queue;
@@ -134,194 +134,196 @@ function applyAppStreamEvent(
     sessions = sessions.map((s) => (s.id === sessionId ? { ...s, isRunning } : s));
   };
 
-  switch (event.type) {
-    case "turn_started": {
-      setSessionRunning(true);
-      const turnId = event.turnId ?? (event.payload.turnId as string | undefined);
-      if (turnId && !turns.some((t) => t.id === turnId)) {
-        const prompt = typeof event.payload.prompt === "string" ? event.payload.prompt : "";
-        const agentId =
-          (event.payload.agentId as AgentProviderId | undefined) ??
-          state.sessions.find((s) => s.id === state.activeSessionId)?.agentId ??
-          "sandbox";
-        const model = typeof event.payload.model === "string" ? event.payload.model : null;
-        const mentions = Array.isArray(event.payload.mentions)
-          ? (event.payload.mentions as ContextMention[])
-          : [];
-        const newTurn: AgentTurn = {
-          id: turnId,
-          sessionId: event.sessionId,
-          seqStart: event.seq,
-          seqEnd: null,
-          status: "running",
-          prompt,
-          pendingEdits: [],
-          mentions,
-          agentId,
-          model,
-          createdAt: event.createdAt,
-        };
-        turns = [...turns, newTurn];
-      }
-      break;
-    }
-
-    case "app_turn_summary": {
-      const turnId = event.turnId ?? (event.payload.turnId as string | undefined);
-      const summary = (event.payload.summary ?? event.payload) as AppTurnActionSummary | undefined;
-      if (turnId && summary && typeof summary.totalActions === "number") {
-        turns = turns.map((t) => (t.id === turnId ? { ...t, appSummary: summary } : t));
-      }
-      break;
-    }
-
-    case "subtask_progress": {
-      const p = event.payload as unknown as DispatchedSubtaskTelemetry;
-      if (p && typeof p.projectId === "string" && typeof p.childSessionId === "string") {
-        const next = { ...liveSubtasks };
-        if (!p.dispatchId) {
-          const pendingKey = `${p.childSessionId}:${p.projectId}:head`;
-          if (!String(p.childTurnId ?? "").startsWith("pending_") && pendingKey in next) {
-            delete next[pendingKey];
-          }
+  for (const event of incoming) {
+    switch (event.type) {
+      case "turn_started": {
+        setSessionRunning(true);
+        const turnId = event.turnId ?? (event.payload.turnId as string | undefined);
+        if (turnId && !turns.some((t) => t.id === turnId)) {
+          const prompt = typeof event.payload.prompt === "string" ? event.payload.prompt : "";
+          const agentId =
+            (event.payload.agentId as AgentProviderId | undefined) ??
+            state.sessions.find((s) => s.id === state.activeSessionId)?.agentId ??
+            "sandbox";
+          const model = typeof event.payload.model === "string" ? event.payload.model : null;
+          const mentions = Array.isArray(event.payload.mentions)
+            ? (event.payload.mentions as ContextMention[])
+            : [];
+          const newTurn: AgentTurn = {
+            id: turnId,
+            sessionId: event.sessionId,
+            seqStart: event.seq,
+            seqEnd: null,
+            status: "running",
+            prompt,
+            pendingEdits: [],
+            mentions,
+            agentId,
+            model,
+            createdAt: event.createdAt,
+          };
+          turns = [...turns, newTurn];
         }
-        next[subtaskKey(p)] = p;
-        liveSubtasks = next;
+        break;
       }
-      break;
-    }
 
-    case "usage": {
-      const turnId = event.turnId;
-      const usage = (event.payload.usage ?? event.payload) as TurnUsage | undefined;
-      if (turnId && usage) {
-        turns = turns.map((t) => (t.id === turnId ? { ...t, usage } : t));
+      case "app_turn_summary": {
+        const turnId = event.turnId ?? (event.payload.turnId as string | undefined);
+        const summary = (event.payload.summary ?? event.payload) as AppTurnActionSummary | undefined;
+        if (turnId && summary && typeof summary.totalActions === "number") {
+          turns = turns.map((t) => (t.id === turnId ? { ...t, appSummary: summary } : t));
+        }
+        break;
       }
-      break;
-    }
 
-    case "turn_completed": {
-      setSessionRunning(false);
-      const turnId = event.turnId;
-      if (turnId) {
-        turns = turns.map((t) =>
-          t.id === turnId
-            ? {
-                ...t,
-                status: "completed",
-                seqEnd: event.seq,
-                completedAt: event.createdAt,
-                appSummary:
-                  (event.payload.appSummary as AppTurnActionSummary | undefined) ?? t.appSummary,
-                usage: (event.payload.usage as TurnUsage | undefined) ?? t.usage,
-              }
-            : t,
-        );
-      }
-      break;
-    }
-
-    case "turn_failed": {
-      setSessionRunning(false);
-      const turnId = event.turnId;
-      const loc = getLocale();
-      const errMsg =
-        typeof event.payload.error === "string" && event.payload.error.trim()
-          ? localizeServerError(event.payload.error, loc)
-          : L(loc, "本轮执行失败", "Turn failed");
-      if (turnId) {
-        turns = turns.map((t) =>
-          t.id === turnId
-            ? {
-                ...t,
-                status: "failed",
-                error: errMsg,
-                seqEnd: event.seq,
-                completedAt: event.createdAt,
-                appSummary:
-                  (event.payload.appSummary as AppTurnActionSummary | undefined) ?? t.appSummary,
-              }
-            : t,
-        );
-      }
-      break;
-    }
-
-    case "turn_cancelled": {
-      setSessionRunning(false);
-      const turnId = event.turnId;
-      if (turnId) {
-        turns = turns.map((t) =>
-          t.id === turnId
-            ? {
-                ...t,
-                status: "cancelled",
-                seqEnd: event.seq,
-                completedAt: event.createdAt,
-                appSummary:
-                  (event.payload.appSummary as AppTurnActionSummary | undefined) ?? t.appSummary,
-              }
-            : t,
-        );
-      }
-      break;
-    }
-
-    case "turn_rolled_back": {
-      const ids = Array.isArray(event.payload.rolledBackTurnIds)
-        ? new Set(event.payload.rolledBackTurnIds as string[])
-        : event.turnId
-          ? new Set([event.turnId])
-          : new Set<string>();
-      const updatedSummary = event.payload.summary as AppTurnActionSummary | undefined;
-      turns = turns.map((t) =>
-        ids.has(t.id)
-          ? {
-              ...t,
-              status: "rolled_back",
-              appSummary: updatedSummary ?? (t.appSummary ? { ...t.appSummary, rolledBack: true } : null),
+      case "subtask_progress": {
+        const p = event.payload as unknown as DispatchedSubtaskTelemetry;
+        if (p && typeof p.projectId === "string" && typeof p.childSessionId === "string") {
+          const next = { ...liveSubtasks };
+          if (!p.dispatchId) {
+            const pendingKey = `${p.childSessionId}:${p.projectId}:head`;
+            if (!String(p.childTurnId ?? "").startsWith("pending_") && pendingKey in next) {
+              delete next[pendingKey];
             }
-          : t,
-      );
-      break;
-    }
-
-    case "permission_request": {
-      const req: PermissionRequestPayload = {
-        requestId: String(event.payload.requestId ?? ""),
-        turnId: event.turnId ?? String(event.payload.turnId ?? ""),
-        toolName: String(event.payload.toolName ?? "tool"),
-        command: typeof event.payload.command === "string" ? event.payload.command : undefined,
-        filePath: typeof event.payload.filePath === "string" ? event.payload.filePath : undefined,
-        description: localizePermissionDescription(
-          typeof event.payload.description === "string" ? event.payload.description : undefined,
-          getLocale(),
-        ),
-        riskLevel: event.payload.riskLevel === "high" ? "high" : "medium",
-        status: "pending",
-      };
-      if (req.requestId && !pendingPermissions.some((p) => p.requestId === req.requestId)) {
-        pendingPermissions = [...pendingPermissions, req];
+          }
+          next[subtaskKey(p)] = p;
+          liveSubtasks = next;
+        }
+        break;
       }
-      break;
-    }
 
-    case "permission_resolved": {
-      const requestId = String(event.payload.requestId ?? "");
-      const decision = event.payload.decision as PermissionDecision | undefined;
-      if (requestId && decision) {
-        pendingPermissions = pendingPermissions.map((p) =>
-          p.requestId === requestId ? { ...p, status: decision, resolvedAt: event.createdAt } : p,
+      case "usage": {
+        const turnId = event.turnId;
+        const usage = (event.payload.usage ?? event.payload) as TurnUsage | undefined;
+        if (turnId && usage) {
+          turns = turns.map((t) => (t.id === turnId ? { ...t, usage } : t));
+        }
+        break;
+      }
+
+      case "turn_completed": {
+        setSessionRunning(false);
+        const turnId = event.turnId;
+        if (turnId) {
+          turns = turns.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  status: "completed",
+                  seqEnd: event.seq,
+                  completedAt: event.createdAt,
+                  appSummary:
+                    (event.payload.appSummary as AppTurnActionSummary | undefined) ?? t.appSummary,
+                  usage: (event.payload.usage as TurnUsage | undefined) ?? t.usage,
+                }
+              : t,
+          );
+        }
+        break;
+      }
+
+      case "turn_failed": {
+        setSessionRunning(false);
+        const turnId = event.turnId;
+        const loc = getLocale();
+        const errMsg =
+          typeof event.payload.error === "string" && event.payload.error.trim()
+            ? localizeServerError(event.payload.error, loc)
+            : L(loc, "本轮执行失败", "Turn failed");
+        if (turnId) {
+          turns = turns.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  status: "failed",
+                  error: errMsg,
+                  seqEnd: event.seq,
+                  completedAt: event.createdAt,
+                  appSummary:
+                    (event.payload.appSummary as AppTurnActionSummary | undefined) ?? t.appSummary,
+                }
+              : t,
+          );
+        }
+        break;
+      }
+
+      case "turn_cancelled": {
+        setSessionRunning(false);
+        const turnId = event.turnId;
+        if (turnId) {
+          turns = turns.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  status: "cancelled",
+                  seqEnd: event.seq,
+                  completedAt: event.createdAt,
+                  appSummary:
+                    (event.payload.appSummary as AppTurnActionSummary | undefined) ?? t.appSummary,
+                }
+              : t,
+          );
+        }
+        break;
+      }
+
+      case "turn_rolled_back": {
+        const ids = Array.isArray(event.payload.rolledBackTurnIds)
+          ? new Set(event.payload.rolledBackTurnIds as string[])
+          : event.turnId
+            ? new Set([event.turnId])
+            : new Set<string>();
+        const updatedSummary = event.payload.summary as AppTurnActionSummary | undefined;
+        turns = turns.map((t) =>
+          ids.has(t.id)
+            ? {
+                ...t,
+                status: "rolled_back",
+                appSummary: updatedSummary ?? (t.appSummary ? { ...t.appSummary, rolledBack: true } : null),
+              }
+            : t,
         );
+        break;
       }
-      break;
-    }
 
-    case "queue_updated": {
-      if (Array.isArray(event.payload.queue)) {
-        queue = event.payload.queue as QueuedTurnItem[];
+      case "permission_request": {
+        const req: PermissionRequestPayload = {
+          requestId: String(event.payload.requestId ?? ""),
+          turnId: event.turnId ?? String(event.payload.turnId ?? ""),
+          toolName: String(event.payload.toolName ?? "tool"),
+          command: typeof event.payload.command === "string" ? event.payload.command : undefined,
+          filePath: typeof event.payload.filePath === "string" ? event.payload.filePath : undefined,
+          description: localizePermissionDescription(
+            typeof event.payload.description === "string" ? event.payload.description : undefined,
+            getLocale(),
+          ),
+          riskLevel: event.payload.riskLevel === "high" ? "high" : "medium",
+          status: "pending",
+        };
+        if (req.requestId && !pendingPermissions.some((p) => p.requestId === req.requestId)) {
+          pendingPermissions = [...pendingPermissions, req];
+        }
+        break;
       }
-      break;
+
+      case "permission_resolved": {
+        const requestId = String(event.payload.requestId ?? "");
+        const decision = event.payload.decision as PermissionDecision | undefined;
+        if (requestId && decision) {
+          pendingPermissions = pendingPermissions.map((p) =>
+            p.requestId === requestId ? { ...p, status: decision, resolvedAt: event.createdAt } : p,
+          );
+        }
+        break;
+      }
+
+      case "queue_updated": {
+        if (Array.isArray(event.payload.queue)) {
+          queue = event.payload.queue as QueuedTurnItem[];
+        }
+        break;
+      }
     }
   }
 
@@ -338,37 +340,32 @@ let sendToken = 0;
 const appSessionSocket = new SessionSocketConnection({
   getLastSeq: () => useAppSessionStore.getState().lastSeq,
   onConnectionChange: (wsConnected) => useAppSessionStore.setState({ wsConnected }),
+  onEvents: (sessionId, events) => {
+    useAppSessionStore.setState((s) => applyAppStreamEvents(s, events));
+    if (hasTurnEnd(events) || events.some((e) => e.type === "turn_rolled_back")) {
+      refreshGlobalStoresAfterAppMutation();
+      void useProjectStore.getState().loadSkills();
+      void api
+        .getSessionHistory(sessionId, Math.max(0, useAppSessionStore.getState().lastSeq - 30))
+        .then((hist) => {
+          if (useAppSessionStore.getState().activeSessionId !== sessionId) return;
+          useAppSessionStore.setState((s) => ({
+            turns: hist.turns,
+            queue: hist.queue,
+            sessions: s.sessions.map((sess) =>
+              sess.id === hist.session.id ? hist.session : sess,
+            ),
+          }));
+        })
+        .catch(() => undefined);
+    } else if (
+      events.some((e) => e.type === "subtask_progress" && e.payload.status === "completed")
+    ) {
+      void useProjectStore.getState().loadProjects();
+    }
+  },
   onMessage: (sessionId, msg) => {
-    if (msg.type === "event") {
-      useAppSessionStore.setState((s) => applyAppStreamEvent(s, msg.event));
-      if (
-        msg.event.type === "turn_completed" ||
-        msg.event.type === "turn_failed" ||
-        msg.event.type === "turn_cancelled" ||
-        msg.event.type === "turn_rolled_back"
-      ) {
-        refreshGlobalStoresAfterAppMutation();
-        void useProjectStore.getState().loadSkills();
-        void api
-          .getSessionHistory(sessionId, Math.max(0, useAppSessionStore.getState().lastSeq - 30))
-          .then((hist) => {
-            if (useAppSessionStore.getState().activeSessionId !== sessionId) return;
-            useAppSessionStore.setState((s) => ({
-              turns: hist.turns,
-              queue: hist.queue,
-              sessions: s.sessions.map((sess) =>
-                sess.id === hist.session.id ? hist.session : sess,
-              ),
-            }));
-          })
-          .catch(() => undefined);
-      } else if (
-        msg.event.type === "subtask_progress" &&
-        msg.event.payload.status === "completed"
-      ) {
-        void useProjectStore.getState().loadProjects();
-      }
-    } else if (msg.type === "replay_end") {
+    if (msg.type === "replay_end") {
       useAppSessionStore.setState((s) => ({
         queue: msg.queue,
         sessions: s.sessions.map((sess) =>

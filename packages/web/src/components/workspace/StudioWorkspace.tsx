@@ -49,6 +49,7 @@ import { useProjectStore } from "../../stores/projectStore";
 import { useReferencesStore } from "../../stores/referencesStore";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore, type RightCreativePanel } from "../../stores/uiStore";
 import { AgentControlsBar } from "../chat/AgentControlsBar";
 import { ConversationThread } from "../chat/ConversationThread";
@@ -133,7 +134,15 @@ export function StudioWorkspace({
     openProjectWorkspace,
     closeProjectWorkspace,
     sendMessage,
-  } = useSessionStore();
+  } = usePicked(
+    useSessionStore,
+    "sessions",
+    "activeSessionId",
+    "loadAgentsStatus",
+    "openProjectWorkspace",
+    "closeProjectWorkspace",
+    "sendMessage",
+  );
   const rehearsalQueueLength = useRehearsalStore((s) => s.queue.length);
   const extraToolEntries = useExtraAgentToolsStore((s) => s.entries);
   const [studioHeaderState, setStudioHeaderState] = useState<StudioHostHeaderState | null>(null);
@@ -677,6 +686,12 @@ export function StudioWorkspace({
           className="fixed inset-0 z-[100] select-none"
           style={{ cursor: dragCursor ?? "default" }}
           aria-hidden="true"
+          onPointerMove={(e) => {
+            // No button held means the drag is over, however it ended; never leave the page covered
+            if (e.pointerType === "mouse" && e.buttons === 0) {
+              useUiStore.getState().setDraggingLayout(false, null);
+            }
+          }}
         />
       )}
 

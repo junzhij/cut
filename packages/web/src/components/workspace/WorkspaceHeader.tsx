@@ -43,6 +43,7 @@ import { useAppAgentActivity } from "../../stores/appSessionStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore, type WorkspacePreset } from "../../stores/uiStore";
 import { LocaleToggle } from "../common/LocaleToggle";
 import { WorkstationStatusPill } from "../desktop/WorkstationStatusPill";
@@ -106,7 +107,7 @@ export function WorkspaceHeader({
   const { locale, l } = useI18n();
   const authenticated = useAuthStore((s) => s.status?.authenticated ?? false);
   const { projects } = useProjectStore();
-  const { sessions, activeSessionId, mcpStatus } = useSessionStore();
+  const { sessions, activeSessionId, mcpStatus } = usePicked(useSessionStore, "sessions", "activeSessionId", "mcpStatus");
   const appActivity = useAppAgentActivity();
   const isDesktop = useIsDesktop();
   const trafficLightInsetPx = useTrafficLightInsetPx();

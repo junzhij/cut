@@ -258,11 +258,14 @@ export function L(locale: CutLocale, zh: string, en: string): string {
 }
 
 /** Reactive hook returning `{ locale, isZh, l }`. */
+const pickZh = (zh: string, _en: string) => zh;
+const pickEn = (_zh: string, en: string) => en;
+
 export function useI18n() {
   const locale = useUiStore((s) => s.locale);
   const isZh = locale === "zh-CN";
-  const l = (zh: string, en: string) => (isZh ? zh : en);
-  return { locale, isZh, l };
+  // Same function every render, so memoized components that receive or depend on it stay memoized.
+  return { locale, isZh, l: isZh ? pickZh : pickEn };
 }
 
 export function formatRelativeTime(ts: number, locale: CutLocale): string {

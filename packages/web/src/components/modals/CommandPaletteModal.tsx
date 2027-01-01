@@ -37,6 +37,7 @@ import { useAuthStore } from "../../stores/authStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 import {
   filterAndRankCommands,
@@ -90,7 +91,7 @@ export function CommandPaletteModal({
   const { locale, l } = useI18n();
   const authenticated = useAuthStore((s) => s.status?.authenticated ?? false);
   const { projects } = useProjectStore();
-  const { createNewSession } = useSessionStore();
+  const { createNewSession } = usePicked(useSessionStore, "createNewSession");
   const { mode: rehearsalMode, setMode: setRehearsalMode } = useRehearsalStore();
   const {
     theme,

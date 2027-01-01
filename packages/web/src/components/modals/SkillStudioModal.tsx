@@ -30,6 +30,7 @@ import {
 } from "../../lib/i18n";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 import {
   computeTextMetrics,
@@ -100,7 +101,12 @@ State the concrete project artifacts this skill creates or updates (for example 
 export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
   const { locale, isZh, l } = useI18n();
   const { skills, loadSkills } = useProjectStore();
-  const { sessions, activeSessionId, updateActiveSessionConfig } = useSessionStore();
+  const { sessions, activeSessionId, updateActiveSessionConfig } = usePicked(
+    useSessionStore,
+    "sessions",
+    "activeSessionId",
+    "updateActiveSessionConfig",
+  );
   const { requestComposerDraftInsert, setLeftSidebarCollapsed } = useUiStore();
 
   const [search, setSearch] = useState("");
