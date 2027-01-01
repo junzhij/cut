@@ -78,6 +78,7 @@ export function closeAllBlockingModals(ui = useUiStore.getState()): void {
   if (ui.skillStudioOpen) ui.setSkillStudioOpen(false);
   if (ui.brandKitStudioOpen) ui.setBrandKitStudioOpen(false);
   if (ui.libraryStudioOpen) ui.setLibraryStudioOpen(false);
+  if (ui.templateMarketOpen) ui.setTemplateMarketOpen(false);
   if (ui.importModalOpen) ui.setImportModalOpen(false);
   if (ui.commandPaletteOpen) ui.setCommandPaletteOpen(false);
   if (ui.workstationCenterOpen) ui.setWorkstationCenterOpen(false);

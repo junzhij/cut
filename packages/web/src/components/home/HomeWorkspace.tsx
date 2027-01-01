@@ -33,6 +33,7 @@ import {
   SpinnerGap,
   SquaresFour,
   Sun,
+  Storefront,
   Swatches,
   TextAlignLeft,
   Trash,
@@ -273,6 +274,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     setCommandPaletteOpen,
     openBrandKitStudio,
     openLibraryStudio,
+    setTemplateMarketOpen,
     homeCreationTab: mode,
     setHomeCreationTab: setMode,
     homeProducerSidebarOpen,
@@ -944,6 +946,18 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
           >
             <Books size={14} style={{ color: "var(--cut-accent-amber)" }} />
             <span className="hidden sm:inline">{l("资源库", "Library")}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="home-template-market-btn"
+            onClick={() => setTemplateMarketOpen(true)}
+            className="cut-btn-ghost h-8 px-2 sm:px-2.5 text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap"
+            title={l("浏览动效模板，管理模板来源", "Browse motion templates and manage sources")}
+            aria-label={l("模板市场", "Template Market")}
+          >
+            <Storefront size={14} style={{ color: "var(--cut-accent-green)" }} />
+            <span className="hidden sm:inline">{l("模板", "Templates")}</span>
           </button>
 
           <button

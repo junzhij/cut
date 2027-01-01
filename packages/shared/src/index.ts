@@ -3,6 +3,7 @@ export * from "./project.js";
 export * from "./edits.js";
 export * from "./mcp.js";
 export * from "./library.js";
+export * from "./templateMarket.js";
 export * from "./libraryMcp.js";
 export * from "./appMcp.js";
 export * from "./toolArgs.js";

@@ -25,6 +25,7 @@ import {
   SlidersHorizontal,
   SpinnerGap,
   Sun,
+  Storefront,
   Swatches,
   TerminalWindow,
   TextAa,
@@ -126,6 +127,7 @@ export function WorkspaceHeader({
     setCommandPaletteOpen,
     openBrandKitStudio,
     openLibraryStudio,
+    setTemplateMarketOpen,
     timelineVisible,
     setTimelineVisible,
     studioLeftDockVisible,
@@ -807,6 +809,18 @@ export function WorkspaceHeader({
                 <button
                   type="button"
                   onClick={() => {
+                    setTemplateMarketOpen(true);
+                    setViewMenuOpen(false);
+                  }}
+                  className="w-full text-left px-2 py-1.5 rounded-md flex items-center gap-1.5 text-[11.5px] hover:opacity-90"
+                  style={{ color: "var(--cut-text)" }}
+                >
+                  <Storefront size={13} style={{ color: "var(--cut-accent-green)" }} />
+                  {l("模板市场", "Template Market")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     openBrandKitStudio();
                     setViewMenuOpen(false);
                   }}
@@ -870,6 +884,18 @@ export function WorkspaceHeader({
         >
           <Books size={14} style={{ color: "var(--cut-accent-amber)" }} />
           <span className="hidden 2xl:inline">{l("资源库", "Library")}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="workspace-template-market-btn"
+          onClick={() => setTemplateMarketOpen(true)}
+          className="cut-btn-ghost h-7 px-1.5 sm:px-2 text-[11.5px] hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          title={l("模板市场", "Template Market")}
+          aria-label={l("打开模板市场", "Open Template Market")}
+        >
+          <Storefront size={14} style={{ color: "var(--cut-accent-green)" }} />
+          <span className="hidden 2xl:inline">{l("模板", "Templates")}</span>
         </button>
 
         <button

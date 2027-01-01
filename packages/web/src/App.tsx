@@ -7,6 +7,7 @@ import { HomeWorkspace } from "./components/home/HomeWorkspace";
 import { BrandKitStudioModal } from "./components/modals/BrandKitStudioModal";
 import { CommandPaletteModal } from "./components/modals/CommandPaletteModal";
 import { LibraryStudioModal } from "./components/modals/LibraryStudioModal";
+import { TemplateMarketModal } from "./components/modals/TemplateMarketModal";
 import { SkillStudioModal } from "./components/modals/SkillStudioModal";
 import { SettingsModal } from "./components/settings/SettingsModal";
 import {
@@ -113,6 +114,8 @@ export function App() {
     libraryStudioInitialItemId,
     libraryStudioInitialFolderId,
     setLibraryStudioOpen,
+    templateMarketOpen,
+    setTemplateMarketOpen,
     commandPaletteOpen,
     setCommandPaletteOpen,
     workstationCenterOpen,
@@ -230,6 +233,7 @@ export function App() {
           if (ui.skillStudioOpen) ui.setSkillStudioOpen(false);
           if (ui.brandKitStudioOpen) ui.setBrandKitStudioOpen(false);
           if (ui.libraryStudioOpen) ui.setLibraryStudioOpen(false);
+          if (ui.templateMarketOpen) ui.setTemplateMarketOpen(false);
           if (ui.importModalOpen) ui.setImportModalOpen(false);
           if (ui.workstationCenterOpen) ui.setWorkstationCenterOpen(false);
         }
@@ -305,6 +309,7 @@ export function App() {
   const handleOpenProject = useCallback((projectId: string, initialPrompt?: string) => {
     const ui = useUiStore.getState();
     if (ui.libraryStudioOpen) ui.setLibraryStudioOpen(false);
+    if (ui.templateMarketOpen) ui.setTemplateMarketOpen(false);
     if (ui.brandKitStudioOpen) ui.setBrandKitStudioOpen(false);
     if (ui.commandPaletteOpen) ui.setCommandPaletteOpen(false);
     if (ui.skillStudioOpen) ui.setSkillStudioOpen(false);
@@ -529,6 +534,13 @@ export function App() {
             void useReferencesStore.getState().loadReferences(route.projectId);
           }
         }}
+      />
+
+      <TemplateMarketModal
+        open={templateMarketOpen}
+        inProject={Boolean(route.projectId)}
+        onInsert={studioHeaderState?.insertTemplate ?? null}
+        onClose={() => setTemplateMarketOpen(false)}
       />
 
       <CommandPaletteModal

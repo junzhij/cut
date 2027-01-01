@@ -244,6 +244,7 @@ interface UiState extends PersistedLayout {
   brandKitStudioOpen: boolean;
   brandKitStudioInitialId: string | null;
   brandAiOpen: boolean;
+  templateMarketOpen: boolean;
   libraryStudioOpen: boolean;
   libraryStudioMode: LibraryStudioMode;
   libraryStudioInitialItemId: string | null;
@@ -294,6 +295,7 @@ interface UiState extends PersistedLayout {
   openBrandKitStudio: (initialKitId?: string | null, opts?: { openAi?: boolean }) => void;
   setBrandAiOpen: (open: boolean) => void;
   toggleBrandAiOpen: () => void;
+  setTemplateMarketOpen: (open: boolean) => void;
   setLibraryStudioOpen: (open: boolean) => void;
   openLibraryStudio: (opts?: {
     mode?: LibraryStudioMode;
@@ -349,6 +351,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   brandKitStudioOpen: false,
   brandKitStudioInitialId: null,
   brandAiOpen: false,
+  templateMarketOpen: false,
   libraryStudioOpen: false,
   libraryStudioMode: "manage",
   libraryStudioInitialItemId: null,
@@ -675,6 +678,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     })),
   setBrandAiOpen: (open) => set({ brandAiOpen: open }),
   toggleBrandAiOpen: () => set((s) => ({ brandAiOpen: !s.brandAiOpen })),
+  setTemplateMarketOpen: (open) => set({ templateMarketOpen: open }),
   setLibraryStudioOpen: (open) =>
     set((s) => ({
       libraryStudioOpen: open,

@@ -6,6 +6,7 @@ import {
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -132,6 +133,13 @@ function resolveSafeChildPath(rootRealPath: string, relPath: string, label: stri
   return abs;
 }
 
+/** Catalog items may add files only here, never a project's pages, settings or hidden files. */
+const TARGET_RE = /^(?:(?:compositions|assets|models|lib)\/.+|TEMPLATE\.md)$/;
+
+function isAllowedTarget(rel: string): boolean {
+  return TARGET_RE.test(rel) && rel.split("/").every((part) => part !== "" && !part.startsWith("."));
+}
+
 function normalizeTargetRel(file: { path: string; target?: string }): string {
   const raw = (file.target && file.target.trim()) || `compositions/${file.path}`;
   return raw.replace(/\\/g, "/").replace(/^\/+/, "");
@@ -184,9 +192,20 @@ export function installOfflineRegistryBlock(opts: {
       }
 
       const targetRel = normalizeTargetRel(file);
+      if (!isAllowedTarget(targetRel)) {
+        throw new Error(`Registry item "${name}" may not write to ${targetRel}`);
+      }
       const dstAbs = resolveSafeChildPath(projectRoot, targetRel, "project target");
-      mkdirSync(dirname(dstAbs), { recursive: true });
-      copyFileSync(srcReal, dstAbs);
+      // A file that is already there stays as it is: it may hold the person's edits
+      if (!lstatSync(dstAbs, { throwIfNoEntry: false })) {
+        let nearest = dirname(dstAbs);
+        while (!existsSync(nearest)) nearest = dirname(nearest);
+        if (!`${realpathSync(nearest)}${sep}`.startsWith(projectRoot + sep)) {
+          throw new Error(`Project folder for ${targetRel} is a link that leaves the project`);
+        }
+        mkdirSync(dirname(dstAbs), { recursive: true });
+        copyFileSync(srcReal, dstAbs);
+      }
       const relPosix = relative(projectRoot, dstAbs).split(sep).join("/");
       writtenSet.add(relPosix);
     }
