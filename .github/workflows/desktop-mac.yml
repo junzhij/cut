@@ -141,6 +141,10 @@ jobs:
           bun run build:runtime
           bun run build:engine
 
+      # Otherwise the first test that loads Electron downloads it and can time out
+      - name: Download Electron
+        run: node packages/desktop/node_modules/electron/install.js
+
       - name: Run desktop unit tests
         env:
           CUT_DESKTOP_SKIP_ELECTRON_E2E: "1"
