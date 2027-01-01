@@ -289,6 +289,8 @@ export interface StudioApiAdapter {
   installRegistryBlock?(opts: {
     project: ResolvedProject;
     blockName: string;
+    /** The id the scene will have in the page, when the item's own id is taken there. */
+    compositionId?: string;
   }): Promise<{ written: string[]; block: RegistryItem }>;
 
   /** Optional: invoked after Studio renames or moves a project file or directory. */

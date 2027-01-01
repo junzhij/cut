@@ -11,8 +11,9 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -121,6 +122,27 @@ export function listOfflineRegistryCatalog(overrideDir?: string): RegistryItem[]
   return items;
 }
 
+/** The file that holds an item's composition. */
+function primaryFileOf(item: RegistryItem): RegistryItem["files"][number] | undefined {
+  return (
+    item.files.find((f) => f.type === "hyperframes:composition") ??
+    item.files.find((f) => normalizeTargetRel(f).endsWith(".html")) ??
+    item.files[0]
+  );
+}
+
+/** An item's manifest and the source of its composition, or null when there is no such item. */
+export function readOfflineRegistryItem(
+  name: string,
+  overrideDir?: string,
+): { item: RegistryItem; html: string } | null {
+  const loaded = readItemManifest(resolveOfflineRegistryDir(overrideDir), name);
+  const primary = loaded && primaryFileOf(loaded.item);
+  if (!loaded || !primary) return null;
+  const path = resolveSafeChildPath(realpathSync(loaded.itemDir), primary.path, "registry source");
+  return existsSync(path) ? { item: loaded.item, html: readFileSync(path, "utf8") } : null;
+}
+
 function resolveSafeChildPath(rootRealPath: string, relPath: string, label: string): string {
   if (!relPath || relPath.includes("\0")) {
     throw new Error(`Invalid ${label} path`);
@@ -145,10 +167,23 @@ function normalizeTargetRel(file: { path: string; target?: string }): string {
   return raw.replace(/\\/g, "/").replace(/^\/+/, "");
 }
 
+/** `rel`, or a numbered name beside it when that file exists with other content. */
+function freeCopyPath(projectRoot: string, rel: string, html: string): string {
+  const ext = extname(rel);
+  for (let copy = 1; ; copy++) {
+    const candidate = copy === 1 ? rel : `${rel.slice(0, -ext.length)}-${copy}${ext}`;
+    const stat = lstatSync(join(projectRoot, candidate), { throwIfNoEntry: false });
+    if (!stat) return candidate;
+    if (stat.isFile() && readFileSync(join(projectRoot, candidate), "utf8") === html) return candidate;
+  }
+}
+
 export function installOfflineRegistryBlock(opts: {
   projectDir: string;
   blockName: string;
   registryDir?: string;
+  /** Changes the item's page before it is copied. */
+  editPage?: (html: string, item: RegistryItem) => string;
 }): { written: string[]; block: RegistryItem } {
   const blockName = opts.blockName.trim();
   if (!VALID_ITEM_NAME.test(blockName)) {
@@ -162,6 +197,13 @@ export function installOfflineRegistryBlock(opts: {
   }
 
   const projectRoot = realpathSync(opts.projectDir);
+  const primaryFile = primaryFileOf(loadedRoot.item);
+  const source = primaryFile && readOfflineRegistryItem(blockName, registryDir)?.html;
+  const edited = source === undefined ? undefined : opts.editPage?.(source, loadedRoot.item);
+  const primaryCopy =
+    primaryFile && edited !== undefined && edited !== source
+      ? { file: primaryFile, html: edited, target: freeCopyPath(projectRoot, normalizeTargetRel(primaryFile), edited) }
+      : null;
   const visited = new Set<string>();
   const writtenSet = new Set<string>();
 
@@ -191,7 +233,8 @@ export function installOfflineRegistryBlock(opts: {
         throw new Error(`Registry source symlink escapes item directory: ${file.path}`);
       }
 
-      const targetRel = normalizeTargetRel(file);
+      const copy = primaryCopy?.file === file ? primaryCopy : null;
+      const targetRel = copy?.target ?? normalizeTargetRel(file);
       if (!isAllowedTarget(targetRel)) {
         throw new Error(`Registry item "${name}" may not write to ${targetRel}`);
       }
@@ -204,7 +247,8 @@ export function installOfflineRegistryBlock(opts: {
           throw new Error(`Project folder for ${targetRel} is a link that leaves the project`);
         }
         mkdirSync(dirname(dstAbs), { recursive: true });
-        copyFileSync(srcReal, dstAbs);
+        if (copy) writeFileSync(dstAbs, copy.html, { flag: "wx" });
+        else copyFileSync(srcReal, dstAbs);
       }
       const relPosix = relative(projectRoot, dstAbs).split(sep).join("/");
       writtenSet.add(relPosix);
@@ -214,11 +258,9 @@ export function installOfflineRegistryBlock(opts: {
   installItemRecursive(blockName);
 
   // Place primary composition HTML file first so Studio mounts it directly
-  const primaryFile =
-    loadedRoot.item.files.find((f) => f.type === "hyperframes:composition") ??
-    loadedRoot.item.files.find((f) => normalizeTargetRel(f).endsWith(".html")) ??
-    loadedRoot.item.files[0];
-  const primaryTarget = primaryFile ? normalizeTargetRel(primaryFile) : null;
+  const primaryTarget = primaryFile
+    ? (primaryCopy?.target ?? normalizeTargetRel(primaryFile))
+    : null;
 
   const allWritten = Array.from(writtenSet);
   const ordered =

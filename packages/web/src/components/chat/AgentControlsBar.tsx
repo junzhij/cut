@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { APP_TOOL_NAMES } from "@cut/shared";
 import type {
   AgentModelInfo,
   AgentModelSource,
@@ -941,7 +942,7 @@ export function AgentControlsBar({
                 color: "var(--cut-text-tertiary)",
               }}
             >
-              {l("cut_app · 24 项统筹工具", "cut_app · 24 tools")}
+              {l(`cut_app · ${APP_TOOL_NAMES.length} 项统筹工具`, `cut_app · ${APP_TOOL_NAMES.length} tools`)}
             </span>
           )}
         </div>

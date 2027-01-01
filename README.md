@@ -31,7 +31,7 @@
 [![WebGL](https://img.shields.io/badge/WebGL-13_shader_transitions-990000?style=flat-square&logo=webgl&logoColor=white)](packages/shader-transitions)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-encoding-007808?style=flat-square&logo=ffmpeg&logoColor=white)](https://ffmpeg.org)
 [![Chromium](https://img.shields.io/badge/Chromium-frame_capture-4285F4?style=flat-square&logo=googlechrome&logoColor=white)](https://www.chromium.org)
-[![MCP](https://img.shields.io/badge/MCP-16_studio_%2B_24_app_tools-6E56CF?style=flat-square&logo=modelcontextprotocol&logoColor=white)](#mcp-工具)
+[![MCP](https://img.shields.io/badge/MCP-16_studio_%2B_27_app_tools-6E56CF?style=flat-square&logo=modelcontextprotocol&logoColor=white)](#mcp-工具)
 [![Registry](https://img.shields.io/badge/registry-461_items-FFB224?style=flat-square)](registry)
 
 [亮点](#亮点) · [快速开始](#快速开始) · [Agent](#ai-agent) · [MCP](#mcp-工具) · [架构](#架构) · [配置](#配置) · [桌面端](#桌面端) · [开发](#开发)
@@ -187,15 +187,36 @@ Cut 通过 [Model Context Protocol](https://modelcontextprotocol.io) 向 Agent �
 </details>
 
 <details>
-<summary><b>应用级工具 <code>cut_app</code>（24 个）</b>：面向素材库、品牌与工程管理</summary>
+<summary><b>应用级工具 <code>cut_app</code>（27 个）</b>：面向素材库、动效、品牌与工程管理</summary>
 
 | 类别 | 工具 |
 | :-- | :-- |
 | 素材库 | `library_list_folders` `library_search` `library_get_item` `library_preview` `library_import_to_project` `library_save_from_project` `library_manage_folder` `library_update_item` `library_audit` `library_batch_organize` `library_ingest_files` `library_manage_roots` |
+| 动效 | `motion_search` `motion_get` `motion_insert` |
 | 品牌 | `brand_list_kits` `brand_get_kit` `brand_upsert_kit` |
 | 工程 | `project_list` `project_get` `project_manage` `project_list_resources` `project_references` `project_brand` `project_script` `project_list_sessions` `project_dispatch_task` |
 
 </details>
+
+### 每个 Agent 能用哪一组
+
+| Agent | Studio 工具 | `cut_app` | 接入方式 |
+| :-- | :-: | :-: | :-- |
+| 工程会话中的 Claude Code、Codex、Antigravity、OpenCode | ✅ | ✅ | Cut 自动配置 |
+| 「全局统筹」Agent | | ✅ | Cut 自动配置 |
+| 在 Cut 之外运行的 Agent | | ✅ | 见[接入外部 Agent](#接入外部-agent) |
+
+每个工程的 `CLAUDE.md` 和 `AGENTS.md` 说明了各个工具的用途和常见步骤，由 Cut 自动写入和更新。
+
+### 让 Agent 使用现成动效
+
+动效的说明通过工具读取，Agent 不需要用命令行翻找模板文件：
+
+1. `motion_search` 按用途查找，返回名称、用途、标签、画幅和时长。
+2. `motion_get` 读取一个动效的全部参数、默认值、预览图，以及设计说明（适用场景、时间节拍、图层、缓动、哪些能改）。
+3. `motion_insert` 复制到工程并放上时间轴，同时填入文字、颜色等参数。
+
+动效来自「模板市场」中启用的来源。只想参考风格时，调用前两个工具即可，工程不会改变。
 
 ### 接入外部 Agent
 
@@ -349,7 +370,9 @@ cut/
 | 远程地址 | 连接已经部署好的 Cut 服务 |
 | SSH 工作站 | 自动建立 SSH 隧道，连接远程 Linux 主机 |
 
-macOS 安装包（Apple 芯片与 Intel，需要 macOS 13 或更高版本）在 [Releases](https://github.com/junzhij/cut/releases) 下载。目前的安装包没有经过 Apple 公证，首次打开需要到「系统设置 → 隐私与安全性」点「仍要打开」。
+macOS 安装包（Apple 芯片，需要 macOS 13 或更高版本）在 [Releases](https://github.com/junzhij/cut/releases) 下载。目前的安装包没有经过 Apple 公证，首次打开需要到「系统设置 → 隐私与安全性」点「仍要打开」。
+
+从 0.4.0 起不再提供 Intel Mac 安装包，Intel Mac 可以继续使用 [0.3.1](https://github.com/junzhij/cut/releases/tag/desktop-v0.3.1)。
 
 本地开发运行：
 
@@ -390,12 +413,12 @@ bun run dev:web
 
 ### 发布桌面版
 
-[发布工作流](.github/workflows/desktop-mac.yml)会构建两种架构的安装包，实际启动一次确认可用，再创建 GitHub Release。
+[发布工作流](.github/workflows/desktop-mac.yml)会构建 Apple 芯片的安装包，实际启动一次确认可用，再创建 GitHub Release。
 
 | 触发方式 | 结果 |
 | :-- | :-- |
 | 修改 `packages/desktop/package.json` 的 `version` 并合入 `main` | 自动发布正式版 |
-| 推送与版本号一致的标签，例如 `desktop-v0.3.1` | 发布该标签对应的版本 |
+| 推送与版本号一致的标签，例如 `desktop-v0.4.0` | 发布该标签对应的版本 |
 | 在 Actions 页面手动运行并勾选 `publish` | `main` 发布正式版，其他分支发布 beta 预发布版 |
 | Pull Request | 只构建和测试，不发布 |
 

@@ -21,13 +21,19 @@ export function registerRegistryRoutes(api: Hono, adapter: StudioApiAdapter): vo
     if (!project) return c.json({ error: "Project not found" }, 404);
     if (folderGone(project.dir)) return projectDirMissing(c);
 
-    const body = await c.req.json<{ blockName?: string }>().catch(() => null);
+    const body = await c.req.json<{ blockName?: string; compositionId?: unknown }>().catch(() => null);
     if (!body?.blockName) {
       return c.json({ error: "blockName is required" }, 400);
     }
 
     try {
-      const result = await adapter.installRegistryBlock({ project, blockName: body.blockName });
+      const result = await adapter.installRegistryBlock({
+        project,
+        blockName: body.blockName,
+        ...(typeof body.compositionId === "string" && /^[\w-]{1,200}$/.test(body.compositionId)
+          ? { compositionId: body.compositionId }
+          : {}),
+      });
       return c.json(result);
     } catch (err) {
       if (isProjectRootMissing(err) || folderGone(project.dir)) return projectDirMissing(c);

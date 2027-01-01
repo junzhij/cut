@@ -47,6 +47,7 @@ import {
 } from "../media/referenceService.js";
 import { ensureLocalFontConfigFile, injectLocalCjkFontsIntoHtml } from "./localFonts.js";
 import { installOfflineRegistryBlock, listOfflineRegistryCatalog } from "./offlineRegistry.js";
+import { renameComposition } from "../templates/mountMotion.js";
 import type { TemplateMarketService } from "../templates/templateMarketService.js";
 
 export interface SseFileChangeEvent {
@@ -808,12 +809,16 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
     },
 
     async installRegistryBlock(opts) {
+      const { compositionId } = opts;
+      const editPage = (html: string, item: { name: string }) =>
+        compositionId && compositionId !== item.name ? renameComposition(html, compositionId) : html;
       const result = options.templateMarket
-        ? await options.templateMarket.install(opts.project.dir, opts.blockName)
+        ? await options.templateMarket.install(opts.project.dir, opts.blockName, editPage)
         : installOfflineRegistryBlock({
             projectDir: opts.project.dir,
             blockName: opts.blockName,
             registryDir: options.registryDir,
+            editPage,
           });
       invalidateProjectSignature(opts.project.dir);
       for (const relPath of result.written) {

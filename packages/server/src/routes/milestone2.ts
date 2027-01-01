@@ -134,6 +134,7 @@ export function mountMilestone2Routes(
     projectService: ctx.projectService,
     libraryService: ctx.globalLibraryService,
     brandKitService: ctx.globalBrandKitService,
+    templateMarket: ctx.templateMarket,
     studioHandle: ctx.studioHandle,
     sessionController,
     getServerOrigin: ctx.getServerOrigin,

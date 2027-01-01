@@ -135,6 +135,7 @@ export type AppTurnActionKind =
   | "project_configure_brand_kit"
   | "project_configure_script"
   | "project_import_assets"
+  | "project_insert_motion"
   | "project_dispatch_task";
 
 export interface AppTurnActionEntry {

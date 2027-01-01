@@ -1,5 +1,7 @@
 # Registry discovery
 
+> In Cut, use the `cut_app` tools `motion_search`, `motion_get` and `motion_insert` instead of the `npx hyperframes` and `curl` commands on this page; the command line tool does not come with Cut.
+
 <!-- registry-items: allow=data-composition-id,data-start,data-track-index -->
 
 ## Use the catalog command first

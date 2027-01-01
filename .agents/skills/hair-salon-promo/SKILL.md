@@ -12,7 +12,7 @@ description: "理发/美发沙龙行业宣传短视频全流程制作（Hair Sal
 - **专业优先级**：**动画与动效制作指导（主，核心视觉与工程承重）** + **开放式脚本分析与设计** + **BGM 与音效搭配规范（辅）**。
 - **标准工程交付物**：
   - **创意契约**：冻结的参考无关 `CreativeBrief` YAML、双方案正交对比与锁定的 `MotionDirectionSpec` / `BgmSpec`。
-  - **9:16 动画工程 [主]**：确定性 `1080×1920`、`30fps` 的 `index.html` 与 `compositions/*.html`（单暂停 GSAP 时间轴 + `frame.md` / `DESIGN.md` 品牌令牌桥 + 本地离线 `/mnt/data/home/junzhi/cut/registry` 块）。
+  - **9:16 动画工程 [主]**：确定性 `1080×1920`、`30fps` 的 `index.html` 与 `compositions/*.html`（单暂停 GSAP 时间轴 + `frame.md` / `DESIGN.md` 品牌令牌桥 + 动效库中的块）。
   - **脚本与节拍轨**：通道纯净的根目录 `transcript.json`（仅口播词块；零口播项目省略或留空 `[]`），以及可选的 `markers.json`（`Beat B1–B7` 节拍与通道 B 副文本标记）。
   - **本地混音与验收**：落盘 `assets/` 的合规 BGM/Foley/SFX 混音（`-14.0 LUFS` / `-1.0 dBTP`）及 5 节点抽帧与确定性验收记录。
 
@@ -63,7 +63,7 @@ description: "理发/美发沙龙行业宣传短视频全流程制作（Hair Sal
    - **排版与品牌桥**：按 `T1–T4` 落实字号与动效性格，桥接 `frame.md` 令牌（严禁破坏末尾 `cut-brand-kit-meta`）；Cut 本地内置 `Noto Sans SC`，其他中文字体须本地 `@font-face` 杜绝豆腐块。
 3. **确定性 GSAP 工程与离线 Registry**：
    - 遵循 `1080×1920` `30fps` 契约：子合成用 `<template>`（纯静态加 `data-no-timeline`），单暂停 `window.__timelines[id]` 建完再注册，中段元素必加 `immediateRender: false`，用 `mulberry32()`、`beatTime()`（内置 0–2 帧提前量）与 `syncopatedCuts()`（3:5 切分）消除漂移；绝不动画 `.clip` 显隐，不与 timed `<video>` 写冲突 CSS `transform`。
-   - 落地 `R1–R8` 生产级配方并按风格拨至 `[杂志克制]` / `[商业均衡]` / `[抖音强卡点]` 三档强度；优先安装 `/mnt/data/home/junzhi/cut/registry` 中已实盘核验的 65 个本地 `[block]` / `[component]` 并做 9:16 安全边距适配。
+   - 落地 `R1–R8` 生产级配方并按风格拨至 `[杂志克制]` / `[商业均衡]` / `[抖音强卡点]` 三档强度；先用 `motion_search` 查找理发场景和通用动效，用 `motion_get` 读适用场景与参数，再用 `motion_insert` 插入；也可使用配方中已核验的 65 个 `[block]` / `[component]`（ID 为 `cut/<名称>`）， 并做 9:16 安全边距适配。
 
 | 动效谱系 | 视觉气质与节奏 | 高频协同原型 | 排版 | 推荐 GSAP 配方（3 档强度） | 常用 BGM 色板 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -122,5 +122,5 @@ description: "理发/美发沙龙行业宣传短视频全流程制作（Hair Sal
 - **发型禁飞与强制清屏**：所有文案、标注、贴纸与价签严禁遮挡 5 大发型禁飞区或碰撞抖音 POI/右侧互动栏；成品揭示前硬清底字幕，留足零口播纯赏味窗。
 - **确定性渲染零容忍**：严禁 `tl.play()`、`gsap.ticker.add()`、`requestAnimationFrame`、`Date.now()`、裸 `Math.random()`、`repeat: -1`、无限 CSS `@keyframes` 或对 `.clip` 自身做显隐补间。
 - **反定式思维与合规红线**：严禁未解耦直套「男发爆改 + Phonk + 综艺花字」；严禁开放命题只推单套或伪反差方案；严禁无素材硬编实拍；严禁口播段叠中文/抢频歌词轨；严禁极限/医疗违禁词与小红书站外导流。
-- **Cut 原生离线优先**：全部资产本地落盘 `assets/`，优先复用 `/mnt/data/home/junzhi/cut/registry`、`cut_app` 全局库与 `media-use` 本地工具；**零外部 SaaS 登录门禁、零侵权流行歌、零失效外部 CLI**。
+- **Cut 原生离线优先**：全部资产本地落盘 `assets/`，优先复用动效库（`motion_search`）、`cut_app` 全局库与 `media-use` 本地工具；**零外部 SaaS 登录门禁、零侵权流行歌、零失效外部 CLI**。
 - **诚实听感复核边界**：响度（LUFS/dBTP）、频段雕刻与拍点精度由 Cut Studio / FFmpeg 量化验证，最终主观音乐情绪与节奏贴合度须引导用户通过 `studio_playback` 回放复核。

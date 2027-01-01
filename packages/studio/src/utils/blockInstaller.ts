@@ -1,6 +1,5 @@
 import { buildProjectApiPath } from "./projectRouting";
-import { mapStartTagsAndStyles } from "@cut/core/compiler/html-document";
-import { parseCss } from "@cut/parsers/postcss";
+import { clearComponentBackdrop } from "@cut/core/compiler/component-backdrop";
 import type { RegistryItem } from "@cut/core/registry";
 import type { TimelineElement } from "../player";
 import {
@@ -51,15 +50,18 @@ function buildUniqueCompositionId(baseName: string, existingIds: Iterable<string
 async function installRegistryItem({
   projectId,
   blockName,
+  compositionId,
   showToast,
-}: Pick<AddBlockOptions, "projectId" | "blockName" | "showToast">): Promise<{
+}: Pick<AddBlockOptions, "projectId" | "blockName" | "showToast"> & {
+  compositionId: string;
+}): Promise<{
   block: RegistryItem;
   compositionFile: string;
 } | null> {
   const response = await studioApiFetch(buildProjectApiPath(projectId, `/registry/install`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ blockName }),
+    body: JSON.stringify({ blockName, compositionId }),
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({ error: "Install failed" }));
@@ -78,24 +80,6 @@ async function installRegistryItem({
   return { block, compositionFile };
 }
 
-function clearComponentBackdrop(css: string): string {
-  let sheet;
-  try {
-    sheet = parseCss(css);
-  } catch (error) {
-    if (error instanceof Error && error.name === "CssSyntaxError") return css;
-    throw error;
-  }
-  let changed = false;
-  sheet.walkDecls(/^(?:background|--hf-component-background)$/, (decl) => {
-    if (decl.parent?.type !== "rule" || decl.parent.selector !== "#root") return;
-    if (!/^(?:#(?:0a0a0a|000000|000|0a0805)|rgba?\([^)]*\))$/.test(decl.value)) return;
-    decl.value = "transparent";
-    changed = true;
-  });
-  return changed ? sheet.toString() : css;
-}
-
 async function makeComponentBackgroundTransparent(
   block: RegistryItem,
   compositionFile: string,
@@ -105,10 +89,7 @@ async function makeComponentBackgroundTransparent(
   if (block.type !== "hyperframes:component") return;
   await serializeStudioFileMutation(writeProjectFile, compositionFile, async () => {
     const content = await readProjectFile(compositionFile);
-    const transparentContent = mapStartTagsAndStyles(content, {
-      tag: (tag) => tag,
-      style: clearComponentBackdrop,
-    });
+    const transparentContent = clearComponentBackdrop(content);
     if (transparentContent !== content) await writeProjectFile(compositionFile, transparentContent);
   });
 }
@@ -203,7 +184,13 @@ export const addBlockToProject = trackedStudioEdit(async function addBlockToProj
     } = opts;
 
     try {
-      const installed = await installRegistryItem({ projectId, blockName, showToast });
+      const targetPath = activeCompPath || "index.html";
+      // A second scene from the same item needs an id of its own, or both scripts drive one scene
+      const compositionId = buildUniqueCompositionId(
+        blockName.split("/").pop()!,
+        collectHtmlIds(await readProjectFile(targetPath)),
+      );
+      const installed = await installRegistryItem({ projectId, blockName, compositionId, showToast });
       if (!installed) return null;
       const { block, compositionFile } = installed;
       await makeComponentBackgroundTransparent(
@@ -213,7 +200,6 @@ export const addBlockToProject = trackedStudioEdit(async function addBlockToProj
         writeProjectFile,
       );
 
-      const targetPath = activeCompPath || "index.html";
       const relevantElements = timelineElements.filter(
         (element) => (element.sourceFile || targetPath) === targetPath,
       );
