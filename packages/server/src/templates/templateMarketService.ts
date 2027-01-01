@@ -37,13 +37,16 @@ import {
 import { installTemplateFiles } from "./installTemplate.js";
 import {
   checkTemplateFiles,
+  REFERENCE_FILE,
   readTemplateCatalog,
+  type CatalogItem,
   type CatalogTemplate,
   type TemplateCatalog,
 } from "./validateTemplates.js";
 
 const FILE_DOWNLOADS = 6;
-const REFERENCE_FILE = "REFERENCE.md";
+/** Raised when a catalog holds more than before, so that a saved one is read from its commit again. */
+const CATALOG_FORMAT = 2;
 const OFFICIAL_REPO = { owner: "junzhij", repo: "cut-template" } as const;
 
 /** One GitHub source as saved in sources.json. */
@@ -65,6 +68,7 @@ interface StoredState {
 
 /** What one commit offers. Saved per commit; templates are downloaded beside it when selected. */
 interface SavedCatalog extends TemplateCatalog {
+  format?: number;
   /** Templates whose files were downloaded and did not pass, by name. */
   rejected: Record<string, TemplateIssue>;
 }
@@ -78,12 +82,14 @@ interface FoundTemplate {
 /** One template with the contents an agent reads before using it. */
 export interface TemplateContents {
   template: MarketTemplate;
-  item: RegistryItem;
-  /** The composition page. */
+  item: CatalogItem;
+  /** The composition page; empty for a recipe. */
   html: string;
+  /** The text files of a recipe other than its method, such as example code. */
+  examples: { path: string; content: string }[];
   /** The designer's notes: REFERENCE.md, or the comment a page opens with. */
   reference: string | null;
-  /** Paths inside the template; the composition comes first. */
+  /** Paths inside the template; the composition, or a recipe's text, comes first. */
   files: string[];
 }
 
@@ -144,7 +150,7 @@ function rejectedError(issue: TemplateIssue): TemplateMarketError {
 
 function toMarketTemplate(
   source: { id: string; name: string },
-  item: RegistryItem,
+  item: CatalogItem,
   state: { poster: boolean; video: boolean; downloaded: boolean; issue: TemplateIssue | null },
 ): MarketTemplate {
   const previewBase = `/api/cut/market/templates/${encodeURIComponent(source.id)}/${item.name}`;
@@ -153,7 +159,12 @@ function toMarketTemplate(
     name: item.name,
     sourceId: source.id,
     sourceName: source.name,
-    type: item.type === "hyperframes:block" ? "block" : "component",
+    type:
+      item.type === "hyperframes:block"
+        ? "block"
+        : item.type === "hyperframes:recipe"
+          ? "recipe"
+          : "component",
     title: item.title,
     description: item.description ?? "",
     tags: item.tags ?? [],
@@ -161,6 +172,7 @@ function toMarketTemplate(
     license: item.license ?? null,
     dimensions: item.dimensions ?? null,
     duration: item.duration ?? null,
+    needs: item.type === "hyperframes:recipe" ? item.needs : [],
     params: (item.type === "hyperframes:block" ? (item.params ?? []) : []).map(
       ({ key, label, type }) => ({ key, label, type }),
     ),
@@ -171,6 +183,8 @@ function toMarketTemplate(
     issue: state.issue,
   };
 }
+
+const EXAMPLE_RE = /\.(?:html|css|m?js|json|svg|glsl|txt|md)$/;
 
 const describeBundled = (item: RegistryItem): MarketTemplate =>
   toMarketTemplate({ id: BUNDLED_TEMPLATE_SOURCE_ID, name: "Cut" }, item, {
@@ -270,13 +284,17 @@ export class TemplateMarketService {
     // The commit becomes a folder name below
     if (!COMMIT_RE.test(commit)) throw new TemplateMarketError("invalid_ref", "Invalid commit");
     const existing = this.readCatalog(source.id, commit);
-    if (existing) return existing;
+    if (existing?.format === CATALOG_FORMAT) return existing;
     const catalog = await readTemplateCatalog(
       await listGithubFiles(source, commit, this.fetchImpl),
       (file) => downloadGithubFile(source, commit, file, this.fetchImpl),
       `${source.owner}/${source.repo}`,
     );
-    const saved: SavedCatalog = { ...catalog, rejected: {} };
+    const saved: SavedCatalog = {
+      ...catalog,
+      format: CATALOG_FORMAT,
+      rejected: existing?.rejected ?? {},
+    };
     this.writeCatalog(source.id, commit, saved);
     return saved;
   }
@@ -324,7 +342,7 @@ export class TemplateMarketService {
       loaded.set(file.path, await this.loadFile(found, file));
     });
     const files = new Map(template.files.map(({ path }) => [path, loaded.get(path)!]));
-    const issue = checkTemplateFiles(name, files);
+    const issue = checkTemplateFiles(template.item, files);
     // The source may have moved on to another commit meanwhile
     const catalog = this.readCatalog(source.id, commit);
     if (catalog && JSON.stringify(catalog.rejected[name] ?? null) !== JSON.stringify(issue)) {
@@ -580,6 +598,7 @@ export class TemplateMarketService {
         template: describeBundled(item),
         item,
         html,
+        examples: [],
         reference: leadingComment(html),
         files: item.files.map((file) => file.path),
       };
@@ -587,11 +606,17 @@ export class TemplateMarketService {
     const found = this.findTemplate(sourceId, name);
     const { files, issue } = await this.loadTemplate(found);
     if (issue) throw rejectedError(issue);
-    const html = [...files.values()][0]!.toString("utf8");
+    const recipe = found.template.item.type === "hyperframes:recipe";
+    const html = recipe ? "" : [...files.values()][0]!.toString("utf8");
     return {
       template: this.describeTemplate(found, this.readCatalog(sourceId, found.commit)!),
       item: found.template.item,
       html,
+      examples: recipe
+        ? [...files]
+            .filter(([path]) => path !== REFERENCE_FILE && EXAMPLE_RE.test(path))
+            .map(([path, data]) => ({ path, content: data.toString("utf8") }))
+        : [],
       reference: files.get(REFERENCE_FILE)?.toString("utf8") ?? leadingComment(html),
       files: [...files.keys()],
     };
@@ -617,10 +642,17 @@ export class TemplateMarketService {
     return { source, commit: source.commit!, template };
   }
 
-  /** Downloads and checks one template. Resolves to what is wrong with it, or null. */
-  async prepare(sourceId: string, name: string): Promise<TemplateIssue | null> {
-    if (sourceId === BUNDLED_TEMPLATE_SOURCE_ID) return null;
-    return (await this.loadTemplate(this.findTemplate(sourceId, name))).issue;
+  /** Downloads and checks one template. Resolves to what is wrong with it, and to a recipe's text. */
+  async prepare(
+    sourceId: string,
+    name: string,
+  ): Promise<{ issue: TemplateIssue | null; recipe: string | null }> {
+    if (sourceId === BUNDLED_TEMPLATE_SOURCE_ID) return { issue: null, recipe: null };
+    const found = this.findTemplate(sourceId, name);
+    const { files, issue } = await this.loadTemplate(found);
+    const isRecipe = found.template.item.type === "hyperframes:recipe";
+    const recipe = isRecipe && !issue ? files.get(REFERENCE_FILE)!.toString("utf8") : null;
+    return { issue, recipe };
   }
 
   async resolvePreviewFile(
@@ -659,6 +691,13 @@ export class TemplateMarketService {
     }
     const found = this.findTemplate(sourceId, templateName);
     const { source, commit, template } = found;
+    const { item } = template;
+    if (item.type === "hyperframes:recipe") {
+      throw new TemplateMarketError(
+        "invalid_request",
+        "This is a recipe, not a scene: read it with motion_get and build the motion by its steps",
+      );
+    }
     const { files, issue } = await this.loadTemplate(found);
     if (issue) throw rejectedError(issue);
     const written = installTemplateFiles({
@@ -667,16 +706,16 @@ export class TemplateMarketService {
       name: templateName,
       files: [...files].map(([path, data], index) => ({
         path,
-        data: index === 0 ? Buffer.from(editPage(data.toString("utf8"), template.item)) : data,
+        data: index === 0 ? Buffer.from(editPage(data.toString("utf8"), item)) : data,
       })),
       origin: {
         template: id,
         repository: `https://github.com/${source.owner}/${source.repo}`,
         commit,
-        ...(template.item.author ? { author: template.item.author } : {}),
-        ...(template.item.license ? { license: template.item.license } : {}),
+        ...(item.author ? { author: item.author } : {}),
+        ...(item.license ? { license: item.license } : {}),
       },
     });
-    return { written, block: template.item };
+    return { written, block: item };
   }
 }

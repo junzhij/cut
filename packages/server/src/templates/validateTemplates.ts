@@ -16,7 +16,11 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const TYPE_DIRS = {
   "hyperframes:block": "blocks",
   "hyperframes:component": "components",
+  "hyperframes:recipe": "recipes",
 } as const;
+
+/** What an agent reads first: the design notes of a motion, or the whole method of a recipe. */
+export const REFERENCE_FILE = "REFERENCE.md";
 
 const TEXT_EXT = new Set([".html", ".css", ".js", ".mjs", ".json", ".svg", ".txt", ".md", ".glsl"]);
 const BINARY_EXT = new Set([
@@ -47,11 +51,29 @@ const NETWORK_CODE_RE =
   /\b(WebSocket|WebTransport|EventSource|RTCPeerConnection|sendBeacon|importScripts|serviceWorker|SharedWorker)\b/;
 const EMBED_RE = /<\s*(iframe|object|embed|base|portal)\b|http-equiv\s*=\s*["']?refresh/i;
 
+/** A written method for an agent, with or without example code. It is followed, never inserted. */
+export interface RecipeItem {
+  type: "hyperframes:recipe";
+  name: string;
+  title: string;
+  description: string;
+  tags?: string[];
+  author?: string;
+  license?: string;
+  /** Footage or preparation the method depends on. */
+  needs: string[];
+  files: RegistryItem["files"];
+  dimensions?: never;
+  duration?: never;
+}
+
+export type CatalogItem = RegistryItem | RecipeItem;
+
 export interface CatalogTemplate {
-  item: RegistryItem;
+  item: CatalogItem;
   /** The template's folder in the repository. */
   folder: string;
-  /** Paths are relative to `folder`; the composition comes first. */
+  /** Paths are relative to `folder`; the composition, or a recipe's text, comes first. */
   files: RepoFile[];
   poster: RepoFile | null;
   video: RepoFile | null;
@@ -73,8 +95,17 @@ class Rejected extends Error {
   }
 }
 
+const isTemplateType = (type: unknown): type is keyof typeof TYPE_DIRS =>
+  typeof type === "string" && Object.hasOwn(TYPE_DIRS, type);
+
 function text(value: unknown, max: number): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined;
+}
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.flatMap((entry: unknown) => text(entry, 40) ?? []).slice(0, 20)
+    : [];
 }
 
 function positive(value: unknown, max: number, field: string): number {
@@ -241,19 +272,20 @@ function readTemplate(
     throw new Rejected("file_too_large");
   }
 
-  const composition =
-    declared.find((f) => f.type === "hyperframes:composition" && f.path.endsWith(".html")) ??
-    declared.find((f) => f.path === `${name}.html`) ??
-    declared.find((f) => f.path.endsWith(".html"));
-  if (!composition) throw new Rejected("no_composition");
+  const recipe = type === "hyperframes:recipe";
+  if (recipe && !listed.has(REFERENCE_FILE)) throw new Rejected("missing_file", REFERENCE_FILE);
+  const main = recipe
+    ? declared.find((f) => f.path === REFERENCE_FILE)
+    : (declared.find((f) => f.type === "hyperframes:composition" && f.path.endsWith(".html")) ??
+      declared.find((f) => f.path === `${name}.html`) ??
+      declared.find((f) => f.path.endsWith(".html")));
+  if (!main) throw new Rejected("no_composition");
 
   const base = {
     name,
     title,
     description: text(manifest.description, 600) ?? "",
-    tags: Array.isArray(manifest.tags)
-      ? manifest.tags.flatMap((tag: unknown) => text(tag, 40) ?? []).slice(0, 20)
-      : [],
+    tags: textList(manifest.tags),
     ...(text(manifest.author, 80) ? { author: text(manifest.author, 80) } : {}),
     ...(text(manifest.license, 80) ? { license: text(manifest.license, 80) } : {}),
     files: declared.map((file) => ({ path: file.path, target: file.path, type: file.type })),
@@ -271,10 +303,12 @@ function readTemplate(
           duration: positive(manifest.duration, 3600, "duration"),
           params: readParams(manifest.params),
         }
-      : { ...base, type }
-  ) as RegistryItem;
+      : recipe
+        ? { ...base, type, needs: textList(manifest.needs) }
+        : { ...base, type }
+  ) as CatalogItem;
 
-  const ordered = [composition, ...declared.filter((file) => file !== composition)];
+  const ordered = [main, ...declared.filter((file) => file !== main)];
   const preview = (manifest.preview ?? {}) as Record<string, unknown>;
   return {
     item,
@@ -290,8 +324,14 @@ function rejection(name: string, err: unknown): TemplateIssue {
   return { name: name.slice(0, 80), code: err.code, ...(err.detail ? { detail: err.detail } : {}) };
 }
 
-/** Checks the content of a downloaded template. `files` holds every file its manifest lists. */
-export function checkTemplateFiles(name: string, files: Map<string, Buffer>): TemplateIssue | null {
+/**
+ * Checks the content of a downloaded template. `files` holds every file its manifest lists. A recipe's
+ * example names the footage the user will supply, so its references are not followed.
+ */
+export function checkTemplateFiles(
+  item: Pick<CatalogItem, "name" | "type">,
+  files: Map<string, Buffer>,
+): TemplateIssue | null {
   try {
     for (const [path, data] of files) {
       const ext = posix.extname(path).toLowerCase();
@@ -301,6 +341,7 @@ export function checkTemplateFiles(name: string, files: Map<string, Buffer>): Te
       if (address) throw new Rejected("external_url", `${path}: ${address}`);
       const blocked = NETWORK_CODE_RE.exec(source) ?? EMBED_RE.exec(source);
       if (blocked) throw new Rejected("network_code", `${path}: ${blocked[0].trim()}`);
+      if (item.type === "hyperframes:recipe") continue;
       for (const reference of literalReferences(path, source)) {
         if (!files.has(reference)) {
           throw new Rejected("unlisted_reference", `${path}: ${reference.slice(0, 120)}`);
@@ -309,7 +350,7 @@ export function checkTemplateFiles(name: string, files: Map<string, Buffer>): Te
     }
     return null;
   } catch (err) {
-    return rejection(name, err);
+    return rejection(item.name, err);
   }
 }
 
@@ -354,14 +395,19 @@ export async function readTemplateCatalog(
   };
   const wanted: { name: string; type: keyof typeof TYPE_DIRS; folder: string }[] = [];
   const seen = new Set<string>();
-  for (const raw of registry.items.slice(0, MAX_TEMPLATES) as unknown[]) {
+  // Recipes have a list of their own, which Cut versions that don't know them leave alone
+  const recipes = (Array.isArray(registry.recipes) ? registry.recipes : []).map((raw: unknown) => ({
+    ...(raw as object | null),
+    type: "hyperframes:recipe",
+  }));
+  for (const raw of [...registry.items, ...recipes].slice(0, MAX_TEMPLATES) as unknown[]) {
     const entry = (raw ?? {}) as Record<string, unknown>;
     const name = typeof entry.name === "string" ? entry.name : "";
     try {
       if (!NAME_RE.test(name)) throw new Rejected("invalid_name");
       // Examples are whole projects, not something to put on a timeline
       if (entry.type === "hyperframes:example") continue;
-      if (entry.type !== "hyperframes:block" && entry.type !== "hyperframes:component") {
+      if (!isTemplateType(entry.type)) {
         throw new Rejected("invalid_type");
       }
       if (seen.has(name)) throw new Rejected("duplicate_name");

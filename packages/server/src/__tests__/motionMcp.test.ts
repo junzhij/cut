@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startCutServer, type CutRunningServer } from "../index.js";
 import { unmountMotion } from "../templates/mountMotion.js";
+import { TemplateMarketService } from "../templates/templateMarketService.js";
 import { applyMotionValues, readMotionParams } from "../templates/motionValues.js";
 import { compositionHtml, FakeGithub, repoFiles, templateFiles } from "./templateRepoFixture.js";
 
@@ -39,6 +40,39 @@ const fixture = {
   "blocks/price-list/REFERENCE.md": "# 价目表\n\n## 适用场景\n\n展示服务价格。",
 };
 
+const EXAMPLE = '<video src="assets/speaker-cutout.webm"></video><script>const SLOW = 0.28;</script>';
+const sketch = templateFiles("sketch", { manifest: { title: "草图", tags: ["仅供参考", "构图"] } });
+const recipe = {
+  "recipes/behind/registry-item.json": JSON.stringify({
+    name: "behind",
+    type: "hyperframes:recipe",
+    title: "字幕穿过人物",
+    description: "字从人物身后经过",
+    tags: ["遮挡"],
+    needs: ["人物实拍视频", "抠像"],
+    files: [
+      { path: "example.html", type: "hyperframes:asset" },
+      { path: "REFERENCE.md", type: "hyperframes:asset" },
+    ],
+  }),
+  "recipes/behind/REFERENCE.md": "# 字幕穿过人物\n\n## 预处理\n\n先抠像。",
+  "recipes/behind/example.html": EXAMPLE,
+  "recipes/empty/registry-item.json": JSON.stringify({
+    name: "empty",
+    type: "hyperframes:recipe",
+    title: "没有正文",
+    files: [{ path: "example.html", type: "hyperframes:asset" }],
+  }),
+  "recipes/empty/example.html": EXAMPLE,
+};
+
+function repository() {
+  const files: Record<string, string | Buffer> = { ...repoFiles({ "price-list": fixture, sketch }), ...recipe };
+  const registry = JSON.parse(String(files["registry.json"]));
+  registry.recipes = [{ name: "behind" }, { name: "empty" }];
+  return { ...files, "registry.json": JSON.stringify(registry) };
+}
+
 let root = "";
 let server: CutRunningServer;
 let project: { id: string; dir: string };
@@ -58,7 +92,7 @@ const page = () => readFileSync(join(project.dir, "index.html"), "utf8");
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "cut-motion-"));
-  github.commit("junzhij/cut-template", "a".repeat(40), repoFiles({ "price-list": fixture }));
+  github.commit("junzhij/cut-template", "a".repeat(40), repository());
   server = await startCutServer({
     host: "127.0.0.1",
     port: 0,
@@ -107,6 +141,48 @@ describe("motion tools", () => {
     expect(got._mcpImages[0].mimeType).toBe("image/png");
     expect(got.html).toBeUndefined();
     expect((await call("motion_get", { motionId: "cut/nope" })).code).toBe("template_not_found");
+  });
+
+  test("a recipe is found by what it needs and read in full, but never inserted", async () => {
+    const found = await call("motion_search", { type: "recipe", query: "抠像" });
+    expect(found.motions).toEqual([
+      expect.objectContaining({ id: "cut-template/behind", type: "recipe", needs: ["人物实拍视频", "抠像"] }),
+    ]);
+    // Without its text a recipe teaches nothing
+    expect((await call("motion_get", { motionId: "cut-template/empty" })).code).toBe("template_not_found");
+
+    const got = await call("motion_get", { motionId: "cut-template/behind" });
+    expect(got).toMatchObject({ ok: true, usage: "follow", reference: expect.stringContaining("先抠像") });
+    expect(got.examples).toEqual([{ path: "example.html", content: EXAMPLE }]);
+
+    const before = page();
+    const res = await call("motion_insert", { motionId: "cut-template/behind", projectId: project.id });
+    expect(res).toMatchObject({ ok: false, code: "invalid_request" });
+    expect(page()).toBe(before);
+  });
+
+  test("a catalog saved before Cut knew recipes is read again on an update check", async () => {
+    const path = join(root, "market", "cache", "cut-template", "a".repeat(40), "catalog.json");
+    const { format: _, ...old } = JSON.parse(readFileSync(path, "utf8"));
+    old.templates = old.templates.filter((t: any) => t.item.type !== "hyperframes:recipe");
+    writeFileSync(path, JSON.stringify(old));
+    const market = new TemplateMarketService({ dir: join(root, "market"), fetchImpl: github.fetch });
+    const ids = () => market.listTemplates().map((t) => t.id);
+    expect(ids()).not.toContain("cut-template/behind");
+    expect(await market.checkUpdate("cut-template")).toMatchObject({ upToDate: true });
+    expect(ids()).toContain("cut-template/behind");
+  });
+
+  test("a design for reference is inserted only when asked for as it is", async () => {
+    const motionId = "cut-template/sketch";
+    const found = await call("motion_search", { query: "草图" });
+    expect(found.motions[0]).toMatchObject({ id: motionId, referenceOnly: true });
+    const got = await call("motion_get", { motionId });
+    expect(got).toMatchObject({ referenceOnly: true, next: expect.stringContaining("own footage") });
+
+    const args = { motionId, projectId: project.id, mount: false };
+    expect(await call("motion_insert", args)).toMatchObject({ ok: false, code: "invalid_request" });
+    expect(await call("motion_insert", { ...args, asIs: true })).toMatchObject({ ok: true });
   });
 
   test("a wrong value changes nothing in the project", async () => {

@@ -14,14 +14,30 @@ interface TemplateMarketModalProps {
   inProject: boolean;
   /** Null while no editor is ready to receive a template. */
   onInsert: ((templateId: string) => void) | null;
+  /** Puts a request into the chat box for the person to complete and send. */
+  onAskAgent: (prompt: string) => void;
   onClose: () => void;
+}
+
+function agentRequest(template: MarketTemplate, l: (zh: string, en: string) => string): string {
+  const name = `「${template.title}」（${template.id}）`;
+  const nameEn = `"${template.title}" (${template.id})`;
+  return template.type === "recipe"
+    ? l(
+        `按照做法${name}，用我的素材做这个效果。素材和文字是：`,
+        `Follow the recipe ${nameEn} and build it with my material. The footage and text are: `,
+      )
+    : l(
+        `参考动效${name}的节奏、构图和做法，用我的素材重做一版，不要原样插入。素材和文字是：`,
+        `Take the timing, composition and method of ${nameEn} and rebuild it with my material instead of inserting it. The footage and text are: `,
+      );
 }
 
 export function TemplateMarketModal(props: TemplateMarketModalProps) {
   return props.open ? <TemplateMarketDialog {...props} /> : null;
 }
 
-function TemplateMarketDialog({ inProject, onInsert, onClose }: TemplateMarketModalProps) {
+function TemplateMarketDialog({ inProject, onInsert, onAskAgent, onClose }: TemplateMarketModalProps) {
   const { locale, l } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState<"browse" | "sources">("browse");
@@ -189,6 +205,10 @@ function TemplateMarketDialog({ inProject, onInsert, onClose }: TemplateMarketMo
               canInsert={onInsert !== null}
               onInsert={(template) => {
                 onInsert?.(template.id);
+                onClose();
+              }}
+              onAskAgent={(template) => {
+                onAskAgent(agentRequest(template, l));
                 onClose();
               }}
               onPrepared={load}

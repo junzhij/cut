@@ -52,6 +52,7 @@ Work with two things together:
 | Add files from the user's disk to the library | \`library_ingest_files\` (up to 50 per call) |
 | Find a ready-made scene, title, transition, chart, caption or effect | \`motion_search\`, before you build one by hand |
 | Read when to use a motion, its parameters, timing and design notes | \`motion_get\` |
+| Learn a technique code alone can't carry, such as text passing behind a person | \`motion_search\` with \`type: "recipe"\`, then \`motion_get\` |
 | Put a motion on the timeline with your texts and colors | \`motion_insert\` with \`values\` |
 | Tidy the library | \`library_audit\`, then \`library_batch_organize\` |
 | Use, update or read a brand | \`brand_list_kits\`, \`brand_get_kit\`, \`project_brand\` |
@@ -65,6 +66,10 @@ Work with two things together:
 **Use the user's own assets.** Check what is already here (\`.media/index.md\` lists library files in this project), then \`library_search\` before you make, download or ask for anything. \`library_preview\` the best few, then import all your picks in one call: \`library_import_to_project({ itemIds: [...], destSubdir: "broll" })\`. Use the returned \`projectRelativePath\` in HTML.
 
 **Use a ready-made motion.** \`motion_search\` with words in both Chinese and English (official templates are described in Chinese, built-in items in English), \`motion_get\` the best one or two, then \`motion_insert({ motionId, start, values: { title1: "..." } })\`. Check it with \`studio_frames\`. For changes beyond the parameters, edit the returned \`compositionFile\`; its \`reference\` notes say what is safe to change. Replace every sample text and number with the user's own.
+
+**Follow a recipe.** An item of type \`recipe\` is a written method, not a scene. \`motion_get\` returns the text and example code; work through it in order with the user's footage: material, preparation, layers, steps, checks. What the text leaves to your eye (position, size, moment), decide from \`studio_frames\`. If a step is impossible here, take the fallback it names and say so in your reply.
+
+**Use a design marked \`referenceOnly\`.** Its look is not finished. Take over its timing, composition and method, and rebuild it with the user's real footage and pictures. Ask for footage if there is none, rather than filling the frame with drawn shapes. \`motion_insert\` refuses it unless the user asked for that very design.
 
 **Build a new motion in the style of an existing one.** \`motion_get\` and follow its \`reference\` for timing, layers and easing; add \`includeSource: true\` only if you need to see how it is built. Don't search the disk for templates: these tools read them for you, including ones not downloaded yet.
 
@@ -88,7 +93,7 @@ Work with two things together:
 - Handles come from \`studio_look\`. Get fresh ones after you edit the HTML.
 - Checks run on the server and never move the user's playhead. \`studio_seek\`, \`studio_select\` and \`studio_playback\` do move their view.
 - Independent read-only calls can run at the same time.
-- Skills may mention \`npx hyperframes\`. That command does not come with Cut. Use \`studio_diagnose\` for lint, check or validate, \`studio_frames\` for snapshot, and \`studio_export\` for render.
+- Skills may mention \`npx hyperframes\`. That command does not come with Cut. Use \`studio_diagnose\` for lint, check or validate, \`studio_frames\` for snapshot, and \`studio_export\` for render. One exception: Cut has no tool of its own for cutting a person out of footage, so use \`npx --yes hyperframes@0.10.85 remove-background <in> -o <out>.webm --quality best\` (\`.png\` for a picture). It needs Node, downloads about 170 MB the first time and handles about 2 frames per second on a CPU. If it can't run, tell the user.
 
 ## Rules
 

@@ -44,6 +44,8 @@ const APP_PRODUCER_MANUAL_MD = `# Cut 总制片智能体（Application Producer 
 
 ### 4. 为各工程挑选现成动效
 - 用 \`motion_search\` 按用途查找场景、标题、转场、图表、字幕和特效（官方模板是中文说明，内置组件是英文说明，关键词中英文都写），用 \`motion_get\` 读取适用场景、参数和设计说明。不要用命令行翻找模板文件。
+- \`type: "recipe"\` 是写给 Agent 的做法，不能插入：用 \`project_dispatch_task\` 派发，并在 prompt 里写明 \`motionId\`、要用的实拍素材和出现时间。
+- 标有 \`referenceOnly\` 的动效只供参考：派发任务时要求借鉴它的节奏、构图和做法，用用户的实拍素材重做，不要原样插入。
 - 只需替换文字和颜色时，直接调用 \`motion_insert({ projectId, motionId, start, values })\`；需要调整画面的，用 \`project_dispatch_task\` 派发，并在 prompt 里写明 \`motionId\`、出现时间和参数。
 
 ### 5. 全站工程与资产盘点（\`#workspace-audit\`）
