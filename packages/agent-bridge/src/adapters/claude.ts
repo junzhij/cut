@@ -14,22 +14,11 @@ import type {
   ProbeAgentOptions,
 } from "../types.js";
 
-const AUTO_ALLOWED_TOOLS = [
-  "Read",
-  "Edit",
-  "Write",
-  "MultiEdit",
-  "Glob",
-  "Grep",
-  "LS",
-  "mcp__cut_studio__*",
-  "mcp__cut_app__*",
-  "mcp__cut_library__*",
-  "Bash(npx hyperframes:*)",
-  "Bash(node:*)",
-  "Bash(bun:*)",
-  "Bash(ls:*)",
-].join(",");
+/**
+ * Project sessions on "auto" allow every other tool too, without asking the user. Those go through the
+ * permission callback so that Cut's own credentials and database stay off limits.
+ */
+const AUTO_ALLOWED_TOOLS = ["mcp__cut_studio__*", "mcp__cut_app__*", "mcp__cut_library__*"].join(",");
 
 const AUTO_ALLOWED_TOOLS_APP = [
   "Read(notes/**)",
@@ -111,9 +100,7 @@ export function buildClaudeArgs(ctx: AgentExecutionContext): string[] {
     args.push("--dangerously-skip-permissions");
   } else if (ctx.session.permissionMode === "auto" || (ctx.session.permissionMode === "full_access" && scope === "app")) {
     args.push("--allowedTools", scope === "app" ? AUTO_ALLOWED_TOOLS_APP : AUTO_ALLOWED_TOOLS);
-    if (scope === "app") {
-      args.push("--permission-prompt-tool", "stdio");
-    }
+    args.push("--permission-prompt-tool", "stdio");
   } else if (ctx.session.permissionMode === "ask") {
     args.push("--permission-prompt-tool", "stdio");
   }
@@ -328,6 +315,22 @@ export class ClaudeAdapter implements CodingAgentAdapter {
             });
             return;
           }
+          const isAutoProject =
+            getSessionScope(ctx.session) === "project" && ctx.session.permissionMode === "auto";
+          if (isAutoProject && toolName === "AskUserQuestion") {
+            writeStdinJson({
+              type: "control_response",
+              response: {
+                subtype: "success",
+                request_id: reqId,
+                response: {
+                  behavior: "deny",
+                  message: "Question cards are not available here. Ask the user in your reply.",
+                },
+              },
+            });
+            return;
+          }
           const bareMcpName = toolName.replace(/^mcp__cut_(?:app|library)__/i, "");
           const isSafeAppReadOrSearch =
             getSessionScope(ctx.session) === "app" &&
@@ -335,6 +338,7 @@ export class ClaudeAdapter implements CodingAgentAdapter {
               ctx.session.permissionMode === "full_access") &&
             /^(?:Read|Glob|Grep|LS)$/i.test(toolName);
           if (
+            isAutoProject ||
             isReadOnlyAppTool(bareMcpName) ||
             isReadOnlyLibraryTool(bareMcpName) ||
             isSafeAppReadOrSearch
