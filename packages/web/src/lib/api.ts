@@ -620,7 +620,7 @@ export const api = {
   },
 
   /** Downloads and checks one template; the answer says what is wrong with it, if anything. */
-  prepareMarketTemplate(sourceId: string, name: string): Promise<{ issue: TemplateIssue | null }> {
+  prepareMarketTemplate(sourceId: string, name: string): Promise<{ issue: TemplateIssue | null; recipe: string | null }> {
     return requestJson(
       `/api/cut/market/templates/${encodeURIComponent(sourceId)}/${encodeURIComponent(name)}/prepare`,
       { method: "POST" },

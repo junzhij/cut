@@ -27,6 +27,7 @@ import { isImeComposing, useI18n } from "./lib/i18n";
 import { subscribeBrandKitSync, subscribeLibrarySync, subscribeLocaleSync } from "./lib/windowSync";
 import { useAuthStore } from "./stores/authStore";
 import { useAppSessionStore } from "./stores/appSessionStore";
+import { composerDraftKey, useComposerDraftStore } from "./stores/composerDraftStore";
 import { useBrandKitStore } from "./stores/brandKitStore";
 import { useLibraryStore } from "./stores/libraryStore";
 import { useProjectStore } from "./stores/projectStore";
@@ -327,6 +328,27 @@ export function App() {
     setRoute({ projectId, standalone: null, reveal: null });
   }, []);
 
+  const handleAskAgent = useCallback(
+    (request: string) => {
+      const ui = useUiStore.getState();
+      const scope = route.projectId ? "project" : "app";
+      const draft =
+        useComposerDraftStore.getState().drafts[composerDraftKey(scope, route.projectId)];
+      // What the person already typed stays in front of the request
+      const text = draft?.prompt.trim() ? `${draft.prompt.trimEnd()}\n${request}` : request;
+      if (route.projectId) {
+        ui.setLeftSidebarCollapsed(false);
+        ui.setStudioChatScope("project");
+        ui.requestComposerDraftInsert(text);
+        return;
+      }
+      if (window.innerWidth < 1024) ui.setHomeCreationTab("producer");
+      else if (ui.homeCreationTab !== "producer") ui.setHomeProducerSidebarOpen(true);
+      useAppSessionStore.getState().requestComposerDraftInsert(text);
+    },
+    [route.projectId],
+  );
+
   const handleBackHome = useCallback(() => {
     setPendingInitialPrompt(null);
     setPendingReveal(null);
@@ -540,6 +562,7 @@ export function App() {
         open={templateMarketOpen}
         inProject={Boolean(route.projectId)}
         onInsert={studioHeaderState?.insertTemplate ?? null}
+        onAskAgent={handleAskAgent}
         onClose={() => setTemplateMarketOpen(false)}
       />
 

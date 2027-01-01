@@ -39,7 +39,7 @@ export function createTemplateMarketRoutes(market: TemplateMarketService): Hono 
   });
 
   app.post(`${base}/templates/:sourceId/:name/prepare`, async (c) =>
-    c.json({ issue: await market.prepare(c.req.param("sourceId"), c.req.param("name")) }),
+    c.json(await market.prepare(c.req.param("sourceId"), c.req.param("name"))),
   );
 
   app.post(`${base}/sources/inspect`, async (c) => {

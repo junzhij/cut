@@ -3,6 +3,15 @@ export const BUNDLED_TEMPLATE_SOURCE_ID = "cut";
 /** The official repository of ready-made motion templates, downloaded on first use. */
 export const OFFICIAL_TEMPLATE_SOURCE_ID = "cut-template";
 
+/**
+ * The tag a repository puts on a design that is there to learn from: its timing, layout and method are
+ * worth taking over, its look is not finished.
+ */
+export const REFERENCE_ONLY_TAG = "仅供参考";
+
+export const isReferenceOnly = (template: { tags: readonly string[] }): boolean =>
+  template.tags.includes(REFERENCE_ONLY_TAG);
+
 export type TemplateSourceKind = "bundled" | "official" | "github";
 
 /** Why a template in a repository is not offered. `detail` names the file, address or field. */
@@ -78,7 +87,8 @@ export interface MarketTemplate {
   name: string;
   sourceId: string;
   sourceName: string;
-  type: "block" | "component";
+  /** A recipe is a written method for an agent; it has no scene to insert. */
+  type: "block" | "component" | "recipe";
   title: string;
   description: string;
   tags: string[];
@@ -86,6 +96,8 @@ export interface MarketTemplate {
   license: string | null;
   dimensions: { width: number; height: number } | null;
   duration: number | null;
+  /** What a recipe depends on, such as footage of a person or a cutout. */
+  needs: string[];
   params: { key: string; label: string; type: string }[];
   fileCount: number;
   posterUrl: string | null;

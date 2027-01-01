@@ -10,7 +10,7 @@ Starting from a verified block or component is faster and usually cleaner than w
 ## Find and install
 
 - **In Cut Studio UI**: open the template market or the **Catalog** tab, then add or drag an item onto the timeline.
-- **From an agent**: call the `cut_app` MCP tools: `motion_search` to find candidates by use, `motion_get` for parameters and design notes, `motion_insert` to copy one into the project and place it on the timeline. They cover every source, including items not downloaded yet, so don't read registry files or run a CLI for this.
+- **From an agent**: call the `cut_app` MCP tools: `motion_search` to find candidates by use, `motion_get` for parameters and design notes, `motion_insert` to copy one into the project and place it on the timeline. They cover every source, including items not downloaded yet, so don't read registry files or run a CLI for this. Type `recipe` is a written method to follow step by step with the user's footage; `referenceOnly` marks a design to learn from and rebuild, not to insert.
 - Names in the tables below are built-in items: their motion ID is `cut/<name>`.
 
 ## What's in it
