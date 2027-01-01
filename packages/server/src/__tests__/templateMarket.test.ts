@@ -65,7 +65,7 @@ async function issueFor(
   expect(seen.templates.length + seen.issues.length).toBe(1);
   if (seen.issues[0]) return seen.issues[0].code;
   await market.addSource({ repo: REPO, commit });
-  const issue = await market.prepare(SOURCE, "x1");
+  const { issue } = await market.prepare(SOURCE, "x1");
   await market.removeSource(SOURCE);
   return issue?.code;
 }
@@ -322,7 +322,7 @@ describe("inserting", () => {
     await market.addSource({ repo: REPO, commit: A });
     github.commit(REPO, B, repoFiles({ intro: templateFiles("intro", { mark: Buffer.from("x") }) }));
     const before = github.requests.length;
-    expect(await market.prepare(SOURCE, "intro")).toBeNull();
+    expect(await market.prepare(SOURCE, "intro")).toEqual({ issue: null, recipe: null });
     const base = `https://raw.githubusercontent.com/${REPO}/${A}/blocks/intro`;
     expect(github.requests.slice(before).sort()).toEqual([
       `${base}/assets/mark.png`,
@@ -370,7 +370,7 @@ test("the routes answer with a reason code and serve previews locked down", asyn
   expect(await missing.json()).toMatchObject({ code: "repo_not_found" });
 
   expect((await post("/sources", { repo: REPO, commit: A })).status).toBe(200);
-  expect(await (await post(`/templates/${SOURCE}/intro/prepare`, {})).json()).toEqual({ issue: null });
+  expect(await (await post(`/templates/${SOURCE}/intro/prepare`, {})).json()).toEqual({ issue: null, recipe: null });
   const poster = await app.request(`/api/cut/market/templates/${SOURCE}/intro/poster`);
   expect(poster.headers.get("content-type")).toBe("image/png");
   expect(poster.headers.get("x-content-type-options")).toBe("nosniff");

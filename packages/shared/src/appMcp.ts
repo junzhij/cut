@@ -945,7 +945,7 @@ const MOTION_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Search ready-made motion designs",
     readOnly: true,
     description:
-      "Find ready-made motion designs: full scenes, titles, transitions, charts, captions, overlays and effects, from Cut's built-in catalog, the official template repository and repositories the user linked. Call it before building a motion by hand, and instead of reading registry or template files. Without `query` it lists everything, scene templates first. Returns id, use, tags, size and length per item; pass the id to motion_get next.",
+      "Find motion designs and recipes. Designs are full scenes, titles, transitions, charts, captions, overlays and effects. Recipes (type 'recipe') are written methods for effects that code alone can't carry, such as text passing behind a person, which needs a cutout of the footage first. They come from Cut's built-in catalog, the official template repository and repositories the user linked. Call it before building a motion by hand, and instead of reading registry or template files. Without `query` it lists everything, scene templates first. Returns id, use, tags, size and length per item, plus `needs` (material a recipe depends on) and `referenceOnly: true` for designs to learn from, not to insert; pass the id to motion_get next.",
     inputSchema: {
       type: "object",
       properties: {
@@ -962,9 +962,9 @@ const MOTION_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         },
         type: {
           type: "string",
-          enum: ["block", "component"],
+          enum: ["block", "component", "recipe"],
           description:
-            "'block': a complete scene with its own size and length. 'component': an effect or element that fills the host's size and length.",
+            "'block': a complete scene with its own size and length. 'component': an effect or element that fills the host's size and length. 'recipe': a written method to follow with the user's own footage.",
         },
         tags: {
           type: "array",
@@ -997,7 +997,7 @@ const MOTION_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Read one motion design's full description",
     readOnly: true,
     description:
-      "Everything needed to choose, use or learn from one motion design: when to use it, every parameter with its type, default and options, its files, and a poster image if it has one. `reference` holds the designer's notes on timing, layers, easing and what may be changed; use them to adapt the motion or to build a new one in the same style. Downloads and checks the files if needed, and changes nothing in the project. Follow with motion_insert.",
+      "Everything needed to choose, use or learn from one motion design or recipe: when to use it, every parameter with its type, default and options, its files, and a poster image if it has one. `reference` holds the designer's notes on timing, layers, easing and what may be changed; use them to adapt the motion or to build a new one in the same style. With usage 'follow' it is a recipe: `reference` is the method itself (material, preparation, layer order, steps, checks, fallbacks) and `examples` its code; do it step by step instead of calling motion_insert. With `referenceOnly: true`, rebuild the idea with the user's own material instead of inserting it. Downloads and checks the files if needed, and changes nothing in the project. Otherwise follow with motion_insert.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1021,7 +1021,7 @@ const MOTION_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Insert a motion design into a project",
     readOnly: false,
     description:
-      "Copy a motion design into the project and place it on the index.html timeline in one call, with your texts, colors and options applied through `values`. Returns the composition file, the host element's id and the track; edit the copied file for deeper changes. Never overwrites existing files, and lengthens the video if the motion ends later. Items with usage 'paste' are only copied; the answer says how to add them to a scene. Call motion_get first for the parameter keys, and check the result with studio_frames.",
+      "Copy a motion design into the project and place it on the index.html timeline in one call, with your texts, colors and options applied through `values`. Returns the composition file, the host element's id and the track; edit the copied file for deeper changes. Never overwrites existing files, and lengthens the video if the motion ends later. Items with usage 'paste' are only copied; the answer says how to add them to a scene. Recipes can't be inserted, and designs marked referenceOnly are refused unless `asIs` is set. Call motion_get first for the parameter keys, and check the result with studio_frames.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1054,6 +1054,11 @@ const MOTION_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
           additionalProperties: { type: ["string", "number", "boolean"] },
           description:
             "Parameter values by key, e.g. { \"title1\": \"夏日新发型\", \"accent\": \"#f0541e\" }. Keys come from motion_get `params`; parameters left out keep their defaults. Plain text only, no HTML.",
+        },
+        asIs: {
+          type: "boolean",
+          description:
+            "Insert a design marked referenceOnly unchanged. Only when the user asked for that design itself (default false).",
         },
         mount: {
           type: "boolean",

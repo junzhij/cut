@@ -1,16 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MarketTemplate, TemplateIssue, TemplateSourceRecord } from "@cut/shared";
-import { ArrowLeft, FilmSlate, MagnifyingGlass, Plus, Sparkle, SpinnerGap } from "@phosphor-icons/react";
+import {
+  REFERENCE_ONLY_TAG,
+  type MarketTemplate,
+  type TemplateIssue,
+  type TemplateSourceRecord,
+} from "@cut/shared";
+import {
+  ArrowLeft,
+  ChatCircleText,
+  FilmSlate,
+  ListChecks,
+  MagnifyingGlass,
+  Plus,
+  Sparkle,
+  SpinnerGap,
+} from "@phosphor-icons/react";
 import { api } from "../../../lib/api";
 import { useI18n } from "../../../lib/i18n";
+import { MarkdownView } from "../../chat/MarkdownView";
 import { marketErrorText, marketIssueText } from "./marketText";
 import {
   commonTags,
   EMPTY_MARKET_FILTER,
   filterMarketTemplates,
+  templateUse,
   type AspectFilter,
   type DurationFilter,
   type MarketFilter,
+  type TemplateUse,
 } from "./marketFilter";
 
 interface TemplateBrowserProps {
@@ -19,6 +36,8 @@ interface TemplateBrowserProps {
   inProject: boolean;
   canInsert: boolean;
   onInsert: (template: MarketTemplate) => void;
+  /** Hands the template to the agent of the open project, or to the producer outside one. */
+  onAskAgent: (template: MarketTemplate) => void;
   /** Called after a template's files were fetched, so that lists and counts are read again. */
   onPrepared: () => Promise<unknown>;
   onOpenSources: () => void;
@@ -26,7 +45,7 @@ interface TemplateBrowserProps {
 
 type Preparation =
   | { state: "loading" }
-  | { state: "ready" }
+  | { state: "ready"; recipe: string | null }
   | { state: "rejected"; issue: TemplateIssue }
   | { state: "failed"; error: unknown };
 
@@ -48,8 +67,8 @@ function usePreparation(template: MarketTemplate | null, onPrepared: () => Promi
     };
     setResult(null);
     api.prepareMarketTemplate(sourceId, name).then(
-      ({ issue }) => {
-        finish(issue ? { state: "rejected", issue } : { state: "ready" });
+      ({ issue, recipe }) => {
+        finish(issue ? { state: "rejected", issue } : { state: "ready", recipe });
         void onPreparedRef.current();
       },
       (error: unknown) => finish({ state: "failed", error }),
@@ -103,7 +122,8 @@ function TemplatePreview({
       />
     );
   }
-  const Icon = template.type === "block" ? FilmSlate : Sparkle;
+  const Icon =
+    template.type === "recipe" ? ListChecks : template.type === "block" ? FilmSlate : Sparkle;
   return (
     <div className="w-full h-full flex items-center justify-center">
       <Icon size={22} style={{ color: "var(--cut-text-tertiary)" }} />
@@ -115,12 +135,30 @@ function formatSeconds(value: number): string {
   return `${Number(value.toFixed(1))}s`;
 }
 
+const USE_TEXT: Record<TemplateUse, readonly [zh: string, en: string]> = {
+  insert: ["可直接插入", "Ready to insert"],
+  reference: ["仅供参考", "Reference only"],
+  recipe: ["做法", "Recipe"],
+};
+
+const USE_HINT: Record<Exclude<TemplateUse, "insert">, readonly [zh: string, en: string]> = {
+  reference: [
+    "用来参考节奏、构图和做法，画面没有打磨到成品。让 Agent 用你的实拍素材重做。",
+    "Shows timing, composition and method; its look is not finished. Have the agent rebuild it with your own footage.",
+  ],
+  recipe: [
+    "写给 Agent 的文字步骤，没有可以直接插入的画面。",
+    "Written steps for the agent. There is no scene to insert.",
+  ],
+};
+
 export function TemplateBrowser({
   templates,
   sources,
   inProject,
   canInsert,
   onInsert,
+  onAskAgent,
   onPrepared,
   onOpenSources,
 }: TemplateBrowserProps) {
@@ -140,6 +178,7 @@ export function TemplateBrowser({
     [templates, filter.sourceId],
   );
   const selected = visible.find((t) => t.id === selectedId) ?? null;
+  const selectedUse = selected ? templateUse(selected) : "insert";
   const { preparation, retry } = usePreparation(selected, onPrepared);
   const enabledSources = sources.filter((s) => s.enabled && s.templateCount > 0);
   const patch = (next: Partial<MarketFilter>) => setFilter((f) => ({ ...f, ...next }));
@@ -180,6 +219,20 @@ export function TemplateBrowser({
             {enabledSources.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
+              </option>
+            ))}
+          </select>
+          <select
+            data-testid="market-use-filter"
+            aria-label={l("使用方式", "How to use")}
+            value={filter.use}
+            onChange={(e) => patch({ use: e.target.value as MarketFilter["use"] })}
+            className={selectClass}
+          >
+            <option value="all">{l("全部使用方式", "Any use")}</option>
+            {(Object.keys(USE_TEXT) as TemplateUse[]).map((use) => (
+              <option key={use} value={use}>
+                {l(...USE_TEXT[use])}
               </option>
             ))}
           </select>
@@ -254,6 +307,7 @@ export function TemplateBrowser({
             >
               {visible.map((template) => {
                 const active = template.id === selectedId;
+                const use = templateUse(template);
                 return (
                   <button
                     key={template.id}
@@ -276,7 +330,7 @@ export function TemplateBrowser({
                   >
                     {/* A picture swapped for its film between press and release would swallow the click */}
                     <div
-                      className="aspect-video [&>*]:pointer-events-none"
+                      className="relative aspect-video [&>*]:pointer-events-none"
                       style={{ background: "var(--cut-code-bg)" }}
                     >
                       <TemplatePreview
@@ -284,6 +338,15 @@ export function TemplateBrowser({
                         allowVideo={template.downloaded}
                         autoPlay={hoverId === template.id}
                       />
+                      {use !== "insert" && (
+                        <span
+                          data-testid="market-use-badge"
+                          className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10.5px] font-medium"
+                          style={{ background: "rgba(0, 0, 0, 0.72)", color: "#fff" }}
+                        >
+                          {l(...USE_TEXT[use])}
+                        </span>
+                      )}
                     </div>
                     <div className="px-2.5 py-2 space-y-0.5">
                       <div
@@ -342,29 +405,49 @@ export function TemplateBrowser({
                 {selected.description}
               </p>
             </div>
+            {selectedUse !== "insert" && (
+              <p
+                data-testid="market-use-hint"
+                className="rounded-lg px-3 py-2 text-[12px] leading-relaxed"
+                style={{ background: "var(--cut-bg)", border: "1px solid var(--cut-border)" }}
+              >
+                <strong>{l(...USE_TEXT[selectedUse])}</strong>
+                {l("：", ": ")}
+                {l(...USE_HINT[selectedUse])}
+              </p>
+            )}
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[11.5px]">
               {(
                 [
                   [l("来源", "Source"), selected.sourceName],
                   [
                     l("类型", "Type"),
-                    selected.type === "block" ? l("画面片段", "Scene") : l("叠加效果", "Overlay"),
+                    selected.type === "recipe"
+                      ? null
+                      : selected.type === "block"
+                        ? l("画面片段", "Scene")
+                        : l("叠加效果", "Overlay"),
                   ],
                   [
                     l("尺寸", "Size"),
                     selected.dimensions
                       ? `${selected.dimensions.width} × ${selected.dimensions.height}`
-                      : l("跟随所在画面", "Follows the frame"),
+                      : selected.type === "recipe"
+                        ? null
+                        : l("跟随所在画面", "Follows the frame"),
                   ],
                   [
                     l("时长", "Length"),
                     selected.duration !== null
                       ? formatSeconds(selected.duration)
-                      : l("跟随所在画面", "Follows the scene"),
+                      : selected.type === "recipe"
+                        ? null
+                        : l("跟随所在画面", "Follows the scene"),
                   ],
+                  [l("需要", "Needs"), selected.needs.join(l("、", ", "))],
                   [l("作者", "Author"), selected.author],
                   [l("许可证", "License"), selected.license ?? l("未注明", "Not stated")],
-                  [l("标签", "Tags"), selected.tags.join(", ")],
+                  [l("标签", "Tags"), selected.tags.filter((tag) => tag !== REFERENCE_ONLY_TAG).join(", ")],
                   [l("可调参数", "Parameters"), selected.params.map((p) => p.label).join(", ")],
                 ] as const
               )
@@ -378,6 +461,15 @@ export function TemplateBrowser({
                   </div>
                 ))}
             </dl>
+            {preparation.state === "ready" && preparation.recipe && (
+              <div
+                data-testid="market-recipe-text"
+                className="pt-3 text-[12px]"
+                style={{ borderTop: "1px solid var(--cut-border)" }}
+              >
+                <MarkdownView content={preparation.recipe} standalone />
+              </div>
+            )}
           </div>
           <div
             className="p-3 space-y-2 shrink-0"
@@ -410,29 +502,51 @@ export function TemplateBrowser({
                 </button>
               </div>
             )}
-            {!canInsert && (
+            {selectedUse !== "insert" && (
+              <button
+                type="button"
+                data-testid="market-ask-agent-btn"
+                disabled={preparation.state !== "ready"}
+                onClick={() => onAskAgent(selected)}
+                className="cut-btn-primary w-full h-9 text-[12.5px] inline-flex items-center justify-center gap-1.5"
+              >
+                {preparation.state === "loading" ? (
+                  <SpinnerGap size={13} className="animate-spin" />
+                ) : (
+                  <ChatCircleText size={13} />
+                )}
+                {preparation.state === "loading"
+                  ? l("正在下载并检查…", "Downloading and checking…")
+                  : l("让 Agent 来做", "Have the agent build it")}
+              </button>
+            )}
+            {selectedUse !== "recipe" && !canInsert && (
               <p className="text-[11.5px]" style={{ color: "var(--cut-text-secondary)" }}>
                 {inProject
                   ? l("编辑器还在加载，稍等片刻就能插入。", "The editor is still loading.")
                   : l("打开一个项目后就能插入到时间轴。", "Open a project to insert this template.")}
               </p>
             )}
-            <button
-              type="button"
-              data-testid="market-insert-btn"
-              disabled={!canInsert || preparation.state !== "ready"}
-              onClick={() => onInsert(selected)}
-              className="cut-btn-primary w-full h-9 text-[12.5px] inline-flex items-center justify-center gap-1.5"
-            >
-              {preparation.state === "loading" ? (
-                <SpinnerGap size={13} className="animate-spin" />
-              ) : (
-                <Plus size={13} />
-              )}
-              {preparation.state === "loading"
-                ? l("正在下载并检查…", "Downloading and checking…")
-                : l("插入到播放头位置", "Insert at playhead")}
-            </button>
+            {selectedUse !== "recipe" && (
+              <button
+                type="button"
+                data-testid="market-insert-btn"
+                disabled={!canInsert || preparation.state !== "ready"}
+                onClick={() => onInsert(selected)}
+                className={`${selectedUse === "insert" ? "cut-btn-primary" : "cut-btn-secondary"} w-full h-9 text-[12.5px] inline-flex items-center justify-center gap-1.5`}
+              >
+                {preparation.state === "loading" ? (
+                  <SpinnerGap size={13} className="animate-spin" />
+                ) : (
+                  <Plus size={13} />
+                )}
+                {preparation.state === "loading"
+                  ? l("正在下载并检查…", "Downloading and checking…")
+                  : selectedUse === "reference"
+                    ? l("仍然原样插入", "Insert as is anyway")
+                    : l("插入到播放头位置", "Insert at playhead")}
+              </button>
+            )}
           </div>
         </aside>
       )}
