@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DesktopNavigationCommand } from "@cut/shared";
 import { ConnectionSupervisor } from "./connectionSupervisor.js";
-import { DesktopLog, watchForFreezes } from "./desktopLog.js";
+import { DesktopLog, FREEZE_STACK_FEATURE, watchForFreezes } from "./desktopLog.js";
 import { FileIngestor } from "./fileIngest.js";
 import { registerIpcHandlers } from "./ipc.js";
 import { LocalEngineManager } from "./localEngine.js";
@@ -19,6 +19,8 @@ const currentDir = typeof __dirname === "string" ? __dirname : process.cwd();
 if (process.env.CUT_DESKTOP_USER_DATA_DIR) {
   app.setPath("userData", process.env.CUT_DESKTOP_USER_DATA_DIR);
 }
+
+app.commandLine.appendSwitch("enable-features", FREEZE_STACK_FEATURE);
 
 const allowMultiInstance = process.env.CUT_DESKTOP_ALLOW_MULTI_INSTANCE === "1";
 if (!allowMultiInstance) {
@@ -74,7 +76,7 @@ async function bootstrap(): Promise<void> {
   const log = new DesktopLog(userDataDir);
   desktopLog = log;
   log.write("app", `Cut ${app.getVersion()} 启动 (${process.platform} ${process.arch})`);
-  watchForFreezes(app, log);
+  const freezes = watchForFreezes(app, log);
 
   const defaultDownloadsDir = resolveDefaultDownloadsDir(userDataDir);
   const { preloadPath, shellHtmlPath } = resolveRuntimeAssets();
@@ -174,6 +176,7 @@ async function bootstrap(): Promise<void> {
     fileIngestor,
     renderDownloader,
     windowManager,
+    onPageActivity: freezes.notePageActivity,
   });
 
   windowManager.createMainWindow();

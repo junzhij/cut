@@ -300,6 +300,14 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
   // Auth middleware (exempts public endpoints, static frontend, opaque-origin preview paths, and enforces internal MCP secret)
   app.use("*", createAuthMiddleware(tokenStore, allowedHosts));
 
+  // Lets the desktop app log the JavaScript a frozen page is running
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.res.headers.get("Content-Type")?.startsWith("text/html")) {
+      c.header("Document-Policy", "include-js-call-stacks-in-crash-reports");
+    }
+  });
+
   // Core Cut routes
   app.route("/", createAuthRoutes({ tokenStore, getBindHost, getPort }));
   app.route(

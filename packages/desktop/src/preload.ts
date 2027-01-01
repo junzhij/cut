@@ -4,6 +4,7 @@ import type {
   DesktopIngestTarget,
   DesktopLocale,
   DesktopNavigationCommand,
+  DesktopPageActivity,
   DesktopProbeProfileInput,
   DesktopRuntimeState,
   DesktopSaveProfileInput,
@@ -88,6 +89,9 @@ const bridge: CutDesktopBridge = {
 
   windowAction: (action: DesktopWindowAction) =>
     ipcRenderer.invoke("cut-desktop:window-action", action),
+
+  reportPageActivity: (activity: DesktopPageActivity) =>
+    ipcRenderer.invoke("cut-desktop:report-page-activity", activity),
 };
 
 contextBridge.exposeInMainWorld("cutDesktop", bridge);

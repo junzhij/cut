@@ -7,6 +7,25 @@ import {
 } from "./markdownUtils";
 
 describe("markdownUtils", () => {
+  it("reads unfinished links and bold text without freezing the page", () => {
+    const unfinished = [
+      `[final.mp4](/Users/me/${"renders/".repeat(40)}final.mp4`,
+      `[final.mp4](/Users/me/Library/Application Support/${"renders/".repeat(40)}final.mp4)`,
+      `![frame](/Users/me/${"renders/".repeat(40)}frame.png`,
+      `**done ${"`a.mp4` ".repeat(200)}`,
+    ];
+    const started = performance.now();
+    for (const text of unfinished) tokenizeInlineMarkdown(text);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("keeps code and a lone backtick inside bold text", () => {
+    expect(tokenizeInlineMarkdown("**see `a*b` now**")).toEqual([
+      { type: "bold", value: "see `a*b` now" },
+    ]);
+    expect(tokenizeInlineMarkdown("**a ` b**")).toEqual([{ type: "bold", value: "a ` b" }]);
+  });
+
   it("sanitizes unsafe and protocol-relative URLs while allowing safe protocols and relative paths", () => {
     expect(sanitizeMarkdownHref("https://example.com/a")).toBe("https://example.com/a");
     expect(sanitizeMarkdownHref("http://localhost:3000")).toBe("http://localhost:3000");

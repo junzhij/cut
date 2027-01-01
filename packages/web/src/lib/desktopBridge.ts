@@ -7,7 +7,9 @@ import type {
   DesktopRuntimeState,
 } from "@cut/shared";
 import { create } from "zustand";
+import { useAppSessionStore } from "../stores/appSessionStore";
 import { useProjectStore } from "../stores/projectStore";
+import { useSessionStore } from "../stores/sessionStore";
 import { useUiStore } from "../stores/uiStore";
 
 export interface DesktopToastNotification {
@@ -58,6 +60,29 @@ export function useIsDesktop(): boolean {
 
 export function useTrafficLightInsetPx(): number {
   return useDesktopStore((s) => s.state?.trafficLightInsetPx ?? 0);
+}
+
+/** Tell the app what the chats hold, so its log can say so when this page freezes. */
+function reportPageActivity(bridge: CutDesktopBridge): () => void {
+  if (!bridge.reportPageActivity) return () => {};
+  let lastSent = "";
+  const report = () => {
+    const project = useSessionStore.getState().turns;
+    const app = useAppSessionStore.getState().turns;
+    const activity = {
+      projectTurns: project.length,
+      projectRunning: project.at(-1)?.status === "running",
+      appTurns: app.length,
+      appRunning: app.at(-1)?.status === "running",
+    };
+    const key = JSON.stringify(activity);
+    if (key === lastSent) return;
+    lastSent = key;
+    void bridge.reportPageActivity?.(activity).catch(() => {});
+  };
+  report();
+  const unsubs = [useSessionStore.subscribe(report), useAppSessionStore.subscribe(report)];
+  return () => unsubs.forEach((unsub) => unsub());
 }
 
 let initialized = false;
@@ -190,6 +215,8 @@ export function initDesktopBridge(): () => void {
       ui.setLocale(state.locale, { broadcast: false, persist: false });
     }
   });
+
+  const unsubActivity = reportPageActivity(bridge);
 
   const unsubNav = bridge.onNavigationCommand((cmd) => {
     handleNavigationCommand(cmd);
