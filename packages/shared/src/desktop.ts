@@ -174,6 +174,14 @@ export type DesktopNavigationCommand =
   | { action: "open_settings" }
   | { action: "new_project" };
 
+/** What a page was doing, in counts only: it is written to the log when the page freezes. */
+export interface DesktopPageActivity {
+  projectTurns: number;
+  projectRunning: boolean;
+  appTurns: number;
+  appRunning: boolean;
+}
+
 export interface CutDesktopBridge {
   readonly isDesktop: true;
   readonly platform: "darwin" | "linux" | "win32";
@@ -214,6 +222,8 @@ export interface CutDesktopBridge {
     locale: DesktopLocale;
   }) => Promise<void>;
   windowAction: (action: DesktopWindowAction) => Promise<void>;
+  /** Missing in desktop apps before 0.4.2, which can open a newer server. */
+  reportPageActivity?: (activity: DesktopPageActivity) => Promise<void>;
 }
 
 declare global {

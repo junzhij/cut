@@ -53,11 +53,13 @@ export function tokenizeInlineMarkdown(text: string): MarkdownInlineToken[] {
   // - *italic* (non-space bounded so `a * b * c` stays plain text)
   // - ![alt](<dest> | dest) image syntax BEFORE link syntax so `!` is never left behind
   // - [label](<dest> | dest) supporting CommonMark <...> destinations with spaces/parens
-  const destPattern = String.raw`(?:<[^<>\n]+>|(?:[^()\s]+|\([^()\s]*\))+)`;
+  // Inside each repeated group a character may match in one way only. Two ways double the work per
+  // character when the closing mark is missing, as it is while a reply streams in, and freeze the page.
+  const destPattern = String.raw`(?:<[^<>\n]+>|(?:[^()\s]|\([^()\s]*\))+)`;
   const regex = new RegExp(
     "(`[^`\\n]+`|" +
       "\\*\\*\\*(?!\\s)(?:[^*\\n]|(?<!\\s)\\*(?!\\*\\*))+(?<!\\s)\\*\\*\\*|" +
-      "\\*\\*(?!\\s)(?:[^*\\n]|`(?!`)[^`\\n]*`|\\*(?!\\*))+(?<!\\s)\\*\\*|" +
+      "\\*\\*(?!\\s)(?:[^*`\\n]|`[^`\\n]*`|`(?![^`\\n]*`)|\\*(?!\\*))+(?<!\\s)\\*\\*|" +
       "~~(?!\\s)[^~\\n]+(?<!\\s)~~|" +
       "\\*(?!\\s)(?:[^*\\n])+(?<!\\s)\\*|" +
       `!\\[[^\\]]*\\]\\(${destPattern}(?:\\s+"[^"]*")?\\)|` +

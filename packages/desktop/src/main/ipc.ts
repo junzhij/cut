@@ -3,6 +3,7 @@ import type {
   DesktopIngestResult,
   DesktopIngestTarget,
   DesktopLocale,
+  DesktopPageActivity,
   DesktopProbeProfileInput,
   DesktopProbeResult,
   DesktopRuntimeState,
@@ -43,6 +44,7 @@ export const IPC_CHANNELS = {
   OPEN_DOWNLOADS_DIR: "cut-desktop:open-downloads-dir",
   SYNC_THEME_LOCALE: "cut-desktop:sync-theme-locale",
   WINDOW_ACTION: "cut-desktop:window-action",
+  REPORT_PAGE_ACTIVITY: "cut-desktop:report-page-activity",
 } as const;
 
 export function isIpcOriginAllowed(
@@ -114,6 +116,7 @@ export interface IpcContext {
   fileIngestor: FileIngestor;
   renderDownloader: RenderDownloader;
   windowManager: WindowManager;
+  onPageActivity?: (contentsId: number, activity: DesktopPageActivity) => void;
   dialogOverride?: {
     showOpenDialog(
       win: Electron.BrowserWindow | undefined,
@@ -178,6 +181,10 @@ export type IpcHandlerMap = {
   [IPC_CHANNELS.WINDOW_ACTION]: (
     event: IpcInvokeEventLike,
     action: DesktopWindowAction,
+  ) => Promise<void>;
+  [IPC_CHANNELS.REPORT_PAGE_ACTIVITY]: (
+    event: IpcInvokeEventLike,
+    activity: DesktopPageActivity,
   ) => Promise<void>;
 };
 
@@ -321,6 +328,18 @@ export function createIpcHandlers(ctx: IpcContext): IpcHandlerMap {
     [IPC_CHANNELS.WINDOW_ACTION]: async (event, action) => {
       assertOrigin(event);
       ctx.windowManager.handleWindowAction(action, getSenderWindow(event) ?? null);
+    },
+
+    [IPC_CHANNELS.REPORT_PAGE_ACTIVITY]: async (event, activity) => {
+      assertOrigin(event);
+      if (!event.sender) return;
+      // Only numbers and flags reach the log, whatever the page sends
+      ctx.onPageActivity?.(event.sender.id, {
+        projectTurns: Number(activity?.projectTurns) || 0,
+        projectRunning: activity?.projectRunning === true,
+        appTurns: Number(activity?.appTurns) || 0,
+        appRunning: activity?.appRunning === true,
+      });
     },
   };
 }
