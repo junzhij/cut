@@ -74,6 +74,8 @@ Work with two things together:
 ## Reading tool results
 
 - \`ok: false\` comes with the reason. Fix the input and try again; don't switch to a script.
+- \`kind: "needs-approval"\` means the user confirms each change and the project is not open. Ask them to open it.
+- \`studioOpen: false\` means nobody is watching. Your playback or selection was not seen, so describe the result in your reply.
 - \`declined\` means the user said no to that change. Ask what they want instead of retrying.
 - Handles come from \`studio_look\`. Get fresh ones after you edit the HTML.
 - Checks run on the server and never move the user's playhead. \`studio_seek\`, \`studio_select\` and \`studio_playback\` do move their view.

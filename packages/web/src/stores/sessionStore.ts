@@ -748,6 +748,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         if (get().activeSessionId !== sessionId) return;
         set({ turns: hist.turns });
       }
+      if (res.failed?.length) {
+        const list = res.failed.join("；");
+        set({
+          error: L(
+            getLocale(),
+            `项目文件已恢复，但有 ${res.failed.length} 项没能恢复：${list}`,
+            `Project files were restored, but ${res.failed.length} change(s) could not be undone: ${list}`,
+          ),
+        });
+      }
     } catch (err) {
       if (get().activeSessionId !== sessionId) return;
       const loc = getLocale();

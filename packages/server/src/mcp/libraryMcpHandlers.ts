@@ -1,4 +1,6 @@
 import {
+  checkToolArgs,
+  LIBRARY_TOOL_DEFINITIONS,
   isKnownLibraryTool,
   type LibraryAssetKind,
   type LibraryImportMode,
@@ -41,6 +43,8 @@ function asOptionalBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
+const LIBRARY_DEFINITION_BY_NAME = new Map(LIBRARY_TOOL_DEFINITIONS.map((d) => [d.name, d]));
+
 export class LibraryMcpHandlers {
   constructor(private readonly libraryService: GlobalLibraryService) {}
 
@@ -57,8 +61,11 @@ export class LibraryMcpHandlers {
       };
     }
 
+    const checked = checkToolArgs(LIBRARY_DEFINITION_BY_NAME.get(toolName)!, args);
+    if (!checked.ok) return { ok: false, code: "INVALID_ARGS", error: checked.error };
+
     try {
-      return await this.dispatch(toolName, args, ctx);
+      return await this.dispatch(toolName, checked.args, ctx);
     } catch (err) {
       if (err instanceof LibraryServiceError) {
         return {

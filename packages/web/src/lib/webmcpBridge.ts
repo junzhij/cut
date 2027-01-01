@@ -115,8 +115,13 @@ function syncRegisteredToolsToServer(): void {
     tools: Array.from(registeredTools.keys()),
     ...(toolDefinitions.length > 0 ? { toolDefinitions } : {}),
     compositionPath: currentCompositionPath,
+    rehearsalMode: useRehearsalStore.getState().mode,
   });
 }
+
+useRehearsalStore.subscribe((state, previous) => {
+  if (state.mode !== previous.mode) syncRegisteredToolsToServer();
+});
 
 function unregisterTool(name: string): void {
   const entry = abortListeners.get(name);

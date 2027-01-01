@@ -55,6 +55,8 @@ export interface SessionRoutesDeps {
   orchestratorOptions?: Partial<AgentOrchestratorOptions>;
 }
 
+const PERMISSION_RANK: Record<PermissionMode, number> = { ask: 0, auto: 1, full_access: 2 };
+
 export interface SessionDispatchTaskInput {
   projectId: string;
   prompt: string;
@@ -1136,16 +1138,23 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
       );
     }
 
+    const sessionTurns = sessionsRepo.listTurns(sessionId);
+    const alreadyRolledBack = new Set(
+      sessionTurns.filter((t) => t.status === "rolled_back").map((t) => t.id),
+    );
+    // Library, brand and other-project changes go first: where they overlap this project's files, the
+    // snapshot holds the older state and must win.
+    const outside = await appUndoJournal?.rewindTurns(
+      sessionId,
+      sessionTurns
+        .slice(sessionTurns.findIndex((t) => t.id === turnId))
+        .filter((t) => !alreadyRolledBack.has(t.id))
+        .map((t) => t.id),
+    );
     const rollback = await shadowGit.rollbackToSnapshot(
       project.id,
       project.dir,
       turn.preSnapshotOid,
-    );
-    const alreadyRolledBack = new Set(
-      sessionsRepo
-        .listTurns(sessionId)
-        .filter((t) => t.status === "rolled_back")
-        .map((t) => t.id),
     );
     const turns = sessionsRepo.markTurnsRolledBackFrom(sessionId, turnId);
     const rolledBackTurnIds = turns
@@ -1170,6 +1179,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
       rolledBackTurnIds,
       restoredOid: rollback.restoredOid,
       removedFiles: rollback.removedFiles,
+      ...(outside ?? {}),
       turns,
     });
   });
@@ -1437,6 +1447,15 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
       ? sessionsRepo.getById(input.callerSessionId)
       : null;
 
+    // A task never gets more access than the agent that starts it
+    const ceiling = parentSession?.permissionMode ?? null;
+    const exceedsCeiling = (mode: PermissionMode) =>
+      ceiling !== null && PERMISSION_RANK[mode] > PERMISSION_RANK[ceiling];
+    const permissionMode =
+      input.permissionMode && exceedsCeiling(input.permissionMode)
+        ? ceiling!
+        : input.permissionMode;
+
     let targetSession: ChatSession;
     if (input.sessionId) {
       if (input.callerSessionId && input.sessionId === input.callerSessionId) {
@@ -1449,6 +1468,11 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
         throw new Error(`Session ${input.sessionId} not found on project ${project.id}`);
       }
       targetSession = await normalizeSession(existing);
+      if (exceedsCeiling(permissionMode ?? targetSession.permissionMode)) {
+        throw new Error(
+          `Session ${input.sessionId} runs with more access (${targetSession.permissionMode}) than this session (${ceiling}). Leave out sessionId to start a new one.`,
+        );
+      }
     } else {
       const inheritedAgentId =
         parentSession && (parentSession.agentId !== "sandbox" || sandboxAllowed())
@@ -1468,7 +1492,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
           "MCP Task Session",
         agentId,
         model,
-        permissionMode: input.permissionMode ?? parentSession?.permissionMode ?? "auto",
+        permissionMode: permissionMode ?? ceiling ?? "auto",
         thinkingEffort: input.thinkingEffort ?? parentSession?.thinkingEffort ?? "medium",
         activeSkills: Array.isArray(input.activeSkills) ? input.activeSkills : [],
       });
@@ -1529,7 +1553,7 @@ export function createSessionController(deps: SessionRoutesDeps): SessionControl
         mode: sendMode,
         agentId: input.agentId,
         model: input.model,
-        permissionMode: input.permissionMode,
+        permissionMode,
         thinkingEffort: input.thinkingEffort,
         activeSkills: input.activeSkills,
         dispatchDepth: depth + 1,

@@ -715,7 +715,7 @@ export class AgentOrchestrator {
           }
         }
 
-        if (scope === "app" && this.options.onAppTurnSettled) {
+        if (this.options.onAppTurnSettled) {
           appSummary = await this.options.onAppTurnSettled({
             sessionId: session.id,
             turnId,
@@ -779,7 +779,7 @@ export class AgentOrchestrator {
           }
         }
 
-        if (scope === "app" && this.options.onAppTurnSettled) {
+        if (this.options.onAppTurnSettled) {
           try {
             appSummary = await this.options.onAppTurnSettled({
               sessionId: session.id,

@@ -1,6 +1,11 @@
 import { isSandboxEnabled } from "@cut/agent-bridge";
 import type { Database } from "bun:sqlite";
-import type { LocalToolsStatus, SettingsResponse, UpdateSettingsRequest } from "@cut/shared";
+import type {
+  LocalToolsStatus,
+  SettingsResponse,
+  ToolRehearsalMode,
+  UpdateSettingsRequest,
+} from "@cut/shared";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -24,6 +29,7 @@ const KEY_KEYS = {
 const PREF_DEFAULT_AGENT = "pref_default_agent";
 const PREF_THEME = "pref_theme";
 const PREF_LOCALE = "pref_locale";
+const PREF_REHEARSAL_MODE = "pref_rehearsal_mode";
 
 export function resolveSettingsKeyFile(overridePath?: string): string {
   if (overridePath) return overridePath;
@@ -92,6 +98,14 @@ export class SettingsRepo {
   private hasKey(key: string): boolean {
     const val = this.getDecrypted(key);
     return typeof val === "string" && val.length > 0;
+  }
+
+  getRehearsalMode(): ToolRehearsalMode {
+    return this.getDecrypted(PREF_REHEARSAL_MODE) === "approve" ? "approve" : "turbo";
+  }
+
+  setRehearsalMode(mode: ToolRehearsalMode): void {
+    if (mode !== this.getRehearsalMode()) this.setEncrypted(PREF_REHEARSAL_MODE, mode);
   }
 
   getPublicSettings(localTools: LocalToolsStatus): SettingsResponse {

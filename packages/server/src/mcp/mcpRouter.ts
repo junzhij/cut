@@ -1,6 +1,9 @@
 import {
+  checkToolArgs,
   isLegacyHiddenStudioTool,
   isServerAuthoritativeStudioTool,
+  isStudioNavigationTool,
+  isStudioRehearsalRequiredTool,
   STUDIO_ALL_CALLABLE_TOOL_NAMES,
   STUDIO_TOOL_DEFINITIONS,
   STUDIO_TOOL_NAMES,
@@ -9,6 +12,7 @@ import {
   type StudioMcpClientWsMessage,
   type StudioMcpServerWsMessage,
   type StudioMcpToolDefinition,
+  type ToolRehearsalMode,
 } from "@cut/shared";
 import type { ServerWebSocket } from "bun";
 import { randomUUID } from "node:crypto";
@@ -18,6 +22,19 @@ import type { HeadlessStudioExecutor } from "./headlessStudioExecutor.js";
 const DEFAULT_BROWSER_TIMEOUT_MS = 15_000;
 const DEFAULT_REHEARSAL_TIMEOUT_MS = 10 * 60_000;
 const VALID_TOOL_SET = new Set<string>(STUDIO_ALL_CALLABLE_TOOL_NAMES);
+const DEFINITION_BY_NAME = new Map(STUDIO_TOOL_DEFINITIONS.map((d) => [d.name, d]));
+
+const STUDIO_CLOSED_NOTE =
+  "Studio is not open for this project, so the user did not see this. Describe the change in your reply instead.";
+
+/** Tells the agent when nobody is watching, so it doesn't report a playback or selection as seen. */
+function withStudioClosedNote(toolName: string, result: unknown): unknown {
+  if (!result || typeof result !== "object" || (result as { ok?: unknown }).ok !== true) return result;
+  if (isStudioNavigationTool(toolName)) {
+    return { ...result, studioOpen: false, note: STUDIO_CLOSED_NOTE };
+  }
+  return toolName === "studio_look" ? { ...result, studioOpen: false } : result;
+}
 
 interface BrowserClient {
   ws: ServerWebSocket<CutWsData>;
@@ -55,7 +72,12 @@ interface PendingServerMutationGate {
 
 export type ServerMutationGateOutcome =
   | { approved: true; callId: string; origin: "browser" | "headless" }
-  | { approved: false; declined: boolean; kind: "declined" | "cancelled" | "timeout"; error: string };
+  | {
+      approved: false;
+      declined: boolean;
+      kind: "declined" | "cancelled" | "timeout" | "needs-approval";
+      error: string;
+    };
 
 export interface ServerTelemetryPulseInput {
   toolName: string;
@@ -77,6 +99,8 @@ export interface McpRouterOptions {
   headlessExecutor: HeadlessStudioExecutor;
   browserTimeoutMs?: number;
   rehearsalTimeoutMs?: number;
+  /** Remembers whether the user confirms each change, for when no Studio tab is open to ask. */
+  rehearsalModeStore?: { get(): ToolRehearsalMode; set(mode: ToolRehearsalMode): void };
   /** Optional server-side fallback handlers for custom extension MCP tools. */
   extraToolHandlers?: ReadonlyMap<string, ExtraMcpToolHandler> | Record<string, ExtraMcpToolHandler>;
 }
@@ -85,6 +109,7 @@ export class McpRouter {
   private readonly headlessExecutor: HeadlessStudioExecutor;
   private readonly browserTimeoutMs: number;
   private readonly rehearsalTimeoutMs: number;
+  private readonly rehearsalModeStore: NonNullable<McpRouterOptions["rehearsalModeStore"]>;
   private readonly extraToolHandlers = new Map<string, ExtraMcpToolHandler>();
   private readonly extraToolDefinitions = new Map<string, StudioMcpToolDefinition>();
   private readonly clientsByProject = new Map<string, BrowserClient[]>();
@@ -97,6 +122,13 @@ export class McpRouter {
     this.headlessExecutor = options.headlessExecutor;
     this.browserTimeoutMs = options.browserTimeoutMs ?? DEFAULT_BROWSER_TIMEOUT_MS;
     this.rehearsalTimeoutMs = options.rehearsalTimeoutMs ?? DEFAULT_REHEARSAL_TIMEOUT_MS;
+    let mode: ToolRehearsalMode = "turbo";
+    this.rehearsalModeStore = options.rehearsalModeStore ?? {
+      get: () => mode,
+      set: (next) => {
+        mode = next;
+      },
+    };
     if (options.extraToolHandlers) {
       const entries =
         options.extraToolHandlers instanceof Map
@@ -187,10 +219,17 @@ export class McpRouter {
     }
   }
 
+  /** With no Studio tab to ask in, a change the user wants to confirm is refused, never applied silently. */
+  private missingApproval(toolName: string, args: Record<string, unknown>): string | null {
+    if (!VALID_TOOL_SET.has(toolName) || !isStudioRehearsalRequiredTool(toolName, args)) return null;
+    if (this.rehearsalModeStore.get() !== "approve") return null;
+    return `The user confirms each '${toolName}' change in Studio, and Studio is not open for this project. Ask the user to open the project, then try again.`;
+  }
+
   /**
    * Unicast Rehearsal gate for server-authoritative mutating tools (e.g. studio_timeline_markers
    * writes, studio_export start). Routes strictly to the single primary active Studio tab;
-   * approves immediately when no browser tab is connected (headless mode).
+   * with no tab connected (headless mode) it approves, unless the user confirms each change.
    */
   async gateServerMutation(
     projectId: string,
@@ -203,9 +242,7 @@ export class McpRouter {
       return { approved: false, declined: false, kind: "cancelled", error: "Operation cancelled" };
     }
     const activeClient = this.pickActiveClient(projectId);
-    if (!activeClient) {
-      return { approved: true, callId: randomUUID(), origin: "headless" };
-    }
+    if (!activeClient) return this.decideWithoutStudio(toolName, args);
     const callId = randomUUID();
     return new Promise<ServerMutationGateOutcome>((resolve) => {
       const timer = setTimeout(() => {
@@ -271,9 +308,19 @@ export class McpRouter {
         clearTimeout(timer);
         cleanupAbort?.();
         this.pendingMutationGates.delete(callId);
-        resolve({ approved: true, callId, origin: "headless" });
+        resolve(this.decideWithoutStudio(toolName, args));
       }
     });
+  }
+
+  private decideWithoutStudio(
+    toolName: string,
+    args: Record<string, unknown>,
+  ): ServerMutationGateOutcome {
+    const error = this.missingApproval(toolName, args);
+    return error
+      ? { approved: false, declined: false, kind: "needs-approval", error }
+      : { approved: true, callId: randomUUID(), origin: "headless" };
   }
 
   notifyServerMutationFinished(
@@ -308,7 +355,12 @@ export class McpRouter {
         error: `Custom tool '${toolName}' has no active browser client or headless fallback handler`,
       };
     }
-    return await this.headlessExecutor.invoke(projectId, toolName, args, signal);
+    if (!isServerAuthoritativeStudioTool(toolName)) {
+      const error = this.missingApproval(toolName, args);
+      if (error) return { ok: false, kind: "needs-approval", error };
+    }
+    const result = await this.headlessExecutor.invoke(projectId, toolName, args, signal);
+    return withStudioClosedNote(toolName, result);
   }
 
   onStatusChange(listener: McpStatusListener): () => void {
@@ -489,6 +541,9 @@ export class McpRouter {
         client.compositionPath =
           typeof parsed.compositionPath === "string" ? parsed.compositionPath : null;
       }
+      if (parsed.rehearsalMode === "approve" || parsed.rehearsalMode === "turbo") {
+        this.rehearsalModeStore.set(parsed.rehearsalMode);
+      }
       this.sendWs(ws, {
         type: "registered",
         projectId,
@@ -668,7 +723,7 @@ export class McpRouter {
   async invoke(
     projectId: string,
     toolName: string,
-    args: Record<string, unknown> = {},
+    rawArgs: Record<string, unknown> = {},
     signal?: AbortSignal,
   ): Promise<McpInvokeResult> {
     const startedAt = Date.now();
@@ -681,6 +736,19 @@ export class McpRouter {
         durationMs: 0,
       };
     }
+
+    const definition = DEFINITION_BY_NAME.get(toolName);
+    const checked = definition
+      ? checkToolArgs(definition, rawArgs)
+      : { ok: true as const, args: rawArgs };
+    if (!checked.ok) {
+      return {
+        origin: "headless",
+        result: { ok: false, kind: "invalid", error: checked.error },
+        durationMs: Date.now() - startedAt,
+      };
+    }
+    const { args } = checked;
 
     const isServerAuthoritative = isServerAuthoritativeStudioTool(toolName);
     const activeClient = isServerAuthoritative ? null : this.pickActiveClient(projectId, toolName);

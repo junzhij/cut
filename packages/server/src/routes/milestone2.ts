@@ -44,6 +44,10 @@ export function mountMilestone2Routes(
   const mcpRouter = new McpRouter({
     headlessExecutor,
     browserTimeoutMs: options.mcpBrowserTimeoutMs,
+    rehearsalModeStore: {
+      get: () => ctx.settingsRepo.getRehearsalMode(),
+      set: (mode) => ctx.settingsRepo.setRehearsalMode(mode),
+    },
   });
 
   const artifactCache = new ArtifactCacheManager();

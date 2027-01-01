@@ -1,6 +1,7 @@
 import {
+  APP_TOOL_DEFINITIONS,
   BRAND_KIT_PRESETS,
-  getSessionScope,
+  checkToolArgs,
   isKnownAppTool,
   isKnownLibraryTool,
   type AgentProviderId,
@@ -111,6 +112,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function captureReferenceMirrors(project: { id: string; dir: string }) {
+  const { primary, fallback } = getReferencesManifestPaths(project.id, project.dir);
+  // The newest file is the one read, so undo must restore the active one last.
+  const active = readNewestExistingPath(primary, fallback)?.location;
+  return (active === "cut_home" ? [primary, fallback] : [fallback, primary]).map(captureFileMirror);
+}
+
+const APP_DEFINITION_BY_NAME = new Map(APP_TOOL_DEFINITIONS.map((d) => [d.name, d]));
+
 export class AppMcpHandlers {
   private readonly libraryHandlers: LibraryMcpHandlers;
 
@@ -126,12 +136,17 @@ export class AppMcpHandlers {
 
   private resolveAppJournalContext(
     ctx: AppMcpInvokeContext,
-  ): { sessionId: string; turnId: string; journal: AppUndoJournalService } | null {
+  ): {
+    sessionId: string;
+    projectId: string | null;
+    turnId: string;
+    journal: AppUndoJournalService;
+  } | null {
     const callerSessionId = asOptionalString(ctx.callerSessionId);
     const { sessionsRepo, appUndoJournal, sessionController } = this.deps;
     if (!callerSessionId || !sessionsRepo || !appUndoJournal) return null;
     const session = sessionsRepo.getById(callerSessionId);
-    if (!session || getSessionScope(session) !== "app") return null;
+    if (!session) return null;
     const turnId =
       asOptionalString(ctx.turnId) ??
       sessionController?.getOrchestrator().getActiveTurnId(session.id) ??
@@ -139,7 +154,12 @@ export class AppMcpHandlers {
     if (!turnId) return null;
     const turn = sessionsRepo.getTurnById(turnId);
     if (!turn || turn.sessionId !== session.id) return null;
-    return { sessionId: session.id, turnId, journal: appUndoJournal };
+    return {
+      sessionId: session.id,
+      projectId: session.projectId ?? null,
+      turnId,
+      journal: appUndoJournal,
+    };
   }
 
   private resolveTargetProject(
@@ -163,7 +183,7 @@ export class AppMcpHandlers {
 
   async invoke(
     toolName: string,
-    args: Record<string, unknown>,
+    rawArgs: Record<string, unknown>,
     ctx: AppMcpInvokeContext = {},
   ): Promise<unknown> {
     if (!isKnownAppTool(toolName)) {
@@ -173,6 +193,10 @@ export class AppMcpHandlers {
         error: `Unknown cut_app MCP tool: ${toolName}`,
       };
     }
+
+    const checked = checkToolArgs(APP_DEFINITION_BY_NAME.get(toolName)!, rawArgs);
+    if (!checked.ok) return { ok: false, code: "INVALID_ARGS", error: checked.error };
+    const { args } = checked;
 
     // Delegate the 8 core library_* tools directly to LibraryMcpHandlers (with App Undo Journal wrapping)
     if (isKnownLibraryTool(toolName)) {
@@ -189,6 +213,13 @@ export class AppMcpHandlers {
         asOptionalString(args.folderId)
           ? jCtx.journal.captureLibraryFolderSnapshot(asOptionalString(args.folderId)!)
           : null;
+
+      const importTarget =
+        jCtx && toolName === "library_import_to_project"
+          ? this.deps.projectsRepo.getById(asOptionalString(args.projectId) ?? ctx.projectId ?? "")
+          : null;
+      const preReferences =
+        importTarget && args.target === "reference" ? captureReferenceMirrors(importTarget) : null;
 
       const res = await this.libraryHandlers.invoke(toolName, args, {
         projectId: ctx.projectId,
@@ -240,6 +271,23 @@ export class AppMcpHandlers {
             targetId: preFolderSnap.folderId,
             targetName: preFolderSnap.relativePath,
             undoPayload: { before: preFolderSnap },
+          });
+        } else if (importTarget && (preReferences || importTarget.id !== jCtx.projectId)) {
+          // Assets added to the session's own project are already in the turn's file snapshot
+          const count = Array.isArray(res.imported) ? res.imported.length : 1;
+          jCtx.journal.recordEntry({
+            sessionId: jCtx.sessionId,
+            turnId: jCtx.turnId,
+            toolName,
+            actionKind: preReferences ? "project_configure_references" : "project_import_assets",
+            reversible: preReferences !== null,
+            label: `向「${importTarget.name}」导入 ${count} 项${preReferences ? "参考视频" : "素材"}`,
+            itemCount: count,
+            targetId: importTarget.id,
+            targetName: importTarget.name,
+            ...(preReferences
+              ? { undoPayload: { projectId: importTarget.id, mirrors: preReferences } }
+              : {}),
           });
         } else if (toolName === "library_save_from_project" && isRecord(res.item)) {
           jCtx.journal.recordEntry({
@@ -1157,16 +1205,7 @@ export class AppMcpHandlers {
           if (action === "list" || action === "get") {
             return { ok: true, target: "references", ...listProjectReferences(project.id, project.dir) };
           }
-          const refPaths = getReferencesManifestPaths(project.id, project.dir);
-          // The newest file is the one read, so undo must restore the active one last.
-          const captureRefMirrors = () => {
-            const active = readNewestExistingPath(refPaths.primary, refPaths.fallback)?.location;
-            const paths =
-              active === "cut_home"
-                ? [refPaths.primary, refPaths.fallback]
-                : [refPaths.fallback, refPaths.primary];
-            return paths.map(captureFileMirror);
-          };
+          const captureRefMirrors = () => captureReferenceMirrors(project);
           const recordRefJournal = (label: string, mirrors: ReturnType<typeof captureRefMirrors>) => {
             if (!jCtx) return;
             jCtx.journal.recordEntry({

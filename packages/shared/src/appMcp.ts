@@ -821,7 +821,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         permissionMode: {
           type: "string",
           enum: ["auto", "ask", "full_access"],
-          description: "Permission mode for the dispatched session (default 'auto').",
+          description: "Permission mode for the dispatched session (default: same as this session). Never more than this session has; a higher value is lowered.",
         },
         thinkingEffort: {
           type: "string",

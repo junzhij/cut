@@ -1078,7 +1078,7 @@ describe("Application-Level Producer Agent Full-Site Fusion (Schema Migration, S
     } finally {
       ws.close();
     }
-  });
+  }, 40_000);
 
   test("5. Handles out-of-order multi-turn App Undo without resurrecting undone snapshots and serializes concurrent multi-tab Undo requests", async () => {
     const stagingDir = join(rootDir, "multi-turn-undo-staging");

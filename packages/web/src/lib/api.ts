@@ -418,6 +418,8 @@ export const api = {
     restoredCount?: number;
     preservedNonReversibleCount?: number;
     summary?: AppTurnActionSummary;
+    /** Changes outside the project files that could not be put back. */
+    failed?: string[];
     turns?: AgentTurn[];
   }> {
     return requestJson(
