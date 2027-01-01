@@ -32,7 +32,7 @@
       "role": "content",
       "label": "Button label",
       "description": "Text displayed inside the CTA capsule.",
-      "default": "Get HyperFrames"
+      "default": "Get Cut Studio"
     },
     {
       "id": "microcopy",

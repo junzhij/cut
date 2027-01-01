@@ -144,7 +144,7 @@ describe("recordStartupError", () => {
     (stack) => {
       recordStartupError(errorWithStack(stack));
       expect(window.__hfStartupError).toContain(
-        "HyperFrames runtime failed: TypeError: bad stagger.",
+        "Cut runtime failed: TypeError: bad stagger.",
       );
       expect(window.__hfStartupError).not.toContain("[thrown at:");
     },
@@ -160,16 +160,16 @@ describe("recordStartupError", () => {
     recordStartupError(error);
 
     expect(window.__hfStartupError).toContain(
-      "HyperFrames runtime failed: TypeError: bad stagger.",
+      "Cut runtime failed: TypeError: bad stagger.",
     );
     expect(window.__hfStartupError).not.toContain("[thrown at:");
   });
 
   it("keeps non-Error values and the unprintable-value fallback", () => {
     recordStartupError("script failed");
-    expect(window.__hfStartupError).toContain("HyperFrames runtime failed: script failed.");
+    expect(window.__hfStartupError).toContain("Cut runtime failed: script failed.");
     recordStartupError(Object.create(null));
-    expect(window.__hfStartupError).toContain("HyperFrames runtime failed: unknown error.");
+    expect(window.__hfStartupError).toContain("Cut runtime failed: unknown error.");
   });
 
   it("records an unknown error when checking a thrown value's prototype fails", () => {
@@ -182,7 +182,7 @@ describe("recordStartupError", () => {
       },
     );
     expect(() => recordStartupError(thrown)).not.toThrow();
-    expect(window.__hfStartupError).toContain("HyperFrames runtime failed: unknown error.");
+    expect(window.__hfStartupError).toContain("Cut runtime failed: unknown error.");
   });
 });
 

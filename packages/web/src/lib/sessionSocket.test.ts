@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { reconnectDelayMs, SessionSocketConnection } from "./sessionSocket";
+import { EVENT_BATCH_MS, reconnectDelayMs, SessionSocketConnection } from "./sessionSocket";
 
 class FakeSocket {
   static OPEN = 1;
@@ -50,6 +50,7 @@ describe("SessionSocketConnection", () => {
     const conn = new SessionSocketConnection({
       getLastSeq: () => 0,
       onConnectionChange: (c) => states.push(c),
+      onEvents: () => {},
       onMessage: () => {},
     });
     conn.connect("s1", 0);
@@ -65,6 +66,36 @@ describe("SessionSocketConnection", () => {
 
     conn.teardown();
     expect(states).toEqual([true, false, true, false]);
+  });
+
+  it("hands over streamed events together, in order, and before any other message", async () => {
+    const log: string[] = [];
+    const conn = new SessionSocketConnection({
+      getLastSeq: () => 0,
+      onConnectionChange: (c) => log.push(c ? "open" : "closed"),
+      onEvents: (_id, events) => log.push(events.map((e) => e.seq).join("+")),
+      onMessage: (_id, msg) => log.push(msg.type),
+    });
+    const send = (msg: unknown) => socket.onmessage?.({ data: JSON.stringify(msg) });
+    const event = (seq: number) => ({ type: "event", event: { seq } });
+    conn.connect("s1", 0);
+    const socket = await socketCount(1);
+    socket.onopen?.();
+    send(event(1));
+    send(event(2));
+    expect(log).toEqual(["open"]);
+    send({ type: "replay_end", queue: [], isRunning: false });
+    expect(log).toEqual(["open", "1+2", "replay_end"]);
+
+    send(event(3));
+    await new Promise((r) => setTimeout(r, EVENT_BATCH_MS + 20));
+    expect(log.slice(3)).toEqual(["3"]);
+
+    // A lost connection still delivers what had arrived; a deliberate switch drops it for replay.
+    send(event(4));
+    socket.onclose?.();
+    expect(log.slice(4)).toEqual(["4", "closed"]);
+    conn.teardown();
   });
 
   it("backs off exponentially up to a limit", () => {

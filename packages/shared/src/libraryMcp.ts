@@ -75,7 +75,7 @@ export const LIBRARY_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Search global library assets",
     readOnly: true,
     description:
-      "Full-text search across the global library (matches Chinese & English titles, descriptions, tags, notes, filenames, and parent folder descriptions) with filters for folder, asset kind, tags, duration, and aspect ratio.",
+      "Full-text search across the global library (matches Chinese & English titles, descriptions, tags, notes, filenames, and parent folder descriptions) with filters for folder, asset kind, tags, duration, and aspect ratio. Returns the key facts per item; use library_get_item for everything about one.",
     inputSchema: {
       type: "object",
       properties: {
@@ -131,7 +131,12 @@ export const LIBRARY_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         offset: {
           type: "integer",
           minimum: 0,
-          description: "Pagination offset (default 0).",
+          description: "Items to skip; pass nextOffset from the previous answer.",
+        },
+        detail: {
+          type: "string",
+          enum: ["compact", "full"],
+          description: "'compact' (default) or 'full' for every field of every item (long).",
         },
       },
       additionalProperties: false,

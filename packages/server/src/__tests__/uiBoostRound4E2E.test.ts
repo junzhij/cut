@@ -226,6 +226,14 @@ describe("Boost Round 4: Global Modals, Rehearsal Chrome, LocaleToggle, ResizeSp
       // 3. ResizeSplitter: keyboard ArrowRight / Shift+ArrowLeft / Enter reset accessibility
       // AND verify arrow keys on ResizeSplitter do NOT scrub the Studio video playhead!
       await page.waitForSelector('[data-testid="player-console-deck"]', { timeout: 15_000 });
+      // The total length appears once the preview has loaded; only the playhead is compared below
+      await page.waitForFunction(
+        () =>
+          /\/00:(?!00)\d\d/.test(
+            document.querySelector('[data-testid="player-console-deck"]')?.textContent ?? "",
+          ),
+        { timeout: 15_000 },
+      );
       const initialChatW = await page.$eval('[data-panel-dock="chat"]', (el) =>
         Math.round(el.getBoundingClientRect().width),
       );

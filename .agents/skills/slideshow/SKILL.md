@@ -1,6 +1,6 @@
 ---
 name: slideshow
-description: Build a HyperFrames slideshow to present live - slides, fragment reveals, branching hotspots and presenter mode with speaker notes in Cut Studio - or turn an existing page into one. Use when the person wants a deck or presentation rather than a rendered video.
+description: Build a Cut slideshow to present live - slides, fragment reveals, branching hotspots and presenter mode with speaker notes in Cut Studio - or turn an existing page into one. Use when the person wants a deck or presentation rather than a rendered video.
 ---
 
 # Cut Studio Slideshow

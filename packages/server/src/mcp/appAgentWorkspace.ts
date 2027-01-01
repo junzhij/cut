@@ -31,7 +31,7 @@ const APP_PRODUCER_MANUAL_MD = `# Cut 总制片智能体（Application Producer 
 ### 2. 全局品牌规范架构与跨工程同步（\`#brand-architect\`）
 - 先调用 \`brand_list_kits\` / \`brand_get_kit\` 了解现有品牌库与官方预设。
 - 使用 \`brand_upsert_kit\` 创建或迭代全局品牌规范（包含 \`background\` / \`surface\` / \`text\` / \`accent\` / \`neutral\` 色板 Token、展示/正文/等宽字体与 GSAP 缓动节奏准则）。
-- 需要应用到既有工程时，调用 \`project_configure(target="brand_kit", action="bind_global" | "pull_from_global")\`。
+- 需要应用到既有工程时，调用 \`project_brand(action="bind_global" | "pull_from_global")\`。
 
 ### 3. 1→N 多画幅套片矩阵编排与并行派发（\`#matrix-suite\`）
 - 围绕同一创意主题、品牌规范与素材包，依次调用 \`project_manage(action="create")\` 一次性配齐：

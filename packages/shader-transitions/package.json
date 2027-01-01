@@ -1,6 +1,7 @@
 {
   "name": "@cut/shader-transitions",
   "version": "0.10.79",
+  "license": "Apache-2.0",
   "description": "WebGL shader transitions for HyperFrames compositions",
   "repository": {
     "type": "git",

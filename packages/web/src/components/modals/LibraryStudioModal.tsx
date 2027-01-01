@@ -21,6 +21,7 @@ import { api } from "../../lib/api";
 import { copyTextSafe } from "../../lib/clipboard";
 import { getDesktopBridge, useIsDesktop } from "../../lib/desktopBridge";
 import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
+import { describeSkippedUploads } from "../../lib/uploadSummary";
 import { useAppAgentActivity, useAppSessionStore } from "../../stores/appSessionStore";
 import { composerDraftKey, useComposerDraftStore } from "../../stores/composerDraftStore";
 import { useLibraryStore } from "../../stores/libraryStore";
@@ -304,7 +305,8 @@ export function LibraryStudioModal({
         l(
           `已上传 ${res.items.length} 个素材到全局库`,
           `Uploaded ${res.items.length} file(s) to Global Library`,
-        ),
+        ) + describeSkippedUploads(res.skipped, locale),
+        res.items.length === 0,
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);
@@ -357,7 +359,7 @@ export function LibraryStudioModal({
         l(
           `已从本地导入 ${res.uploadedCount} 个素材到全局库`,
           `Imported ${res.uploadedCount} file(s) to Global Library`,
-        ),
+        ) + describeSkippedUploads(res.skipped, locale),
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), true);

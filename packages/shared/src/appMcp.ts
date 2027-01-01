@@ -4,12 +4,12 @@ import {
   LIBRARY_TOOL_DEFINITIONS,
   type LibraryToolName,
 } from "./libraryMcp.js";
-import type { StudioMcpToolDefinition } from "./mcp.js";
+import { WAIT_SECONDS_SCHEMA, type StudioMcpToolDefinition } from "./mcp.js";
 
 /**
- * 22 Application-Level MCP tools exposed by `cut_app` (`--scope=app`).
+ * 24 Application-Level MCP tools exposed by `cut_app` (`--scope=app`).
  * Unifies Global Asset Library curation (12 tools), Global Brand Kit library (3 tools),
- * Project lifecycle & creative config management (5 tools), and Session / Task Dispatch (2 tools).
+ * Project lifecycle & creative config management (7 tools), and Session / Task Dispatch (2 tools).
  *
  * Strictly enforces Zero Physical Delete: no tool in `cut_app` ever deletes files or folders on disk.
  */
@@ -29,7 +29,12 @@ export type AppProjectToolName =
   | "project_get"
   | "project_manage"
   | "project_list_resources"
-  | "project_configure";
+  | "project_references"
+  | "project_brand"
+  | "project_script";
+
+/** Still callable for saved skills and older sessions, but no longer listed. */
+export type AppLegacyToolName = "project_configure";
 
 export type AppSessionToolName =
   | "project_list_sessions"
@@ -60,7 +65,9 @@ export const APP_MUTATING_TOOL_NAMES: readonly AppToolName[] = [
   "library_manage_roots",
   "brand_upsert_kit",
   "project_manage",
-  "project_configure",
+  "project_references",
+  "project_brand",
+  "project_script",
   "project_dispatch_task",
 ];
 
@@ -81,16 +88,129 @@ export const EXTENDED_LIBRARY_TOOL_NAMES: readonly (LibraryToolName | AppExtraLi
   "library_manage_roots",
 ];
 
-const APP_TOOL_SET = new Set<string>(APP_TOOL_NAMES);
+export const APP_LEGACY_TOOL_NAMES: readonly AppLegacyToolName[] = ["project_configure"];
+
+const APP_TOOL_SET = new Set<string>([...APP_TOOL_NAMES, ...APP_LEGACY_TOOL_NAMES]);
 const APP_READ_ONLY_SET = new Set<string>(APP_READ_ONLY_TOOL_NAMES);
 
-export function isKnownAppTool(name: string): name is AppToolName {
+export function isKnownAppTool(name: string): name is AppToolName | AppLegacyToolName {
   return APP_TOOL_SET.has(name);
 }
 
 export function isReadOnlyAppTool(name: string): boolean {
   return APP_READ_ONLY_SET.has(name);
 }
+
+const CONFIG_PROJECT_ID = {
+  type: "string",
+  description: "Target project ID (defaults to active session CUT_MCP_PROJECT_ID).",
+};
+
+const REFERENCE_ACTIONS = [
+  "list",
+  "add_from_library",
+  "link_asset",
+  "update",
+  "reorder",
+  "analyze_keyframes",
+  "unlink",
+];
+
+const REFERENCE_PROPERTIES = {
+  libraryItemId: {
+    type: "string",
+    description: "Global Library video item ID for 'add_from_library'.",
+  },
+  assetPaths: {
+    type: "array",
+    items: { type: "string" },
+    maxItems: 20,
+    description: "Project-relative video paths (e.g. ['assets/sample.mp4']) for 'link_asset'.",
+  },
+  referenceId: {
+    type: "string",
+    description: "Reference ID for 'update', 'analyze_keyframes' and 'unlink'.",
+  },
+  orderedReferenceIds: {
+    type: "array",
+    items: { type: "string" },
+    maxItems: 30,
+    description: "Every reference ID in the new order, for 'reorder'.",
+  },
+  label: {
+    type: "string",
+    maxLength: 160,
+    description: "Display label for 'update'.",
+  },
+  roleTag: {
+    type: "string",
+    maxLength: 64,
+    description: "Reference role tag (e.g. '节奏', '转场', '配色', '构图', '人声/音频').",
+  },
+  notes: {
+    type: "string",
+    maxLength: 2000,
+    description: "Director notes on what to borrow from this reference video.",
+  },
+  syncOffsetSec: {
+    type: "number",
+    description: "Playhead sync offset in seconds for 'update'.",
+  },
+};
+
+const BRAND_ACTIONS = [
+  "get",
+  "bind_global",
+  "apply_preset",
+  "detach",
+  "pull_from_global",
+  "push_to_global",
+];
+
+const BRAND_PROPERTIES = {
+  brandKitId: {
+    type: "string",
+    description: "Global Brand Kit ID for 'bind_global', or the kit to update for 'push_to_global'.",
+  },
+  brandPresetId: {
+    type: "string",
+    enum: ["obsidian-studio", "warm-paper", "biennale-yellow", "electric-cobalt"],
+    description: "Official preset for 'apply_preset'.",
+  },
+  newGlobalKitName: {
+    type: "string",
+    maxLength: 120,
+    description: "For 'push_to_global': save as a new Global Brand Kit with this name.",
+  },
+};
+
+const SCRIPT_CONTENT = {
+  type: "string",
+  maxLength: 100000,
+  description: "Markdown script content written to script.md.",
+};
+
+export const APP_LEGACY_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
+  {
+    name: "project_configure",
+    title: "Configure a project (legacy alias)",
+    readOnly: false,
+    description: "Legacy alias. Prefer project_references, project_brand or project_script.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: CONFIG_PROJECT_ID,
+        target: { type: "string", enum: ["references", "brand_kit", "script"] },
+        action: { type: "string", enum: [...REFERENCE_ACTIONS, ...BRAND_ACTIONS, "save_script"] },
+        ...REFERENCE_PROPERTIES,
+        ...BRAND_PROPERTIES,
+        scriptContent: SCRIPT_CONTENT,
+      },
+      required: ["target", "action"],
+      additionalProperties: false,
+    },
+  },
+];
 
 const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
   // ── Domain A+: Global Asset Library Curation & Organization (4 new tools) ──
@@ -445,7 +565,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     },
   },
 
-  // ── Domain C: Project Lifecycle, Creative Config & Resource Management (5 tools) ──
+  // ── Domain C: Project Lifecycle, Creative Config & Resource Management (7 tools) ──
   {
     name: "project_list",
     title: "List and search Cut video projects",
@@ -507,7 +627,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Create, import, update, or unregister a Cut project",
     readOnly: false,
     description:
-      "Manage video project lifecycle without physical deletion: create a new project (with aspectRatio, duration, fps, optional Brand Kit, initial script, and one-shot global library asset/reference imports), import an existing local HyperFrames folder, update project metadata/canvas specs, or unregister an external imported project from Cut's list without touching disk files.",
+      "Manage video project lifecycle without physical deletion: create a new project (with aspectRatio, duration, fps, optional Brand Kit, initial script, and one-shot global library asset/reference imports), import an existing local project folder, update project metadata/canvas specs, or unregister an external imported project from Cut's list without touching disk files.",
     inputSchema: {
       type: "object",
       properties: {
@@ -635,115 +755,78 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
           maxLength: 200,
           description: "Optional substring filter on relative path or filename.",
         },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 200,
+          description: "Maximum files to return (default 50).",
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          description: "Files to skip; pass nextOffset from the previous answer.",
+        },
       },
       additionalProperties: false,
     },
   },
   {
-    name: "project_configure",
-    title: "Configure project reference videos, Brand Kit binding, or script",
+    name: "project_references",
+    title: "Manage a project's reference videos",
     readOnly: false,
     description:
-      "Manage a project's structured creative configuration safely without hand-editing internal JSON caches: attach/reorder/annotate/analyze/unlink multi-reference videos, bind/detach/sync Global Brand Kits, or read/write script.md.",
+      "List, add, annotate, reorder, analyze or unlink the reference videos a project borrows from. Never deletes the video files. Use this instead of editing Cut's reference files by hand.",
     inputSchema: {
       type: "object",
       properties: {
-        projectId: {
-          type: "string",
-          description: "Target project ID (defaults to active session CUT_MCP_PROJECT_ID).",
-        },
-        target: {
-          type: "string",
-          enum: ["references", "brand_kit", "script"],
-          description: "Creative configuration domain to manage.",
-        },
+        projectId: CONFIG_PROJECT_ID,
         action: {
           type: "string",
-          enum: [
-            // references actions
-            "list",
-            "add_from_library",
-            "link_asset",
-            "update",
-            "reorder",
-            "analyze_keyframes",
-            "unlink",
-            // brand_kit actions
-            "get",
-            "bind_global",
-            "apply_preset",
-            "detach",
-            "pull_from_global",
-            "push_to_global",
-            // script actions
-            "save_script",
-          ],
-          description: "Operation within the chosen target domain.",
+          enum: REFERENCE_ACTIONS,
+          description: "What to do.",
         },
-        // References fields
-        libraryItemId: {
-          type: "string",
-          description: "Global Library video item ID for references action='add_from_library'.",
-        },
-        assetPaths: {
-          type: "array",
-          items: { type: "string" },
-          maxItems: 20,
-          description: "Project-relative video paths (e.g. ['assets/sample.mp4']) for references action='link_asset'.",
-        },
-        referenceId: {
-          type: "string",
-          description: "Target reference ID for references action='update' | 'analyze_keyframes' | 'unlink'.",
-        },
-        orderedReferenceIds: {
-          type: "array",
-          items: { type: "string" },
-          maxItems: 30,
-          description: "Complete ordered reference ID list for references action='reorder'.",
-        },
-        label: {
-          type: "string",
-          maxLength: 160,
-          description: "Display label for references action='update'.",
-        },
-        roleTag: {
-          type: "string",
-          maxLength: 64,
-          description: "Reference role tag (e.g. '节奏', '转场', '配色', '构图', '人声/音频').",
-        },
-        notes: {
-          type: "string",
-          maxLength: 2000,
-          description: "Director notes on what to borrow from this reference video.",
-        },
-        syncOffsetSec: {
-          type: "number",
-          description: "Playhead sync offset in seconds for references action='update'.",
-        },
-        // Brand kit fields
-        brandKitId: {
-          type: "string",
-          description: "Global Brand Kit ID for brand_kit action='bind_global' (or target kit for 'push_to_global').",
-        },
-        brandPresetId: {
-          type: "string",
-          enum: ["obsidian-studio", "warm-paper", "biennale-yellow", "electric-cobalt"],
-          description:
-            "Official Brand Preset ID ('obsidian-studio' | 'warm-paper' | 'biennale-yellow' | 'electric-cobalt') for brand_kit action='apply_preset'.",
-        },
-        newGlobalKitName: {
-          type: "string",
-          maxLength: 120,
-          description: "Name when promoting a project's brand tokens into a new Global Brand Kit via 'push_to_global'.",
-        },
-        // Script fields
-        scriptContent: {
-          type: "string",
-          maxLength: 100000,
-          description: "Markdown script content written to script.md for script action='save_script'.",
-        },
+        ...REFERENCE_PROPERTIES,
       },
-      required: ["target", "action"],
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "project_brand",
+    title: "Read or change a project's brand",
+    readOnly: false,
+    description:
+      "Read a project's brand, bind a global Brand Kit or preset, detach it, or sync changes with the global kit. Writes the project's frame.md.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: CONFIG_PROJECT_ID,
+        action: {
+          type: "string",
+          enum: BRAND_ACTIONS,
+          description:
+            "'pull_from_global' updates the project from its kit; 'push_to_global' saves the project's brand to a kit.",
+        },
+        ...BRAND_PROPERTIES,
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "project_script",
+    title: "Read or write a project's script",
+    readOnly: false,
+    description:
+      "Read a project's script.md and transcript summary, or replace script.md. In your own project you can also edit script.md directly.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: CONFIG_PROJECT_ID,
+        action: { type: "string", enum: ["get", "save"], description: "What to do." },
+        scriptContent: SCRIPT_CONTENT,
+      },
+      required: ["action"],
       additionalProperties: false,
     },
   },
@@ -754,7 +837,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "List project Agent sessions and inspect turn history",
     readOnly: true,
     description:
-      "List Coding Agent chat sessions for a project, or pass sessionId with includeTurns=true to inspect turn prompts, assistant summaries, tool calls, file diff summaries, queue status, and pending permissions.",
+      "List Coding Agent chat sessions for a project, or pass sessionId with includeTurns=true to inspect turn prompts, assistant summaries, tool calls, file diff summaries, queue status, and pending permissions. With sessionId, waitSeconds answers as soon as that session finishes or needs the user's permission.",
     inputSchema: {
       type: "object",
       properties: {
@@ -776,6 +859,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
           maximum: 50,
           description: "Maximum recent turns to return (default 10).",
         },
+        waitSeconds: WAIT_SECONDS_SCHEMA,
       },
       additionalProperties: false,
     },
@@ -785,7 +869,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Dispatch or enqueue a background Agent task on a project",
     readOnly: false,
     description:
-      "Create or reuse a Coding Agent session on a target Cut project and asynchronously run or enqueue a creative/editing prompt. Protected by recursion guards (blocks self-session dispatch and nested sub-dispatches). Check progress via project_list_sessions.",
+      "Create or reuse a Coding Agent session on a target Cut project and asynchronously run or enqueue a creative/editing prompt. Protected by recursion guards (blocks self-session dispatch and nested sub-dispatches). Set waitSeconds to get the outcome of a short task here; otherwise follow it with project_list_sessions (sessionId + waitSeconds).",
     inputSchema: {
       type: "object",
       properties: {
@@ -839,6 +923,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
           enum: ["enqueue", "steer"],
           description: "Queue behind active turn ('enqueue', default) or interrupt/steer ('steer').",
         },
+        waitSeconds: WAIT_SECONDS_SCHEMA,
       },
       required: ["projectId", "prompt"],
       additionalProperties: false,

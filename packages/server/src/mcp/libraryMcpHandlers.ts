@@ -5,6 +5,7 @@ import {
   type LibraryAssetKind,
   type LibraryImportMode,
   type LibraryImportTarget,
+  type LibraryItemRecord,
   type LibrarySearchQuery,
   type LibraryToolName,
 } from "@cut/shared";
@@ -41,6 +42,30 @@ function asOptionalNumber(value: unknown): number | undefined {
 
 function asOptionalBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
+}
+
+const COMPACT_DESCRIPTION_CHARS = 160;
+
+/** What an agent needs to choose an item; library_get_item has the rest. */
+function compactLibraryItem(item: LibraryItemRecord): Record<string, unknown> {
+  const description =
+    item.description.length > COMPACT_DESCRIPTION_CHARS
+      ? `${item.description.slice(0, COMPACT_DESCRIPTION_CHARS)}…`
+      : item.description;
+  return {
+    id: item.id,
+    title: item.title,
+    filename: item.filename,
+    kind: item.kind,
+    ...(item.folderPath ? { folderPath: item.folderPath } : {}),
+    ...(description ? { description } : {}),
+    ...(item.tags.length > 0 ? { tags: item.tags } : {}),
+    ...(item.duration !== null ? { duration: item.duration } : {}),
+    ...(item.width !== null && item.height !== null
+      ? { width: item.width, height: item.height }
+      : {}),
+    ...(item.status !== "ready" ? { status: item.status } : {}),
+  };
 }
 
 const LIBRARY_DEFINITION_BY_NAME = new Map(LIBRARY_TOOL_DEFINITIONS.map((d) => [d.name, d]));
@@ -115,10 +140,18 @@ export class LibraryMcpHandlers {
           limit: asOptionalNumber(args.limit) ?? 24,
           offset: asOptionalNumber(args.offset) ?? 0,
         };
-        const resp = this.libraryService.searchItems(query);
+        const { items, availableTags, ...page } = this.libraryService.searchItems(query);
+        const nextOffset = page.offset + items.length;
+        const paging = nextOffset < page.total ? { nextOffset } : {};
+        if (args.detail === "full") {
+          return { ok: true, ...page, ...paging, items, availableTags };
+        }
         return {
           ok: true,
-          ...resp,
+          ...page,
+          ...paging,
+          items: items.map(compactLibraryItem),
+          availableTags: availableTags.slice(0, 20).map(({ tag }) => tag),
         };
       }
 

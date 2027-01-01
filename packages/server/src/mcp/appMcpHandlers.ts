@@ -1,10 +1,12 @@
 import {
+  APP_LEGACY_TOOL_DEFINITIONS,
   APP_TOOL_DEFINITIONS,
   BRAND_KIT_PRESETS,
   checkToolArgs,
   isKnownAppTool,
   isKnownLibraryTool,
   type AgentProviderId,
+  type AppLegacyToolName,
   type AppToolName,
   type AspectRatioPreset,
   type BrandColorToken,
@@ -57,6 +59,7 @@ import {
   type LibraryItemUndoSnapshot,
 } from "./appUndoJournal.js";
 import { LibraryMcpHandlers } from "./libraryMcpHandlers.js";
+import { waitUntil } from "./waitUntil.js";
 
 export interface AppMcpInvokeContext {
   projectId?: string | null;
@@ -119,7 +122,15 @@ function captureReferenceMirrors(project: { id: string; dir: string }) {
   return (active === "cut_home" ? [primary, fallback] : [fallback, primary]).map(captureFileMirror);
 }
 
-const APP_DEFINITION_BY_NAME = new Map(APP_TOOL_DEFINITIONS.map((d) => [d.name, d]));
+const APP_DEFINITION_BY_NAME = new Map(
+  [...APP_TOOL_DEFINITIONS, ...APP_LEGACY_TOOL_DEFINITIONS].map((d) => [d.name, d]),
+);
+
+const CONFIG_TARGET_BY_TOOL: Record<string, string> = {
+  project_references: "references",
+  project_brand: "brand_kit",
+  project_script: "script",
+};
 
 export class AppMcpHandlers {
   private readonly libraryHandlers: LibraryMcpHandlers;
@@ -338,7 +349,7 @@ export class AppMcpHandlers {
   }
 
   private async dispatch(
-    toolName: Exclude<AppToolName, import("@cut/shared").LibraryToolName>,
+    toolName: Exclude<AppToolName | AppLegacyToolName, import("@cut/shared").LibraryToolName>,
     args: Record<string, unknown>,
     ctx: AppMcpInvokeContext,
   ): Promise<unknown> {
@@ -863,7 +874,7 @@ export class AppMcpHandlers {
         const scriptContent = existsSync(scriptMdPath)
           ? readFileSync(scriptMdPath, "utf8")
           : null;
-        const transcript = getProjectTranscript(project.id, project.dir);
+        const transcript = await getProjectTranscript(project.id, project.dir);
         const sessions = sessionController
           ? await sessionController.listProjectSessions(project.id)
           : [];
@@ -1184,6 +1195,9 @@ export class AppMcpHandlers {
           );
         }
 
+        const offset = asOptionalNumber(args.offset) ?? 0;
+        const page = resources.slice(offset, offset + (asOptionalNumber(args.limit) ?? 50));
+        const nextOffset = offset + page.length;
         return {
           ok: true,
           projectId: project.id,
@@ -1191,14 +1205,20 @@ export class AppMcpHandlers {
           storageMode: resp.storageMode,
           counts: resp.counts,
           filteredCount: resources.length,
-          resources,
+          offset,
+          ...(nextOffset < resources.length ? { nextOffset } : {}),
+          // `path` already has the name, folder and extension
+          resources: page.map(({ name: _name, dir: _dir, ext: _ext, streamUrl: _url, ...r }) => r),
         };
       }
 
+      case "project_references":
+      case "project_brand":
+      case "project_script":
       case "project_configure": {
         const jCtx = this.resolveAppJournalContext(ctx);
         const project = this.resolveTargetProject(args.projectId, ctx);
-        const target = asOptionalString(args.target);
+        const target = CONFIG_TARGET_BY_TOOL[toolName] ?? asOptionalString(args.target);
         const action = asOptionalString(args.action);
 
         if (target === "references") {
@@ -1494,7 +1514,7 @@ export class AppMcpHandlers {
           const scriptPath = join(project.dir, "script.md");
           if (action === "get" || action === "list") {
             const scriptContent = existsSync(scriptPath) ? readFileSync(scriptPath, "utf8") : null;
-            const transcript = getProjectTranscript(project.id, project.dir);
+            const transcript = await getProjectTranscript(project.id, project.dir);
             return {
               ok: true,
               target: "script",
@@ -1508,9 +1528,9 @@ export class AppMcpHandlers {
               },
             };
           }
-          if (action === "save_script") {
+          if (action === "save" || action === "save_script") {
             if (typeof args.scriptContent !== "string") {
-              return { ok: false, code: "INVALID_ARGS", error: "scriptContent string is required for save_script" };
+              return { ok: false, code: "INVALID_ARGS", error: "scriptContent string is required to save the script" };
             }
             if (!isProjectDirWritable(project.dir)) {
               return {
@@ -1546,7 +1566,7 @@ export class AppMcpHandlers {
             return {
               ok: true,
               target: "script",
-              action: "save_script",
+              action,
               path: "script.md",
               byteLength: Buffer.byteLength(normalized, "utf8"),
             };
@@ -1554,7 +1574,7 @@ export class AppMcpHandlers {
           return {
             ok: false,
             code: "INVALID_ACTION",
-            error: "Unsupported script action; expected get | save_script",
+            error: "Unsupported script action; expected get | save",
           };
         }
 
@@ -1575,6 +1595,13 @@ export class AppMcpHandlers {
 
         if (sessionId) {
           const includeTurns = asOptionalBoolean(args.includeTurns) ?? true;
+          const settled = await waitUntil(
+            // A session that asks about itself is running, so waiting could only time out
+            () =>
+              sessionId === ctx.callerSessionId || sessionController.isSessionSettled(sessionId),
+            args.waitSeconds,
+            ctx.signal,
+          );
           const detail = await sessionController.getSessionDetail(sessionId, {
             includeTurns,
             turnLimit,
@@ -1589,6 +1616,7 @@ export class AppMcpHandlers {
               ? this.buildWorkspaceUrl(detail.session.projectId)
               : null,
             ...detail,
+            ...(!settled && args.waitSeconds ? { timedOut: true } : {}),
           };
         }
 
@@ -1669,8 +1697,29 @@ export class AppMcpHandlers {
           queuedItem: dispatched.queuedItem,
           session: dispatched.session,
           workspaceUrl: this.buildWorkspaceUrl(projectId),
+          ...(await this.waitForTask(sessionController, dispatched.session.id, args, ctx.signal)),
         };
       }
     }
+  }
+
+  private async waitForTask(
+    sessionController: SessionController,
+    sessionId: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    if (!args.waitSeconds) return {};
+    const settled = await waitUntil(
+      () => sessionController.isSessionSettled(sessionId),
+      args.waitSeconds,
+      signal,
+    );
+    if (!settled) return { timedOut: true };
+    const detail = await sessionController.getSessionDetail(sessionId, { turnLimit: 1 });
+    return {
+      outcome: detail?.turns?.at(-1) ?? null,
+      pendingPermissions: detail?.pendingPermissions ?? [],
+    };
   }
 }

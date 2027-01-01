@@ -40,7 +40,7 @@ function parseFpsString(raw: unknown): number | null {
   return Number.isFinite(n) && n > 0 && n <= 240 ? Math.round(n * 100) / 100 : null;
 }
 
-class AsyncSemaphore {
+export class AsyncSemaphore {
   private active = 0;
   private readonly queue: Array<() => void> = [];
 
@@ -61,7 +61,7 @@ class AsyncSemaphore {
   }
 }
 
-async function spawnAsync(
+export async function spawnAsync(
   cmd: string[],
   timeoutMs = 20_000,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {

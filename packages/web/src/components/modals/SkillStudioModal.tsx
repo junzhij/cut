@@ -25,10 +25,12 @@ import {
   localizeServerError,
   localizeSkillDescription,
   localizeSkillLintMessage,
+  skillDisplayName,
   useI18n,
 } from "../../lib/i18n";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 import {
   computeTextMetrics,
@@ -64,7 +66,7 @@ description: 描述 ${safeName} 在 Cut Studio 中要构建或改造的视频内
 
 1. 修改前先调用 \`studio_look\` 检查当前合成状态并核对现有项目文件。
 2. 遵循 Cut 的 HTML/CSS/GSAP 契约以及 \`frame.md\` 中的品牌规范进行精准修改。
-3. 使用 \`studio_contact_sheet\`、\`studio_diagnose\` 和 \`studio_layout_snapshot\` 在关键时间点校验画面效果、字体与排版。
+3. 使用 \`studio_frames\`、\`studio_diagnose\` 和 \`studio_layout_snapshot\` 在关键时间点校验画面效果、字体与排版。
 
 ## 护栏约束
 
@@ -87,7 +89,7 @@ State the concrete project artifacts this skill creates or updates (for example 
 
 1. Inspect the active composition with \`studio_look\` and check existing project files before making changes.
 2. Apply focused edits following Cut's HTML/CSS/GSAP contract and any brand tokens in \`frame.md\`.
-3. Verify visual output, fonts, and layout at key timestamps using \`studio_contact_sheet\`, \`studio_diagnose\`, and \`studio_layout_snapshot\`.
+3. Verify visual output, fonts, and layout at key timestamps using \`studio_frames\`, \`studio_diagnose\`, and \`studio_layout_snapshot\`.
 
 ## Guardrails
 
@@ -99,7 +101,12 @@ State the concrete project artifacts this skill creates or updates (for example 
 export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
   const { locale, isZh, l } = useI18n();
   const { skills, loadSkills } = useProjectStore();
-  const { sessions, activeSessionId, updateActiveSessionConfig } = useSessionStore();
+  const { sessions, activeSessionId, updateActiveSessionConfig } = usePicked(
+    useSessionStore,
+    "sessions",
+    "activeSessionId",
+    "updateActiveSessionConfig",
+  );
   const { requestComposerDraftInsert, setLeftSidebarCollapsed } = useUiStore();
 
   const [search, setSearch] = useState("");
@@ -298,6 +305,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
       const locDesc = localizeSkillDescription(s.name, s.description, locale).toLowerCase();
       return (
         s.name.toLowerCase().includes(q) ||
+        skillDisplayName(s.name).includes(q) ||
         s.description.toLowerCase().includes(q) ||
         locDesc.includes(q)
       );
@@ -728,7 +736,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
               className="cut-btn-secondary h-7 px-2.5 text-[11px] cut-mono inline-flex items-center gap-1 whitespace-nowrap"
             >
               <FileCode size={12} style={{ color: "var(--cut-accent-purple)" }} />
-              {isCreatingNew ? l("返回编辑", "Editor") : `/${selectedName}`}
+              {isCreatingNew ? l("返回编辑", "Editor") : `/${skillDisplayName(selectedName ?? "")}`}
             </button>
           )}
         </div>
@@ -822,7 +830,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                           className="text-[11.5px] cut-mono font-medium truncate"
                           style={{ color: active ? "var(--cut-heading)" : "var(--cut-text)" }}
                         >
-                          /{sk.name}
+                          /{skillDisplayName(sk.name)}
                         </span>
                         <div className="flex items-center gap-1 shrink-0">
                           {sk.isSystem ? (
@@ -944,7 +952,7 @@ export function SkillStudioModal({ open, onClose }: SkillStudioModalProps) {
                       className="text-[12.5px] font-semibold cut-mono truncate"
                       style={{ color: "var(--cut-heading)" }}
                     >
-                      /{selectedName ?? "—"}
+                      /{selectedName ? skillDisplayName(selectedName) : "—"}
                     </span>
                     {detail?.isSystem && (
                       <span

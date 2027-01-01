@@ -25,6 +25,7 @@ import {
   selectAspectSafePreviewResolution,
 } from "./mediaAnalysisTools.js";
 import { readCompositionMeta } from "./perceptionTools.js";
+import { waitUntil } from "./waitUntil.js";
 
 export type TimelineMarkerKind = "chapter" | "cue" | "todo";
 
@@ -184,6 +185,62 @@ export class WorkflowToolsService {
     this.projectsRepo = deps.projectsRepo;
     this.studioHandle = deps.studioHandle;
     this.mcpRouter = deps.mcpRouter;
+  }
+
+  private describeRender(
+    projectId: string,
+    projectDir: string,
+    state: RenderJobState,
+  ): Record<string, unknown> {
+    const relativeOutputPath = relative(resolve(projectDir), state.outputPath).split("\\").join("/");
+    return {
+      status: state.status,
+      progress: state.progress,
+      stage: state.stage ?? null,
+      outputPath: state.outputPath,
+      relativeOutputPath,
+      ...(state.status === "complete" && existsSync(state.outputPath)
+        ? {
+            sizeBytes: statSync(state.outputPath).size,
+            streamUrl: buildMediaStreamUrl(projectId, relativeOutputPath),
+          }
+        : {}),
+      ...(state.error ? { error: state.error } : {}),
+    };
+  }
+
+  /** A file from an earlier run: only the record written after the render says that it finished. */
+  private describeRenderFile(
+    projectId: string,
+    projectDir: string,
+    outputPath: string,
+  ): Record<string, unknown> {
+    const relativeOutputPath = relative(resolve(projectDir), outputPath).split("\\").join("/");
+    let record: { status?: unknown; error?: unknown } = {};
+    try {
+      record = JSON.parse(
+        readFileSync(`${outputPath.slice(0, -extname(outputPath).length)}.meta.json`, "utf8"),
+      ) as typeof record;
+    } catch {
+      // No record
+    }
+    const file = { outputPath, relativeOutputPath, sizeBytes: statSync(outputPath).size };
+    if (record.status === "complete") {
+      return {
+        status: "complete",
+        progress: 100,
+        ...file,
+        streamUrl: buildMediaStreamUrl(projectId, relativeOutputPath),
+      };
+    }
+    if (record.status === "failed") {
+      return { status: "failed", ...file, ...(record.error ? { error: record.error } : {}) };
+    }
+    return {
+      status: "unknown",
+      ...file,
+      note: "Nothing recorded that this render finished, so the file may be incomplete. Export again before using it.",
+    };
   }
 
   async studioTimelineMarkers(
@@ -455,49 +512,37 @@ export class WorkflowToolsService {
     if (action === "status") {
       const jobId = typeof args.jobId === "string" && args.jobId.trim() ? args.jobId.trim() : null;
       if (jobId) {
+        const candidates = Object.values(FORMAT_EXT).map((ext) =>
+          join(project.dir, "renders", `${jobId}${ext}`),
+        );
         const tracked = this.exportJobs.get(jobId);
-        if (tracked && tracked.projectId === projectId) {
-          const relOut = relative(resolve(project.dir), tracked.state.outputPath)
-            .split("\\")
-            .join("/");
-          const exists = existsSync(tracked.state.outputPath);
+        const state =
+          tracked?.projectId === projectId
+            ? tracked.state
+            : candidates.map((path) => this.studioHandle.getActiveRender(path)).find(Boolean);
+        if (state) {
+          const finished = await waitUntil(
+            () => state.status !== "rendering",
+            args.waitSeconds,
+            signal,
+          );
           return {
             ok: true,
             action: "status",
             jobId,
-            status: tracked.state.status,
-            progress: tracked.state.progress,
-            stage: tracked.state.stage ?? null,
-            outputPath: tracked.state.outputPath,
-            relativeOutputPath: relOut,
-            ...(exists && tracked.state.status === "complete"
-              ? {
-                  sizeBytes: statSync(tracked.state.outputPath).size,
-                  streamUrl: buildMediaStreamUrl(projectId, relOut),
-                }
-              : {}),
-            ...(tracked.state.error ? { error: tracked.state.error } : {}),
+            ...this.describeRender(projectId, project.dir, state),
+            ...(!finished && args.waitSeconds ? { timedOut: true } : {}),
           };
         }
 
-        // Check completed render artifact on disk under renders/
-        const rendersDir = join(project.dir, "renders");
-        for (const ext of Object.values(FORMAT_EXT)) {
-          const candidate = join(rendersDir, `${jobId}${ext}`);
-          if (existsSync(candidate)) {
-            const relOut = `renders/${jobId}${ext}`;
-            return {
-              ok: true,
-              action: "status",
-              jobId,
-              status: "complete",
-              progress: 100,
-              outputPath: candidate,
-              relativeOutputPath: relOut,
-              sizeBytes: statSync(candidate).size,
-              streamUrl: buildMediaStreamUrl(projectId, relOut),
-            };
-          }
+        const file = candidates.find((path) => existsSync(path));
+        if (file) {
+          return {
+            ok: true,
+            action: "status",
+            jobId,
+            ...this.describeRenderFile(projectId, project.dir, file),
+          };
         }
         return { ok: false, kind: "not-found", error: `Export job not found: ${jobId}` };
       }
@@ -505,28 +550,9 @@ export class WorkflowToolsService {
       // Summary of active + disk renders for this project
       const active = Array.from(this.exportJobs.values())
         .filter((j) => j.projectId === projectId)
-        .map((j) => {
-          const relOut = relative(resolve(project.dir), j.state.outputPath).split("\\").join("/");
-          return {
-            jobId: j.jobId,
-            status: j.state.status,
-            progress: j.state.progress,
-            stage: j.state.stage ?? null,
-            outputPath: j.state.outputPath,
-            relativeOutputPath: relOut,
-            ...(j.state.status === "complete" && existsSync(j.state.outputPath)
-              ? { streamUrl: buildMediaStreamUrl(projectId, relOut) }
-              : {}),
-          };
-        });
+        .map((j) => ({ jobId: j.jobId, ...this.describeRender(projectId, project.dir, j.state) }));
 
-      const diskRenders: Array<{
-        jobId: string;
-        outputPath: string;
-        relativeOutputPath: string;
-        sizeBytes: number;
-        streamUrl: string;
-      }> = [];
+      const files: Array<Record<string, unknown>> = [];
       const rendersDir = join(project.dir, "renders");
       if (existsSync(rendersDir)) {
         try {
@@ -536,14 +562,12 @@ export class WorkflowToolsService {
             const abs = join(rendersDir, name);
             const stem = basename(name, ext);
             if (active.some((a) => a.jobId === stem)) continue;
-            const relOut = `renders/${name}`;
-            diskRenders.push({
-              jobId: stem,
-              outputPath: abs,
-              relativeOutputPath: relOut,
-              sizeBytes: statSync(abs).size,
-              streamUrl: buildMediaStreamUrl(projectId, relOut),
-            });
+            const running = this.studioHandle.getActiveRender(abs);
+            if (running) {
+              active.push({ jobId: stem, ...this.describeRender(projectId, project.dir, running) });
+            } else if (files.length < 20) {
+              files.push({ jobId: stem, ...this.describeRenderFile(projectId, project.dir, abs) });
+            }
           }
         } catch {
           // ignore
@@ -554,7 +578,8 @@ export class WorkflowToolsService {
         ok: true,
         action: "status",
         jobs: active,
-        completedFiles: diskRenders.slice(0, 20),
+        completedFiles: files.filter((file) => file.status === "complete"),
+        unfinishedFiles: files.filter((file) => file.status !== "complete"),
       };
     }
 
@@ -682,7 +707,6 @@ export class WorkflowToolsService {
     const ext = FORMAT_EXT[format] ?? ".mp4";
     const jobId = `${project.id}_${formatRenderOutputTimestamp(new Date())}-${randomBytes(3).toString("hex")}`;
     const outputPath = join(rendersDir, `${jobId}${ext}`);
-    const relOutputPath = relative(resolve(project.dir), outputPath).split("\\").join("/");
 
     const state = this.studioHandle.adapter.startRender({
       project: { id: project.id, dir: project.dir, title: project.name },
@@ -711,19 +735,16 @@ export class WorkflowToolsService {
       state.status === "failed" ? "error" : "applied",
     );
 
+    const finished = await waitUntil(() => state.status !== "rendering", args.waitSeconds, signal);
     return {
       ok: state.status !== "failed",
       action: "start",
       jobId,
-      status: state.status,
-      progress: state.progress,
       format,
       quality,
       fps: Math.round(fpsToNumber(fps)),
-      outputPath,
-      relativeOutputPath: relOutputPath,
-      streamUrl: buildMediaStreamUrl(projectId, relOutputPath),
-      ...(state.error ? { error: state.error } : {}),
+      ...this.describeRender(projectId, project.dir, state),
+      ...(!finished && args.waitSeconds ? { timedOut: true } : {}),
     };
   }
 }

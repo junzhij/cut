@@ -671,8 +671,8 @@ export class SandboxAdapter implements CodingAgentAdapter {
     const isZhProjectPromptEarly = /[\u4e00-\u9fff]/.test(rawUserText);
     ctx.emit("thinking_delta", {
       text: isZhProjectPromptEarly
-        ? "正在检查 HyperFrames 合成结构、播放头上下文与待应用的画布编辑…"
-        : "Inspecting HyperFrames composition, playhead context, and any pending canvas edits...",
+        ? "正在检查合成结构、播放头上下文与待应用的画布编辑…"
+        : "Inspecting composition, playhead context, and any pending canvas edits...",
     });
     await abortableDelay(15, ctx.abortSignal);
 
@@ -770,8 +770,8 @@ export class SandboxAdapter implements CodingAgentAdapter {
       const subtitle =
         edits.length > 0
           ? edits.map((e) => e.note).filter(Boolean).join(" · ") ||
-            "Crafted with HyperFrames & GSAP timeline precision"
-          : "Crafted with HyperFrames & GSAP timeline precision";
+            "Crafted with Cut & GSAP timeline precision"
+          : "Crafted with Cut & GSAP timeline precision";
 
       const newHtml = buildHyperFramesComposition({
         title,
@@ -795,7 +795,7 @@ export class SandboxAdapter implements CodingAgentAdapter {
         ok: true,
         result: { path: "index.html", bytes: Buffer.byteLength(newHtml, "utf8") },
       });
-      actionsTaken.push(`Generated HyperFrames GSAP composition in index.html (${dims.width}x${dims.height})`);
+      actionsTaken.push(`Generated GSAP composition in index.html (${dims.width}x${dims.height})`);
     }
 
     // Re-look after potential scaffold
@@ -1458,10 +1458,10 @@ export class SandboxAdapter implements CodingAgentAdapter {
         if (projObj && typeof projObj.id === "string") {
           const pid = projObj.id;
           const directorBrief = isZh
-            ? `请为「${projectName}」（画幅 ${ratio}）制作完整的 HyperFrames GSAP 动态合成：${
+            ? `请为「${projectName}」（画幅 ${ratio}）制作完整的 GSAP 动态合成：${
                 activeBrandKitId ? "严格遵循已挂载的 frame.md 品牌色板与字体规范，" : ""
               }设计高对比度标题入场、节奏分段推进与品牌收尾定格。用户原始要求：${rawUserText}`
-            : `Build a complete ${ratio} HyperFrames GSAP composition for "${projectName}". ${
+            : `Build a complete ${ratio} GSAP composition for "${projectName}". ${
                 activeBrandKitId ? "Follow the bound frame.md Brand Kit tokens. " : ""
               }Original brief: ${rawUserText}`;
 

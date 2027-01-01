@@ -70,6 +70,7 @@ import { useBrandKitStore } from "../../stores/brandKitStore";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 import { AppProducerPane } from "../chat/AppProducerPane";
 import { LocaleToggle } from "../common/LocaleToggle";
@@ -264,7 +265,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     updateProject,
     deleteProject,
   } = useProjectStore();
-  const { agents, loadAgentsStatus } = useSessionStore();
+  const { agents, loadAgentsStatus } = usePicked(useSessionStore, "agents", "loadAgentsStatus");
   const {
     theme,
     toggleTheme,
@@ -683,7 +684,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
         return;
       }
 
-      setCreateStatus(l("正在初始化 HyperFrames 项目…", "Scaffolding HyperFrames project…"));
+      setCreateStatus(l("正在初始化项目…", "Creating project…"));
       const { project, initialPrompt } = await createProject({
         name: derivedName,
         mode,
@@ -1027,7 +1028,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                   className="text-[10px] cut-mono uppercase tracking-[0.08em] font-medium"
                   style={{ color: "var(--cut-accent-green)" }}
                 >
-                  HYPERFRAMES STUDIO
+                  CUT STUDIO
                 </span>
                 <span
                   className="text-[10px] cut-mono"
@@ -2295,8 +2296,8 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                     style={{ color: "var(--cut-text-secondary)" }}
                   >
                     {l(
-                      "在上方描述视频创意、套用快速模板、上传参考视频，或导入本地 HyperFrames 项目目录。",
-                      "Describe a video above, pick a template, upload a reference clip, or import a HyperFrames directory.",
+                      "在上方描述视频创意、套用快速模板、上传参考视频，或导入本地视频工程目录。",
+                      "Describe a video above, pick a template, upload a reference clip, or import a project folder.",
                     )}
                   </p>
                 </div>

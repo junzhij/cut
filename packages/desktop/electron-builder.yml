@@ -12,6 +12,10 @@ files:
   - package.json
 
 extraResources:
+  - from: ../../LICENSE
+    to: LICENSE
+  - from: ../../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
   - from: .engine-bundle/engine/package.json
     to: engine/package.json
   - from: .engine-bundle/engine/packages

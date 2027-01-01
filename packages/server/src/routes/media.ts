@@ -132,11 +132,11 @@ export function createMediaRoutes(deps: MediaRoutesDeps): Hono {
 
   // ── Media Assets & Upload ─────────────────────────────────────────────────
 
-  app.get("/api/cut/projects/:id/media-assets", (c) => {
+  app.get("/api/cut/projects/:id/media-assets", async (c) => {
     const project = deps.projectService.getProject(c.req.param("id"));
     if (!project) return c.json({ error: "Project not found" }, 404);
     try {
-      const assets = listProjectMediaAssets(project.id, project.dir);
+      const assets = await listProjectMediaAssets(project.id, project.dir);
       return c.json({ assets });
     } catch (err) {
       return handleMediaError(c, err);
@@ -171,7 +171,7 @@ export function createMediaRoutes(deps: MediaRoutesDeps): Hono {
           : [".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"].includes(ext)
             ? "audio"
             : "image";
-      const probed = kind === "video" || kind === "audio" ? probeMediaFile(destPath) : {};
+      const probed = kind === "video" || kind === "audio" ? await probeMediaFile(destPath) : {};
 
       deps.onProjectFileMutated?.(project.id, project.dir, relPath);
       return c.json(
@@ -279,11 +279,11 @@ export function createMediaRoutes(deps: MediaRoutesDeps): Hono {
 
   // ── Transcript (Script Panel) ─────────────────────────────────────────────
 
-  app.get("/api/cut/projects/:id/transcript", (c) => {
+  app.get("/api/cut/projects/:id/transcript", async (c) => {
     const project = deps.projectService.getProject(c.req.param("id"));
     if (!project) return c.json({ error: "Project not found" }, 404);
     try {
-      return c.json(getProjectTranscript(project.id, project.dir));
+      return c.json(await getProjectTranscript(project.id, project.dir));
     } catch (err) {
       return handleMediaError(c, err);
     }
@@ -318,7 +318,7 @@ export function createMediaRoutes(deps: MediaRoutesDeps): Hono {
       return c.json({ error: "Valid format (json, srt, vtt, text) and content are required" }, 400);
     }
     try {
-      const result = importTranscript(project.id, project.dir, body);
+      const result = await importTranscript(project.id, project.dir, body);
       deps.onProjectFileMutated?.(project.id, project.dir, "transcript.json");
       return c.json(result);
     } catch (err) {
@@ -334,7 +334,7 @@ export function createMediaRoutes(deps: MediaRoutesDeps): Hono {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
     try {
-      const result = patchTranscriptState(project.id, project.dir, body);
+      const result = await patchTranscriptState(project.id, project.dir, body);
       deps.onProjectFileMutated?.(project.id, project.dir, "transcript.json");
       return c.json(result);
     } catch (err) {
@@ -342,13 +342,13 @@ export function createMediaRoutes(deps: MediaRoutesDeps): Hono {
     }
   });
 
-  app.get("/api/cut/projects/:id/transcript/export", (c) => {
+  app.get("/api/cut/projects/:id/transcript/export", async (c) => {
     const project = deps.projectService.getProject(c.req.param("id"));
     if (!project) return c.json({ error: "Project not found" }, 404);
     const format = c.req.query("format") === "vtt" ? "vtt" : "srt";
     const excludeCut = c.req.query("excludeCut") !== "false";
     try {
-      const output = exportTranscriptCaptions(project.id, project.dir, format, excludeCut);
+      const output = await exportTranscriptCaptions(project.id, project.dir, format, excludeCut);
       const mime = format === "vtt" ? "text/vtt; charset=utf-8" : "application/x-subrip; charset=utf-8";
       return new Response(output, {
         status: 200,

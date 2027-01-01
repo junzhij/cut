@@ -39,7 +39,7 @@ AI 执行短视频技能时最致命的失效模式是**「参考样本锚定陷
 ### Stage 3：三轨正交深度生产与工程验收（Deep 3-Track Production & Verification）
 
 1. **三轨只读深度落地与需求驱动原子检索**：仅依据已冻结的 `CreativeBrief` §1–7 与三轨只读白名单（见 3.2 节）并行展开完整生产——Track A 交付完整脚本、`transcript.json` 与 `markers.json`；Track B [主] 结合 `references/animation-direction-and-packaging.md` 与 `references/animation-gsap-recipes.md` 按需原子检索 `R1–R8` 及离线组件库编写 HTML/CSS/GSAP；Track C 结合 `references/bgm-audio-spec.md` 完成本地 BGM/Foley 编排与混音。**严禁从同一参考案例整包复制「脚本 + 动效 + BGM」三件套**，任何借用积木须按锁定的缓动、色板与 BPM 重新参数化。
-2. **跨轨冲突消解与 Cut Studio 验收**：上线前复核四项硬对齐——① 脚本节拍与 BGM 小节/乐句对齐（结合 `studio_audio_markers`）；② 素材现实与动画承重对齐；③ 目标画幅安全区与中文阅读停留时长对齐；④ 染发视频的 `hair_color_fidelity_critical` 与调色保真对齐；并通过 `studio_diagnose`、`studio_layout_snapshot`、`studio_contact_sheet` 完成视觉与确定性验收。
+2. **跨轨冲突消解与 Cut Studio 验收**：上线前复核四项硬对齐——① 脚本节拍与 BGM 小节/乐句对齐（结合 `studio_audio_markers`）；② 素材现实与动画承重对齐；③ 目标画幅安全区与中文阅读停留时长对齐；④ 染发视频的 `hair_color_fidelity_critical` 与调色保真对齐；并通过 `studio_diagnose`、`studio_layout_snapshot`、`studio_frames` 完成视觉与确定性验收。
 
 ---
 

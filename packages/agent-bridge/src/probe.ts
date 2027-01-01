@@ -149,6 +149,13 @@ export async function probeAntigravityStatus(
     } else if (appCreds && fileNonEmpty(appCreds)) {
       authenticated = true;
       authDetail = "Authenticated via GOOGLE_APPLICATION_CREDENTIALS";
+    } else {
+      // On macOS the sign-in is in the Keychain and leaves no file, so ask agy itself
+      const statusRes = await execQuick([binaryPath, "login", "--status"], 6000);
+      if (statusRes?.exitCode === 0) {
+        authenticated = true;
+        authDetail = "Authenticated via agy login";
+      }
     }
   }
 
@@ -240,7 +247,7 @@ export async function probeClaudeStatus(
   return {
     id: "claude",
     name: "Claude Code",
-    tagline: "Anthropic agentic coding & HyperFrames CLI with native MCP support",
+    tagline: "Anthropic agentic coding with native MCP support",
     installed,
     binaryPath,
     version,
@@ -388,7 +395,7 @@ export function getSandboxStatus(): AgentStatusInfo {
   return {
     id: "sandbox",
     name: "Cut Sandbox (Built-in)",
-    tagline: "Deterministic built-in HyperFrames agent with real MCP & HTML/GSAP editing",
+    tagline: "Deterministic built-in agent with real MCP & HTML/GSAP editing",
     installed: true,
     version: "0.1.0",
     authenticated: true,

@@ -179,6 +179,101 @@ describe("MCP guardrails", () => {
     expect(await studio("studio_set_text", { handle, text: "Yes" })).toMatchObject({ ok: true });
   });
 
+  test("waiting for a dispatched task returns how it ended", async () => {
+    const { app } = toolsFor(await createSession("auto"));
+    const done = await app("project_dispatch_task", {
+      projectId: other.id,
+      prompt: "Change color to #3b82f6",
+      agentId: "sandbox",
+      waitSeconds: 30,
+    });
+    expect(done).toMatchObject({ ok: true, outcome: { status: "completed" }, pendingPermissions: [] });
+    expect(done.timedOut).toBeUndefined();
+  }, 40_000);
+
+  test("a render file without a finish record is not reported as complete", async () => {
+    const { studio } = toolsFor();
+    mkdirSync(join(home.dir, "renders"), { recursive: true });
+    writeFileSync(join(home.dir, "renders/cut-off.mp4"), "partial");
+    writeFileSync(join(home.dir, "renders/done.mp4"), "whole");
+    writeFileSync(join(home.dir, "renders/done.meta.json"), JSON.stringify({ status: "complete" }));
+
+    const all = await studio("studio_export", { action: "status" });
+    expect(all.completedFiles.map((f: Result) => f.jobId)).toEqual(["done"]);
+    expect(all.unfinishedFiles.map((f: Result) => f.jobId)).toEqual(["cut-off"]);
+    const one = await studio("studio_export", { action: "status", jobId: "cut-off" });
+    expect(one.status).toBe("unknown");
+    expect(one.streamUrl).toBeUndefined();
+  });
+
+  test("rotating keeps the element's transform and refuses one that GSAP rotates", async () => {
+    const { studio } = toolsFor();
+    const index = join(home.dir, "index.html");
+    const original = readFileSync(index, "utf8");
+    writeFileSync(
+      index,
+      original
+        .replace(
+          /<h1\b/,
+          `<div id="plain" class="clip" style="transform: scale(1.2)" data-start="0" data-duration="10">plain</div><div id="spun" class="clip" data-start="0" data-duration="10">spun</div>$&`,
+        )
+        .replace("const tl = gsap.timeline({ paused: true });", '$&\n      tl.to("#spun", { rotation: 90, duration: 1 }, 0);'),
+    );
+    const { elements } = await studio("studio_look");
+    const handleOf = (id: string) => elements.find((el: Result) => el.label.includes(id)).handle;
+
+    expect(await studio("studio_transform", { handle: handleOf("plain"), rotate: 12 })).toMatchObject({ ok: true });
+    const html = readFileSync(index, "utf8");
+    expect(html).toContain("scale(1.2)");
+    expect(html).toContain("rotate: 12deg");
+
+    expect(
+      await studio("studio_transform", { handle: handleOf("spun"), x: 10, y: 20, rotate: 12 }),
+    ).toMatchObject({ ok: false, kind: "blocked" });
+    expect(readFileSync(index, "utf8")).toBe(html);
+    writeFileSync(index, original);
+  });
+
+  test("library and resource lists are short and say where the next page starts", async () => {
+    const { app } = toolsFor();
+    const form = new FormData();
+    for (const n of [1, 2, 3]) form.append("files", new File([`<svg id="p${n}"/>`], `page-${n}.svg`));
+    form.append("tags", JSON.stringify(["paging"]));
+    await fetch(`${origin}/api/cut/library/items/upload`, {
+      method: "POST",
+      headers: { Authorization: headers.Authorization },
+      body: form,
+    });
+    const first = await app("library_search", { tags: ["paging"], limit: 2 });
+    expect(first.items).toHaveLength(2);
+    expect(first.nextOffset).toBe(2);
+    expect(first.items[0].sha256).toBeUndefined();
+    const rest = await app("library_search", { tags: ["paging"], limit: 2, offset: first.nextOffset, detail: "full" });
+    expect(rest.items).toHaveLength(1);
+    expect(rest.nextOffset).toBeUndefined();
+    expect(Object.keys(rest.items[0]).length).toBeGreaterThan(Object.keys(first.items[0]).length);
+
+    const page = await app("project_list_resources", { projectId: home.id, limit: 1 });
+    expect(page.resources).toHaveLength(1);
+    const next = await app("project_list_resources", { projectId: home.id, limit: 1, offset: page.nextOffset });
+    expect(next.resources[0].path).not.toBe(page.resources[0].path);
+  });
+
+  test("the project tools that replaced project_configure do the same work", async () => {
+    const { app } = toolsFor(await createSession("auto"));
+    expect(
+      await app("project_script", { projectId: other.id, action: "save", scriptContent: "新脚本" }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(join(other.dir, "script.md"), "utf8")).toBe("新脚本\n");
+    for (const [name, action] of [["project_script", "get"], ["project_brand", "get"], ["project_references", "list"]]) {
+      expect(await app(name!, { projectId: other.id, action })).toMatchObject({ ok: true });
+    }
+    expect(
+      await app("project_configure", { projectId: other.id, target: "script", action: "get" }),
+    ).toMatchObject({ ok: true });
+    rmSync(join(other.dir, "script.md"));
+  });
+
   test("undoing a project turn also restores the library and other projects", async () => {
     const { sessionsRepo, globalLibraryService } = cut.context;
     const sessionId = await createSession("auto");

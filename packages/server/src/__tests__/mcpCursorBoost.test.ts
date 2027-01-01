@@ -232,10 +232,10 @@ describe("MCP Cursor 4-Round /boost — Slices 1–4 Deep Verification", () => {
     return (await res.json()) as { origin: string; result: Record<string, unknown> };
   }
 
-  it("Slice 1: enforces 17 default tools, blocks legacy resurrection, auto-approves cut_studio in Antigravity, fixes ShadowGit/signature ignores, and guards rehearsalStore.resetAll", async () => {
+  it("Slice 1: enforces 16 default tools, blocks legacy resurrection, auto-approves cut_studio in Antigravity, fixes ShadowGit/signature ignores, and guards rehearsalStore.resetAll", async () => {
     // 1. Tool catalog & classification invariants
-    expect(STUDIO_TOOL_NAMES).toHaveLength(17);
-    expect(STUDIO_LEGACY_HIDDEN_TOOL_NAMES).toHaveLength(5);
+    expect(STUDIO_TOOL_NAMES).toHaveLength(16);
+    expect(STUDIO_LEGACY_HIDDEN_TOOL_NAMES).toHaveLength(6);
     for (const hidden of STUDIO_LEGACY_HIDDEN_TOOL_NAMES) {
       expect(STUDIO_TOOL_NAMES as readonly string[]).not.toContain(hidden);
       expect(isLegacyHiddenStudioTool(hidden)).toBe(true);
@@ -317,7 +317,7 @@ describe("MCP Cursor 4-Round /boost — Slices 1–4 Deep Verification", () => {
     expect(readFileSync(join(proj.dir, ".hyperframes", "studio-manual-edits.json"), "utf8")).toContain('"a":1');
     expect(readFileSync(join(proj.dir, "markers.json"), "utf8")).toContain("Act 1");
 
-    // 4. McpRouter.listTools() returns exact 17 tools even when browser registers legacy hidden tools
+    // 4. McpRouter.listTools() returns exact 16 tools even when browser registers legacy hidden tools
     const ticket = ((await (
       await fetch(`${srv.origin}/api/auth/ws-ticket`, {
         method: "POST",
@@ -340,7 +340,7 @@ describe("MCP Cursor 4-Round /boost — Slices 1–4 Deep Verification", () => {
     });
     const listedJson = (await listedRes.json()) as { tools: Array<{ name: string }> };
     const listedNames = listedJson.tools.map((t) => t.name);
-    expect(listedNames).toHaveLength(17);
+    expect(listedNames).toHaveLength(16);
     for (const hidden of STUDIO_LEGACY_HIDDEN_TOOL_NAMES) {
       expect(listedNames).not.toContain(hidden);
     }
@@ -1073,7 +1073,7 @@ describe("MCP Cursor 4-Round /boost — Slices 1–4 Deep Verification", () => {
       playheadTime: 1.5,
       pendingEdits: [],
     });
-    expect(built).toContain("studio_contact_sheet");
+    expect(built).toContain("studio_frames");
     expect(built).toContain("studio_diagnose");
     expect(built).toContain("studio_layout_snapshot");
     expect(built).toContain("studio_render_preview");

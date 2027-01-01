@@ -500,7 +500,7 @@ function firstColourProblem(read: readonly (ChunkColour | undefined)[]): Error |
     if (first && "colour" in first && chunk.colour !== first.colour) {
       return new Error(
         `[assemble] chunk ${index} is colour-tagged ${chunk.colour} but chunk 0 is ${first.colour}; ` +
-          "its worker runs another HyperFrames version. Render every chunk with the plan's version.",
+          "its worker runs another Cut version. Render every chunk with the plan's version.",
       );
     }
   }

@@ -378,7 +378,7 @@ describe("Boost Round 2: LoginScreen, HomeWorkspace & ImportDirectoryModal Aesth
       const staleAlertAfterClick = await page.$('[role="dialog"] [role="alert"]');
       expect(staleAlertAfterClick).toBeNull();
 
-      // Navigating INTO hyper-reel-demo preserves the HyperFrames readiness indicator in footer
+      // Navigating INTO hyper-reel-demo preserves the project readiness indicator in footer
       await page.evaluate(() => {
         const row = Array.from(document.querySelectorAll('[role="dialog"] .cut-dir-row')).find((el) =>
           (el.textContent ?? "").includes("hyper-reel-demo"),
@@ -390,7 +390,7 @@ describe("Boost Round 2: LoginScreen, HomeWorkspace & ImportDirectoryModal Aesth
         '[data-testid="import-selected-readiness"]',
         (el) => el.textContent?.trim(),
       );
-      expect(insideBadge).toBe("HyperFrames");
+      expect(insideBadge).toBe("视频工程");
       await clickButtonByText(page, "上级", { rootSelector: '[role="dialog"]' });
       await waitForText(page, "plain-notes");
 
@@ -636,7 +636,7 @@ describe("Boost Round 2: LoginScreen, HomeWorkspace & ImportDirectoryModal Aesth
         );
         return {
           overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-          hfOnlyHasVisibleBadge: Boolean(hfRow && (hfRow.textContent ?? "").includes("hf.json")),
+          hfOnlyHasVisibleBadge: Boolean(hfRow && (hfRow.textContent ?? "").includes("视频工程")),
         };
       });
       expect(mobileModalAudit.overflow).toBe(false);

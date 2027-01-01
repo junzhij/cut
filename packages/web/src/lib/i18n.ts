@@ -258,11 +258,14 @@ export function L(locale: CutLocale, zh: string, en: string): string {
 }
 
 /** Reactive hook returning `{ locale, isZh, l }`. */
+const pickZh = (zh: string, _en: string) => zh;
+const pickEn = (_zh: string, en: string) => en;
+
 export function useI18n() {
   const locale = useUiStore((s) => s.locale);
   const isZh = locale === "zh-CN";
-  const l = (zh: string, en: string) => (isZh ? zh : en);
-  return { locale, isZh, l };
+  // Same function every render, so memoized components that receive or depend on it stay memoized.
+  return { locale, isZh, l: isZh ? pickZh : pickEn };
 }
 
 export function formatRelativeTime(ts: number, locale: CutLocale): string {
@@ -580,7 +583,7 @@ export function localizeWorkflowTool(
     },
     lint: {
       label: "合成体检与校验",
-      description: "运行 HyperFrames 规范检查与关键帧画面巡检",
+      description: "运行合成规范检查与关键帧画面巡检",
     },
     render: {
       label: "渲染导出校验",
@@ -606,6 +609,19 @@ export function localizeWorkflowTool(
   return map[tool.id] ?? { label: tool.label, description: tool.description };
 }
 
+const SKILL_DISPLAY_NAMES: Record<string, string> = {
+  hyperframes: "cut-video",
+  "hyperframes-cli": "cut-tools",
+  "hyperframes-docs": "cut-docs",
+  "hyperframes-registry": "cut-components",
+  "remotion-to-hyperframes": "remotion-to-cut",
+};
+
+/** The name to show for a skill. Its folder name stays what projects and agents refer to. */
+export function skillDisplayName(name: string): string {
+  return SKILL_DISPLAY_NAMES[name] ?? name;
+}
+
 export function localizeSkillDescription(
   name: string,
   fallback: string,
@@ -613,14 +629,14 @@ export function localizeSkillDescription(
 ): string {
   if (locale !== "zh-CN") return fallback;
   const map: Record<string, string> = {
-    hyperframes: "HyperFrames 核心视频创作指南：渲染契约、工作流闭环与各类视频制作规范。",
+    hyperframes: "核心视频创作指南：渲染契约、工作流闭环与各类视频制作规范。",
     "hyperframes-cli": "Cut Studio 合成工作流工具：画布状态查看、跳帧截帧、图层与 GSAP 编辑、合规检查与导出。",
-    "hyperframes-docs": "查阅内置 HyperFrames 与 Cut Studio 完整技术文档（属性、GSAP 契约与 Studio 功能）。",
+    "hyperframes-docs": "查阅内置的 Cut Studio 完整技术文档（属性、GSAP 契约与 Studio 功能）。",
     "hyperframes-registry": "450+ 开箱即用的离线动效组件库：转场、叠层、标题、动态字体、字幕、图表与 3D 镜头。",
     "media-use": "获取或生成视频素材：配乐、音效、图片、图标、配音、语音转写、抠图与调色混音。",
-    "reverse-any-video": "将任意参考视频逐帧复刻为完全可编辑的 HyperFrames 视频项目。",
+    "reverse-any-video": "将任意参考视频逐帧复刻为完全可编辑的视频项目。",
     "style-sampling": "按经典爆款视觉风格（拼贴科普、财经解说、3D 品牌片等）制作全新主题剧集。",
-    "remotion-to-hyperframes": "将 Remotion、Lottie、Three.js、After Effects 等视频代码或素材迁移至 HyperFrames。",
+    "remotion-to-hyperframes": "将 Remotion、Lottie、Three.js、After Effects 等视频代码或素材迁移至 Cut。",
     figma: "将 Figma 设计稿、品牌规范、组件与分镜状态直接引入并重构为动态视频。",
     slideshow: "构建支持分步显现、分支热区与演讲者备注的交互式演示文稿。",
     "agent-wrapped": "根据本地智能体使用记录与笔记制作个人年度回顾 Wrapped 视频。",
@@ -951,6 +967,11 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   "Missing 'file' field in multipart upload": "未检测到上传的文件",
   "Missing 'file' field": "未检测到上传的文件",
   "File exceeds 512 MiB limit": "文件大小超出 512 MiB 上限",
+  "Exceeds 512 MiB limit": "文件大小超出 512 MiB 上限",
+  "Exceeds 512 MiB per-file limit": "文件大小超出 512 MiB 上限",
+  "Unsupported media/font/SVG file extension": "不支持的文件格式",
+  "File does not exist": "文件不存在",
+  "Not a valid file": "不是有效的文件",
   "Invalid URL encoding": "文件路径编码无效",
   "Asset not found": "未找到素材文件",
   "Not a file": "所选目标不是有效文件",

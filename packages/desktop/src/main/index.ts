@@ -1,8 +1,9 @@
-import { app } from "electron";
+import { app, shell } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DesktopNavigationCommand } from "@cut/shared";
 import { ConnectionSupervisor } from "./connectionSupervisor.js";
+import { DesktopLog, watchForFreezes } from "./desktopLog.js";
 import { FileIngestor } from "./fileIngest.js";
 import { registerIpcHandlers } from "./ipc.js";
 import { LocalEngineManager } from "./localEngine.js";
@@ -60,6 +61,7 @@ function resolveRuntimeAssets(): { preloadPath: string; shellHtmlPath: string } 
 let supervisor: ConnectionSupervisor | null = null;
 let windowManager: WindowManager | null = null;
 let menuTray: MenuTrayController | null = null;
+let desktopLog: DesktopLog | null = null;
 let cleanupStarted = false;
 let cleanupDone = false;
 
@@ -68,6 +70,11 @@ async function bootstrap(): Promise<void> {
 
   const userDataDir = app.getPath("userData");
   mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
+
+  const log = new DesktopLog(userDataDir);
+  desktopLog = log;
+  log.write("app", `Cut ${app.getVersion()} 启动 (${process.platform} ${process.arch})`);
+  watchForFreezes(app, log);
 
   const defaultDownloadsDir = resolveDefaultDownloadsDir(userDataDir);
   const { preloadPath, shellHtmlPath } = resolveRuntimeAssets();
@@ -96,6 +103,7 @@ async function bootstrap(): Promise<void> {
     userDataDir,
     isPackaged: app.isPackaged,
     resourcesPath: process.resourcesPath,
+    onLogLine: (line) => log.write("engine", line),
     onStatusChange: (status) => {
       supervisor?.handleLocalEngineStatusUpdate(status);
     },
@@ -153,6 +161,7 @@ async function bootstrap(): Promise<void> {
     restartLocalEngine: () =>
       supervisor ? supervisor.restartLocalEngine() : Promise.resolve(),
     openDownloadsDir: () => renderDownloader.openDownloadsDir(),
+    openLogsDir: () => void shell.openPath(log.dir),
     quitApp: () => {
       windowManager?.setQuitting(true);
       app.quit();
@@ -204,6 +213,7 @@ app.on("before-quit", (event) => {
       // ignore teardown errors
     } finally {
       menuTray?.destroy();
+      desktopLog?.flushSync();
       cleanupDone = true;
       app.quit();
     }

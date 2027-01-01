@@ -86,7 +86,7 @@ description: "理发/美发沙龙行业宣传短视频全流程制作（Hair Sal
 源码落盘后严禁盲交付，必须走完实时 `cut_studio` WebMCP 验收闭环：
 
 1. **状态与节拍探查**：调用 `studio_look` 检查合成句柄与时长；调用 `studio_audio_markers` 与 `studio_timeline_markers` 对齐音乐拍点、`transcript.json` 句界与 `Beat B1–B7` 标记。
-2. **5 节点批量抽帧审片**：调用 `studio_frames`（传入多时间戳 `times` 自动生成审片拼图）或 `studio_contact_sheet` 逐项核对下表 5 处关键帧：
+2. **5 节点批量抽帧审片**：调用 `studio_frames`（传入多时间戳 `times` 自动生成审片拼图）逐项核对下表 5 处关键帧：
 
 | 必检节点 | 采样时间戳 | 核心验收标准（任一异常须当场修完复拍） |
 | :--- | :--- | :--- |

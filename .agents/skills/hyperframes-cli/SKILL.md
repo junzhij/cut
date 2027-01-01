@@ -26,7 +26,7 @@ Inside Cut Studio, composition inspection, surgical live editing, server-authori
 | Task | Tool |
 | --- | --- |
 | Capture 1–16 timestamps in parallel-safe server pool (returns paths, streamUrls, contact sheet & native MCP image) | `studio_frames` |
-| Render a timestamped `t=XX.XXs (#frame)` overview contact sheet JPEG (native MCP image) | `studio_contact_sheet` |
+| Render a timestamped `t=XX.XXs (#frame)` overview contact sheet JPEG (native MCP image) | `studio_frames` |
 | 4-in-1 static `@cut/lint` + runtime console/pageerror/404/empty-GSAP-target + Canvas `\u0378` tofu font check + optional determinism audit | `studio_diagnose` |
 | Full design-coordinate geometry snapshot + pre-computed `out_of_canvas`, `safe_area_breach`, `text_clipped`, `unexpected_multiline_wrap`, `visual_overlap`, `low_contrast` | `studio_layout_snapshot` |
 
@@ -51,7 +51,7 @@ Inside Cut Studio, composition inspection, surgical live editing, server-authori
 3. Verify visually & structurally without disturbing the user's playhead:
    - `studio_diagnose` (add `checkDeterminism: true` after major timeline edits)
    - `studio_layout_snapshot` at key scene timestamps
-   - `studio_contact_sheet` or `studio_frames` for multi-beat visual review
+   - `studio_frames` for multi-beat visual review
    - `studio_render_preview` on critical transitions or audio-synced moments
 4. Loop the edited section for live human review with `studio_playback({ action: "loop_range", inPoint, outPoint })`, then deliver with `studio_export`.
 
@@ -64,4 +64,4 @@ Use `cut_app` (`--scope=app`) whenever working across projects, curating the Glo
 | **Global Asset Library (Browse, Multimodal Preview, Import & Archive)** | `library_list_folders`, `library_search`, `library_get_item`, `library_preview` (returns inline `_mcpImages` 6-frame contact sheet), `library_import_to_project` (into `assets/` or reference videos; pass `itemIds` to link up to 100 items in one call), `library_save_from_project`, `library_manage_folder`, `library_update_item` |
 | **Global Asset Library Curation & Mounts** | `library_audit` (uncategorized, missing description/tags, SHA-256 duplicate clusters, missing-on-disk), `library_batch_organize` (atomic batch move/tag/describe up to 100 items), `library_ingest_files`, `library_manage_roots` (`list \| mount \| rescan \| update_meta \| unmount`) |
 | **Global Brand Kits** | `brand_list_kits`, `brand_get_kit`, `brand_upsert_kit` |
-| **Project Lifecycle, Creative Config & Task Dispatch** | `project_list`, `project_get`, `project_manage` (`create \| import_dir \| update \| unregister`), `project_list_resources`, `project_configure` (`references \| brand_kit \| script`), `project_list_sessions`, `project_dispatch_task` (recursion-guarded) |
+| **Project Lifecycle, Creative Config & Task Dispatch** | `project_list`, `project_get`, `project_manage` (`create \| import_dir \| update \| unregister`), `project_list_resources`, `project_references`, `project_brand`, `project_script`, `project_list_sessions`, `project_dispatch_task` (recursion-guarded) |

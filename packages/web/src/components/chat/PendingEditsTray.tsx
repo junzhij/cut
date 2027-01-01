@@ -19,6 +19,7 @@ import { useViewportMetrics } from "../../hooks/useViewportMetrics";
 import { isImeComposing, useI18n } from "../../lib/i18n";
 import { broadcastPlayheadSeek } from "../../lib/windowSync";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 import { ResizeSplitter } from "../workspace/ResizeSplitter";
 import { stepSize } from "../workspace/resizeUtils";
@@ -139,7 +140,15 @@ export function PendingEditsTray({ onSendEdits, disabled }: PendingEditsTrayProp
     flushPendingEditNote,
     removePendingEdit,
     clearPendingEdits,
-  } = useSessionStore();
+  } = usePicked(
+    useSessionStore,
+    "projectId",
+    "pendingEdits",
+    "updatePendingEditNote",
+    "flushPendingEditNote",
+    "removePendingEdit",
+    "clearPendingEdits",
+  );
   const { pendingTrayHeight, setPendingTrayHeight } = useUiStore();
   const vp = useViewportMetrics();
 

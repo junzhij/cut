@@ -220,8 +220,8 @@ export function applyDocumentLocale(locale: CutLocale, persist = true): void {
     document.documentElement.setAttribute("data-locale", locale);
     document.title =
       locale === "zh-CN"
-        ? "Cut — HyperFrames AI 视频工作台"
-        : "Cut — HyperFrames AI Video Studio";
+        ? "Cut — AI 视频工作台"
+        : "Cut — AI Video Studio";
   }
   if (persist) {
     try {

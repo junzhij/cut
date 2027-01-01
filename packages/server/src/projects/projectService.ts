@@ -163,7 +163,7 @@ function buildStarterIndexHtml(opts: {
       data-height="${opts.height}"
     >
       <h1 id="title" class="clip" data-start="0" data-duration="${opts.duration}" data-track-index="0">${safeTitle}</h1>
-      <p id="subtitle" class="clip" data-start="0" data-duration="${opts.duration}" data-track-index="1">HyperFrames Studio</p>
+      <p id="subtitle" class="clip" data-start="0" data-duration="${opts.duration}" data-track-index="1">Cut Studio</p>
     </div>
     <script>
       window.__timelines = window.__timelines || {};
@@ -358,7 +358,7 @@ export class ProjectService {
       initialPrompt = req.prompt.trim();
     } else if (req.mode === "script") {
       const parts = [
-        "Build a complete HyperFrames video composition from `script.md` in this project.",
+        "Build a complete video composition from `script.md` in this project.",
       ];
       if (req.prompt?.trim()) {
         parts.push(`Additional direction: ${req.prompt.trim()}`);

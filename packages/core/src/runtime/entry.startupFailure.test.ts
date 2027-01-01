@@ -50,7 +50,7 @@ describe("runtime start-up failure", () => {
     }));
 
     await expect(evaluateRuntime()).rejects.toThrow("aliases");
-    expect(window.__hfStartupError).toContain("HyperFrames runtime failed: Error: aliases");
+    expect(window.__hfStartupError).toContain("Cut runtime failed: Error: aliases");
   });
 
   it("records a named error when running the font-gated scripts fails", async () => {
@@ -63,7 +63,7 @@ describe("runtime start-up failure", () => {
 
     await evaluateRuntime();
     await vi.waitFor(() =>
-      expect(window.__hfStartupError).toContain("HyperFrames runtime failed: Error: after fonts"),
+      expect(window.__hfStartupError).toContain("Cut runtime failed: Error: after fonts"),
     );
     expect(reportError).toHaveBeenCalledWith(expect.objectContaining({ message: "after fonts" }));
   });
@@ -79,7 +79,7 @@ describe("runtime start-up failure", () => {
     const post = vi.spyOn(window.parent, "postMessage");
 
     await expect(evaluateRuntime()).rejects.toThrow("boom");
-    expect(window.__hfStartupError).toContain("HyperFrames runtime failed: TypeError: boom");
+    expect(window.__hfStartupError).toContain("Cut runtime failed: TypeError: boom");
     // A parent that cannot read these flags (a sealed preview) is told each step.
     const steps = post.mock.calls
       .map(([message]) => message as { type?: string; step?: string })
@@ -101,7 +101,7 @@ describe("runtime start-up failure", () => {
     }));
 
     await expect(evaluateRuntime()).rejects.toBe(thrown);
-    expect(window.__hfStartupError).toContain("HyperFrames runtime failed: unknown error.");
+    expect(window.__hfStartupError).toContain("Cut runtime failed: unknown error.");
   });
 
   it("is not marked render-ready when posting the timeline throws", async () => {
@@ -117,7 +117,7 @@ describe("runtime start-up failure", () => {
 
     await expect(evaluateRuntime()).rejects.toThrow("clip tree");
     expect(window.__renderReady).not.toBe(true);
-    expect(window.__hfStartupError).toContain("HyperFrames runtime failed: Error: clip tree");
+    expect(window.__hfStartupError).toContain("Cut runtime failed: Error: clip tree");
   });
 
   it("names the error when a timeline post after start-up throws", async () => {
@@ -146,7 +146,7 @@ describe("runtime start-up failure", () => {
     expect(() => vi.advanceTimersByTime(1)).toThrow("late timeline post");
     expect(window.__renderReady).not.toBe(true);
     expect(window.__hfStartupError).toContain(
-      "HyperFrames runtime failed: Error: late timeline post",
+      "Cut runtime failed: Error: late timeline post",
     );
   });
 
@@ -173,6 +173,6 @@ describe("runtime start-up failure", () => {
     vi.advanceTimersByTime(1);
 
     expect(posts).toBeGreaterThan(2);
-    expect(window.__hfStartupError).toContain("HyperFrames runtime failed: Error: end of start-up");
+    expect(window.__hfStartupError).toContain("Cut runtime failed: Error: end of start-up");
   });
 });

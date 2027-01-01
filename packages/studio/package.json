@@ -1,6 +1,7 @@
 {
   "name": "@cut/studio",
   "version": "0.10.79",
+  "license": "Apache-2.0",
   "description": "",
   "repository": {
     "type": "git",

@@ -62,7 +62,7 @@ const MIN_PLAYBACK_RATE = 0.1;
 const MAX_PLAYBACK_RATE = 5;
 const SANDBOX_ORIGIN_ATTR = "sandbox-origin";
 const SRC_CARRIES_RUNTIME_ATTR = "src-carries-runtime";
-const SEALED_RUNTIME_LOAD_FAILED = "The HyperFrames runtime this player ships with failed to load";
+const SEALED_RUNTIME_LOAD_FAILED = "The runtime this player ships with failed to load";
 
 type FrameTarget = { src: string; read?: boolean } | { srcdoc: string | null };
 type SealedPage = { bySrc: true; read: boolean } | { bySrc: false; html: string; url: string };
@@ -644,11 +644,11 @@ class HyperframesPlayer extends HTMLElement {
   /** Retain and deliver structured runtime data through the shared runtime protocol. */
   setRuntimeData(channel: string, payload: unknown): void {
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(channel)) {
-      throw new Error(`Invalid HyperFrames runtime-data channel: ${channel}`);
+      throw new Error(`Invalid runtime-data channel: ${channel}`);
     }
     if (typeof structuredClone !== "function") {
       throw new Error(
-        "HyperFrames runtime data requires structuredClone support; refusing an unverified payload",
+        "Runtime data requires structuredClone support; refusing an unverified payload",
       );
     }
     const retained = structuredClone(payload);
@@ -658,7 +658,7 @@ class HyperframesPlayer extends HTMLElement {
 
   clearRuntimeData(channel: string): void {
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(channel)) {
-      throw new Error(`Invalid HyperFrames runtime-data channel: ${channel}`);
+      throw new Error(`Invalid runtime-data channel: ${channel}`);
     }
     this._runtimeData.delete(channel);
     this._deliverRuntimeDataClear(channel);

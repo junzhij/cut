@@ -158,7 +158,7 @@ export function foreignWritableTree(path: string, root: string): string | undefi
 export class CacheFolderNotPrivate extends Error {
   constructor(readonly path: string) {
     super(
-      `${path} can be changed by another user account, so HyperFrames will not install or run code from it. ` +
+      `${path} can be changed by another user account, so Cut will not install or run code from it. ` +
         "If you own this directory, remove its group/other write permissions (chmod go-w). " +
         "Otherwise set HYPERFRAMES_CACHE_DIR to a private directory whose parents are also private. " +
         "An existing group-writable ~/.cache is refused; its permissions are never changed automatically.",

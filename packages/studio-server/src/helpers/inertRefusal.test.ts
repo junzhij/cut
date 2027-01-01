@@ -32,7 +32,7 @@ describe("refuseOAuthReturn", () => {
     const response = refuseOAuthReturn();
     expect(response.status).toBe(400);
     expect(await response.text()).toBe(
-      "This HyperFrames preview server does not accept sign-in returns.\n",
+      "This preview server does not accept sign-in returns.\n",
     );
     const headers = [...response.headers].map(([name, value]) => [name.toLowerCase(), value]);
     expect(Object.fromEntries(headers)).toEqual({

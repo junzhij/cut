@@ -18,7 +18,7 @@ describe("augmentPageNavigationTimeoutError", () => {
     expect(result).not.toBe(original);
     expect(result.message).toContain(original.message);
     expect(result.message).toContain(
-      "HyperFrames effective page.goto navigation timeout: 60000 ms",
+      "Effective page.goto navigation timeout: 60000 ms",
     );
   });
 
@@ -40,7 +40,7 @@ describe("augmentPageNavigationTimeoutError", () => {
     const original = new Error("net::ERR_TIMED_OUT at http://127.0.0.1:4173/index.html");
     const result = augmentPageNavigationTimeoutError(original, 120_000);
     expect(result).not.toBe(original);
-    expect(result.message).toContain("HyperFrames effective page.goto navigation timeout: 120000");
+    expect(result.message).toContain("Effective page.goto navigation timeout: 120000");
   });
 
   it("coerces non-Error thrown values into Error without augmenting", () => {
@@ -48,7 +48,7 @@ describe("augmentPageNavigationTimeoutError", () => {
     expect(result).toBeInstanceOf(Error);
     expect(result.message).toBe("plain string failure");
     // Not augmented: coerced string doesn't match the Nav-timeout regex.
-    expect(result.message).not.toContain("HyperFrames effective page.goto navigation timeout");
+    expect(result.message).not.toContain("Effective page.goto navigation timeout");
   });
 
   it("fires the darwin/arm64 + CSS 3D + audio Docker hint only when all three match", () => {

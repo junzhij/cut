@@ -216,6 +216,8 @@ export interface CutStudioAdapterHandle {
   invalidateProjectSignature: (projectDir: string) => void;
   setFrameTokenResolver: (fn: (projectId: string) => string) => void;
   getFrameToken: (projectId: string) => string | null;
+  /** The render now writing this file, whether the user or an agent started it. */
+  getActiveRender: (outputPath: string) => RenderJobState | undefined;
   shutdown: () => Promise<void>;
   gsapVendorDir: string | null;
   gsapCdnVersion: string;
@@ -241,6 +243,7 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
   let brandKitsRevisionCounter = 0;
   const histories = new Map<string, HeldHistory>();
   const inFlightRenders = new Map<AbortController, Promise<void>>();
+  const activeRenders = new Map<string, RenderJobState>();
   let writeChain: Promise<void> = Promise.resolve();
   let shuttingDown = false;
 
@@ -606,6 +609,8 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
         cancel: () => abortController.abort(),
       };
 
+      const outputKey = resolve(opts.outputPath);
+      activeRenders.set(outputKey, state);
       const startTime = Date.now();
       const run = (async () => {
         const removeCancelledOutput = () => {
@@ -695,7 +700,10 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
       })();
 
       inFlightRenders.set(abortController, run);
-      const forget = () => void inFlightRenders.delete(abortController);
+      const forget = () => {
+        inFlightRenders.delete(abortController);
+        activeRenders.delete(outputKey);
+      };
       run.then(forget, forget);
       return state;
     },
@@ -881,6 +889,7 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
     setFrameTokenResolver: (fn: (projectId: string) => string) => {
       frameTokenResolver = fn;
     },
+    getActiveRender: (outputPath) => activeRenders.get(resolve(outputPath)),
     getFrameToken: (projectId: string) => (frameTokenResolver ? frameTokenResolver(projectId) : null),
     gsapVendorDir,
     gsapCdnVersion: GSAP_CDN_VERSION,

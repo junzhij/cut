@@ -59,7 +59,7 @@
       "label": "App name",
       "description": "Name of the brand this video promotes, credited in the corner of every banner. Use the real name of that brand.",
       "portrays": ["subject_name"],
-      "default": "HyperFrames"
+      "default": "Cut Studio"
     },
     {
       "id": "headlineTop",

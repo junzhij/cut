@@ -7,9 +7,9 @@ export interface StudioMcpToolDefinition {
 }
 
 /**
- * Default exposed 17 high-signal Cut Studio MCP tools:
+ * Default exposed 16 high-signal Cut Studio MCP tools:
  * - 7 retained/upgraded core tools
- * - 4 P0 visual / runtime / layout perception tools
+ * - 3 P0 visual / runtime / layout perception tools
  * - 3 P1 dynamic preview / media / audio-marker tools
  * - 3 P2 review playback / timeline markers / export workflow tools
  */
@@ -22,7 +22,6 @@ export type StudioToolName =
   | "studio_set_style"
   | "studio_transform"
   | "studio_frames"
-  | "studio_contact_sheet"
   | "studio_diagnose"
   | "studio_layout_snapshot"
   | "studio_render_preview"
@@ -38,6 +37,7 @@ export type StudioToolName =
  */
 export type StudioLegacyHiddenToolName =
   | "studio_frame"
+  | "studio_contact_sheet"
   | "studio_add_animation"
   | "studio_update_animation"
   | "studio_add_keyframe"
@@ -54,7 +54,6 @@ export const STUDIO_TOOL_NAMES: readonly StudioToolName[] = [
   "studio_set_style",
   "studio_transform",
   "studio_frames",
-  "studio_contact_sheet",
   "studio_diagnose",
   "studio_layout_snapshot",
   "studio_render_preview",
@@ -67,6 +66,7 @@ export const STUDIO_TOOL_NAMES: readonly StudioToolName[] = [
 
 export const STUDIO_LEGACY_HIDDEN_TOOL_NAMES: readonly StudioLegacyHiddenToolName[] = [
   "studio_frame",
+  "studio_contact_sheet",
   "studio_add_animation",
   "studio_update_animation",
   "studio_add_keyframe",
@@ -96,13 +96,25 @@ export const STUDIO_SERVER_AUTHORITATIVE_TOOL_NAMES: readonly StudioAnyCallableT
   "studio_frame",
 ];
 
+/**
+ * Most MCP clients give up on a call after 60 s, so one wait stays below that.
+ */
+export const MAX_TOOL_WAIT_SECONDS = 45;
+
+export const WAIT_SECONDS_SCHEMA = {
+  type: "number",
+  minimum: 0,
+  maximum: MAX_TOOL_WAIT_SECONDS,
+  description: `Wait up to this many seconds (max ${MAX_TOOL_WAIT_SECONDS}) for it to finish before answering (default 0). If the answer has timedOut: true it is still running; call again.`,
+};
+
 export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
   {
     name: "studio_look",
     title: "Look at the composition",
     readOnly: true,
     description:
-      "Read HyperFrames Studio's live state in one call: open project and composition, playhead and duration, current selection, nested scene elements with source-safe handles, and all timeline clips.",
+      "Read Cut Studio's live state in one call: open project and composition, playhead and duration, current selection, nested scene elements with source-safe handles, and all timeline clips.",
     inputSchema: {
       type: "object",
       properties: {
@@ -126,7 +138,7 @@ export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Select an element",
     readOnly: false,
     description:
-      "Select an element in HyperFrames Studio using its handle from studio_look (0ms instant navigation, non-blocking) so the human sees the same selection box and inspector.",
+      "Select an element in Cut Studio using its handle from studio_look (0ms instant navigation, non-blocking) so the human sees the same selection box and inspector.",
     inputSchema: {
       type: "object",
       properties: {
@@ -241,10 +253,10 @@ export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
   },
   {
     name: "studio_frames",
-    title: "Capture multiple frames (server pool)",
+    title: "See frames of the video",
     readOnly: true,
     description:
-      "Capture one or more rendered frames on the server without disturbing the Studio playhead. Returns local file paths, stream URLs, an auto-stitched timestamped contact sheet when multiple times are given, and a native MCP image block.",
+      "See rendered frames without moving the user's playhead. One time returns that frame; several return one timestamped contact sheet image (`t=XX.XXs (#frame)`), plus a file path per frame. With no arguments it covers the whole composition in 6 frames.",
     inputSchema: {
       type: "object",
       properties: {
@@ -261,7 +273,13 @@ export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
           type: "integer",
           minimum: 1,
           maximum: 16,
-          description: "Number of evenly spaced frames across [start, end] (default 5).",
+          description: "Number of evenly spaced frames across [start, end] (default 6).",
+        },
+        columns: {
+          type: "integer",
+          minimum: 1,
+          maximum: 4,
+          description: "Contact sheet columns (default: chosen from the number of frames).",
         },
         compositionPath: {
           type: "string",
@@ -276,50 +294,6 @@ export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         includeImage: {
           type: "boolean",
           description: "Include native MCP image content block (default true).",
-        },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "studio_contact_sheet",
-    title: "Render timestamped contact sheet",
-    readOnly: true,
-    description:
-      "Render a high-density grid contact sheet stamped with `t=XX.XXs (#frame)` across the composition or a sub-range, saved under .cut-cache/frames/ and returned as a native MCP image.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        times: {
-          type: "array",
-          items: { type: "number", minimum: 0 },
-          minItems: 1,
-          maxItems: 16,
-          description: "Explicit timestamps in seconds.",
-        },
-        start: { type: "number", minimum: 0, description: "Range start in seconds (default 0)." },
-        end: { type: "number", minimum: 0, description: "Range end in seconds (default duration)." },
-        count: {
-          type: "integer",
-          minimum: 1,
-          maximum: 16,
-          description: "Number of tiles when times is omitted (default 6).",
-        },
-        columns: {
-          type: "integer",
-          minimum: 1,
-          maximum: 4,
-          description: "Grid columns (default 3).",
-        },
-        tileWidth: {
-          type: "integer",
-          minimum: 160,
-          maximum: 960,
-          description: "Tile width in pixels (default 480).",
-        },
-        compositionPath: {
-          type: "string",
-          description: "Optional composition relative path (default index.html).",
         },
       },
       additionalProperties: false,
@@ -539,7 +513,7 @@ export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Start, check, or cancel final video export",
     readOnly: false,
     description:
-      'Manage formal video renders via Cut Studio\'s render queue. "status" is read-only; "start" triggers a formal render (confirmed via Studio Rehearsal); "cancel" aborts a running export.',
+      'Manage formal video renders via Cut Studio\'s render queue. "status" is read-only; "start" triggers a formal render (confirmed via Studio Rehearsal); "cancel" aborts a running export. Set waitSeconds on "start" or "status" to get the result when it finishes instead of checking repeatedly.',
     inputSchema: {
       type: "object",
       properties: {
@@ -567,6 +541,7 @@ export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         end: { type: "number", minimum: 0, description: "Optional sub-range end in seconds." },
         compositionPath: { type: "string", description: "Optional entry composition path." },
         jobId: { type: "string", description: "Render jobId for status or cancel." },
+        waitSeconds: WAIT_SECONDS_SCHEMA,
       },
       required: ["action"],
       additionalProperties: false,
@@ -576,11 +551,54 @@ export const STUDIO_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
 
 export const STUDIO_LEGACY_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
   {
+    name: "studio_contact_sheet",
+    title: "Render timestamped contact sheet (legacy alias)",
+    readOnly: true,
+    description: "Legacy contact sheet alias. Prefer studio_frames, which returns the same sheet.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        times: {
+          type: "array",
+          items: { type: "number", minimum: 0 },
+          minItems: 1,
+          maxItems: 16,
+          description: "Explicit timestamps in seconds.",
+        },
+        start: { type: "number", minimum: 0, description: "Range start in seconds (default 0)." },
+        end: { type: "number", minimum: 0, description: "Range end in seconds (default duration)." },
+        count: {
+          type: "integer",
+          minimum: 1,
+          maximum: 16,
+          description: "Number of tiles when times is omitted (default 6).",
+        },
+        columns: {
+          type: "integer",
+          minimum: 1,
+          maximum: 4,
+          description: "Grid columns (default 3).",
+        },
+        tileWidth: {
+          type: "integer",
+          minimum: 160,
+          maximum: 960,
+          description: "Tile width in pixels (default 480).",
+        },
+        compositionPath: {
+          type: "string",
+          description: "Optional composition relative path (default index.html).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "studio_frame",
     title: "See the composition (legacy alias)",
     readOnly: true,
     description:
-      "Legacy single-frame capture alias backed by the server PerceptionPagePool. Prefer studio_frames or studio_contact_sheet.",
+      "Legacy single-frame capture alias backed by the server PerceptionPagePool. Prefer studio_frames.",
     inputSchema: {
       type: "object",
       properties: {

@@ -23,7 +23,7 @@ it("names a runtime that failed to load instead of showing a sealed frame that n
   document.body.appendChild(el);
 
   await vi.waitFor(() =>
-    expect(errors).toEqual(["The HyperFrames runtime this player ships with failed to load"]),
+    expect(errors).toEqual(["The runtime this player ships with failed to load"]),
   );
 });
 
@@ -45,7 +45,7 @@ it("names it on a same-site src too, instead of loading the bare src", async () 
   document.body.appendChild(el);
 
   await vi.waitFor(() =>
-    expect(errors).toEqual(["The HyperFrames runtime this player ships with failed to load"]),
+    expect(errors).toEqual(["The runtime this player ships with failed to load"]),
   );
   expect(el.iframeElement.getAttribute("src")).toBeNull();
 });

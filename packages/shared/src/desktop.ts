@@ -1,3 +1,5 @@
+import type { UploadSkip } from "./uploadBatches.js";
+
 export type DesktopConnectionMode = "local" | "remote" | "ssh";
 export type DesktopThemeMode = "dark" | "paper";
 export type DesktopLocale = "zh-CN" | "en";
@@ -157,8 +159,10 @@ export type DesktopIngestTarget =
     };
 
 export interface DesktopIngestResult {
+  /** True when at least one file was uploaded; the ones that were not are in `skipped`. */
   ok: boolean;
   uploadedCount: number;
+  skipped?: UploadSkip[];
   error?: string;
 }
 

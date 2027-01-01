@@ -1,6 +1,6 @@
 ---
 name: agent-wrapped
-description: Make a personal Wrapped video from local agent history, memories or supplied notes. Use for “make my Wrapped”, Claude Wrapped, Claude Code Wrapped, Codex Wrapped, ChatGPT Wrapped and editable HyperFrames year-in-review videos. Claude uses the orange 3D film. Excludes Spotify listening history.
+description: Make a personal Wrapped video from local agent history, memories or supplied notes. Use for “make my Wrapped”, Claude Wrapped, Claude Code Wrapped, Codex Wrapped, ChatGPT Wrapped and editable Cut year-in-review videos. Claude uses the orange 3D film. Excludes Spotify listening history.
 metadata:
   version: "3.0.0"
 ---

@@ -852,7 +852,7 @@ export const coreRules: Array<(ctx: LintContext) => HyperframeLintFinding[]> = [
           findings.push({
             code: "runtime_hidden_style_opacity",
             severity: "error",
-            message: `Selector "${selector}" observes HyperFrames' runtime-owned hidden style and forces opacity to zero. The renderer hides each native video before copying its computed opacity to the visible replacement frame, so this rule makes both transparent.`,
+            message: `Selector "${selector}" observes the runtime-owned hidden style and forces opacity to zero. The renderer hides each native video before copying its computed opacity to the visible replacement frame, so this rule makes both transparent.`,
             selector,
             fixHint:
               "Remove this rule; the runtime already hides a hidden clip and its contents. To fade or hide something " +

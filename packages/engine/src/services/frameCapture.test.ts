@@ -1005,7 +1005,7 @@ describe("DrawElementVerificationError details", () => {
 
 describe("pollHfReady", () => {
   it("fails at once with the runtime's start-up error instead of waiting out the timeout", async () => {
-    const startupError = "HyperFrames runtime failed: TypeError: boom";
+    const startupError = "Cut runtime failed: TypeError: boom";
     const page = {
       url: () => "http://localhost:4173/index.html",
       evaluate: async (expr: unknown) =>
@@ -1017,7 +1017,7 @@ describe("pollHfReady", () => {
 
   it("codes a composition-script startup throw as COMPOSITION_SCRIPT_FAILED and leaves runtime throws uncoded", async () => {
     const compositionError =
-      "HyperFrames runtime failed: TypeError: Cannot set properties of null (setting 'textContent') " +
+      "Cut runtime failed: TypeError: Cannot set properties of null (setting 'textContent') " +
       "[thrown at: at Timeline._onUpdate (hyperframes-composition://body:71:50) <- at _callback (https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js:10:12)].";
     const page = {
       url: () => "http://localhost:4173/index.html",
@@ -1029,7 +1029,7 @@ describe("pollHfReady", () => {
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error & { code?: string }).code).toBe("COMPOSITION_SCRIPT_FAILED");
 
-    const runtimeOnly = "HyperFrames runtime failed: TypeError: boom";
+    const runtimeOnly = "Cut runtime failed: TypeError: boom";
     const runtimePage = {
       url: () => "http://localhost:4173/index.html",
       evaluate: async (expr: unknown) =>

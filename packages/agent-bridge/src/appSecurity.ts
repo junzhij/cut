@@ -355,7 +355,7 @@ export function evaluateAgentToolBoundary(input: ToolBoundaryCheckInput): ToolBo
             allowed: false,
             code: "APP_SCOPE_OUTSIDE_SANDBOX",
             reason:
-              "Application Producer Agent runs in isolated ~/.cut/app-agent/ and cannot directly write files outside its sandbox. Use cut_app MCP tools (library_batch_organize, brand_upsert_kit, project_manage, project_configure) or delegate canvas authoring via project_dispatch_task.",
+              "Application Producer Agent runs in isolated ~/.cut/app-agent/ and cannot directly write files outside its sandbox. Use cut_app MCP tools (library_batch_organize, brand_upsert_kit, project_manage, project_references, project_brand, project_script) or delegate canvas authoring via project_dispatch_task.",
           };
         }
       }

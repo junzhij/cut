@@ -279,7 +279,7 @@ export class PerceptionToolsService {
       return { ok: false, kind: "not-found", error: `Composition not found: ${compPath}` };
     }
 
-    const timesOrErr = resolveTimestamps(args, meta.duration, 5);
+    const timesOrErr = resolveTimestamps(args, meta.duration, 6);
     if (!Array.isArray(timesOrErr)) {
       return { ok: false, kind: "invalid", error: timesOrErr.error };
     }
@@ -379,7 +379,14 @@ export class PerceptionToolsService {
         if (times.length > 1) {
           const tileW = Math.min(480, targetWidth);
           const tileH = Math.max(90, Math.round((tileW / meta.width) * meta.height));
-          const cols = times.length <= 2 ? times.length : times.length <= 4 ? 2 : 3;
+          const cols =
+            typeof args.columns === "number"
+              ? Math.max(1, Math.min(4, Math.floor(args.columns)))
+              : times.length <= 2
+                ? times.length
+                : times.length <= 4
+                  ? 2
+                  : 3;
           const stitched = await stitchContactSheetInPage(lease.page, tiles, {
             columns: cols,
             tileWidth: tileW,

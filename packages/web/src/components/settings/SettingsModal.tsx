@@ -30,6 +30,7 @@ import {
 } from "../../lib/i18n";
 import { formatAppMcpTokenPath, persistSettingsPreferences } from "../../lib/settingsSync";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore, type CutTheme } from "../../stores/uiStore";
 
 interface SettingsModalProps {
@@ -42,7 +43,7 @@ type ApiKeyField = "anthropicApiKey" | "openaiApiKey" | "geminiApiKey" | "heygen
 
 export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalProps) {
   const { locale, l } = useI18n();
-  const { agents, loadAgentsStatus } = useSessionStore();
+  const { agents, loadAgentsStatus } = usePicked(useSessionStore, "agents", "loadAgentsStatus");
   const { theme, setTheme, setLocale } = useUiStore();
 
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
@@ -447,7 +448,7 @@ export function SettingsModal({ open, onClose, onOpenTerminal }: SettingsModalPr
                         id: "en" as const,
                         label: "English",
                         badge: "EN",
-                        desc: "Full English workspace & HyperFrames Studio",
+                        desc: "Full English workspace & Studio",
                       },
                     ] as const
                   ).map((opt) => {

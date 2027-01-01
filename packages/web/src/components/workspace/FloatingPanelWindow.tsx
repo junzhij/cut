@@ -80,6 +80,11 @@ export function FloatingPanelWindow({
     let dragStarted = false;
 
     const onMove = (ev: globalThis.MouseEvent) => {
+      // The button was released where this page could not see it (outside the window, over a dialog)
+      if (ev.buttons === 0) {
+        cleanup();
+        return;
+      }
       if (!dragStarted) {
         if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) < 2) {
           return;
@@ -96,6 +101,7 @@ export function FloatingPanelWindow({
     const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
       if (dragStarted) setDraggingLayout(false, null);
       if (activeCleanupRef.current === cleanup) activeCleanupRef.current = null;
     };
@@ -106,6 +112,7 @@ export function FloatingPanelWindow({
     activeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
   };
 
   const startResize = (edge: ResizeEdge) => (e: MouseEvent<HTMLDivElement>) => {
@@ -120,6 +127,11 @@ export function FloatingPanelWindow({
     const orig = { ...rect };
 
     const onMove = (ev: globalThis.MouseEvent) => {
+      // The button was released where this page could not see it (outside the window, over a dialog)
+      if (ev.buttons === 0) {
+        cleanup();
+        return;
+      }
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       const patch: Partial<typeof orig> = {};
@@ -144,6 +156,7 @@ export function FloatingPanelWindow({
     const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
       setDraggingLayout(false, null);
       if (activeCleanupRef.current === cleanup) activeCleanupRef.current = null;
     };
@@ -154,6 +167,7 @@ export function FloatingPanelWindow({
     activeCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
   };
 
   return (

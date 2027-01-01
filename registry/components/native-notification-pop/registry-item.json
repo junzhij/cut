@@ -40,7 +40,7 @@
       "role": "content",
       "label": "App label",
       "description": "Small-caps app name row beside the app dot.",
-      "default": "HyperFrames"
+      "default": "Cut Studio"
     },
     {
       "id": "os",

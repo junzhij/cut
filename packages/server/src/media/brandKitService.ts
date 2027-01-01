@@ -217,7 +217,7 @@ function normalizeRules(input: string[] | undefined): string[] {
 }
 
 const DEFAULT_TAGLINE_FALLBACK =
-  "Brand design system and motion tokens for HyperFrames compositions.";
+  "Brand design system and motion tokens for video compositions.";
 const DEFAULT_MOTION_NOTES_FALLBACK =
   "Deterministic GSAP timelines registered on window.__timelines.";
 const DEFAULT_RULE_FALLBACK = "Keep compositions crisp, flat, and deterministic.";
@@ -454,7 +454,7 @@ export function generateBrandMarkdown(
 
   return `# ${kit.name} — frame.md
 
-> ${kit.tagline || "Brand design system and motion tokens for HyperFrames compositions."}
+> ${kit.tagline || "Brand design system and motion tokens for video compositions."}
 
 ## Color Tokens
 

@@ -13,7 +13,7 @@
       "role": "content",
       "label": "Brand",
       "description": "Wordmark at the top of the card.",
-      "default": "HyperFrames"
+      "default": "Cut Studio"
     },
     {
       "id": "proof",

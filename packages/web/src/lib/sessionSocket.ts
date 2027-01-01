@@ -1,11 +1,16 @@
-import type { SessionServerWsMessage } from "@cut/shared";
+import type { AgentStreamEvent, SessionServerWsMessage } from "@cut/shared";
 import { buildAuthenticatedWsUrl } from "./ws";
 
 export interface SessionSocketCallbacks {
   getLastSeq: () => number;
   onConnectionChange: (connected: boolean) => void;
-  onMessage: (sessionId: string, msg: SessionServerWsMessage) => void;
+  /** Agent events in arrival order, grouped so a fast stream does not redraw the page per word. */
+  onEvents: (sessionId: string, events: AgentStreamEvent[]) => void;
+  onMessage: (sessionId: string, msg: Exclude<SessionServerWsMessage, { type: "event" }>) => void;
 }
+
+/** How long agent events are collected before they are handed over together. */
+export const EVENT_BATCH_MS = 50;
 
 const RECONNECT_BASE_MS = 1500;
 const RECONNECT_MAX_MS = 15_000;
@@ -26,11 +31,40 @@ export class SessionSocketConnection {
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
   private failedAttempts = 0;
+  private pendingEvents: AgentStreamEvent[] = [];
+  private flushTimer: number | null = null;
 
   constructor(private readonly callbacks: SessionSocketCallbacks) {}
 
+  private flushEvents(): void {
+    if (this.flushTimer !== null) {
+      window.clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    const sessionId = this.activeSessionId;
+    const events = this.pendingEvents;
+    if (events.length === 0) return;
+    this.pendingEvents = [];
+    if (sessionId) this.callbacks.onEvents(sessionId, events);
+  }
+
+  private queueEvent(event: AgentStreamEvent): void {
+    this.pendingEvents.push(event);
+    if (this.flushTimer !== null) return;
+    this.flushTimer = window.setTimeout(() => {
+      this.flushTimer = null;
+      this.flushEvents();
+    }, EVENT_BATCH_MS);
+  }
+
   teardown(): void {
     this.nonce += 1;
+    // Undelivered events were never counted in `getLastSeq`, so a later connect replays them.
+    this.pendingEvents = [];
+    if (this.flushTimer !== null) {
+      window.clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
     this.failedAttempts = 0;
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
@@ -112,12 +146,20 @@ export class SessionSocketConnection {
           return;
         }
         if (!msg) return;
+        if (msg.type === "event") {
+          this.queueEvent(msg.event);
+          return;
+        }
+        // Keep the order: whatever came before this message is applied before it.
+        this.flushEvents();
         this.callbacks.onMessage(sessionId, msg);
       };
 
       ws.onclose = () => {
         // A replaced socket closes asynchronously; it must not touch its successor's state.
         if (this.nonce !== expectedNonce || this.ws !== ws) return;
+        this.flushEvents();
+        if (this.nonce !== expectedNonce) return;
         this.ws = null;
         if (this.pingTimer !== null) {
           window.clearInterval(this.pingTimer);

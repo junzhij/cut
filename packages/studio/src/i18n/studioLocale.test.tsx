@@ -62,7 +62,7 @@ describe("studioLocale & studioZhDictionary", () => {
     expect(translateStudioText("Step backward (←)")).toBe("后退一帧 (←)");
     expect(translateStudioText("Hide Motion blur")).toBe("隐藏 动态模糊");
     expect(translateStudioText("All checks passed")).toBe("所有检查已通过");
-    expect(translateStudioText("HyperFrame Lint Results")).toBe("HyperFrames 规范检查结果");
+    expect(translateStudioText("HyperFrame Lint Results")).toBe("合成规范检查结果");
     expect(translateStudioText("fill set · 100%")).toBe("已设填充 · 100%");
     expect(translateStudioText("1 effect")).toBe("1 个动效");
     expect(translateStudioText("700 · Bold")).toBe("700 · 粗体");

@@ -30,6 +30,7 @@ import {
   localizeProviderFullName,
   localizeProviderShortName,
   localizeSkillDescription,
+  skillDisplayName,
   useI18n,
 } from "../../lib/i18n";
 import { useProjectStore } from "../../stores/projectStore";
@@ -41,6 +42,7 @@ import {
 } from "../../stores/rehearsalStore";
 import { useAppAgentActivity, useAppSessionStore } from "../../stores/appSessionStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore } from "../../stores/uiStore";
 
 function formatTokenCount(tokens?: number): string | null {
@@ -118,8 +120,26 @@ export function AgentControlsBar({
         : l("允许无限制宿主机执行", "Unrestricted host execution"),
     },
   ];
-  const projStore = useSessionStore();
-  const appStore = useAppSessionStore();
+  const projStore = usePicked(
+    useSessionStore,
+    "activeSessionId",
+    "agents",
+    "createNewSession",
+    "loadAgentsStatus",
+    "loadingAgents",
+    "projectId",
+    "selectSession",
+    "sessions",
+    "updateActiveSessionConfig",
+  );
+  const appStore = usePicked(
+    useAppSessionStore,
+    "activeSessionId",
+    "createNewSession",
+    "selectSession",
+    "sessions",
+    "updateActiveSessionConfig",
+  );
   const appActivity = useAppAgentActivity();
 
   const agents = projStore.agents;
@@ -838,7 +858,7 @@ export function AgentControlsBar({
                           className="text-[11.5px] font-medium cut-mono"
                           style={{ color: "var(--cut-heading)" }}
                         >
-                          /{sk.name}
+                          /{skillDisplayName(sk.name)}
                         </div>
                         <div
                           className="text-[10.5px] line-clamp-2 leading-snug"
@@ -921,7 +941,7 @@ export function AgentControlsBar({
                 color: "var(--cut-text-tertiary)",
               }}
             >
-              {l("cut_app · 22 项统筹工具", "cut_app · 22 tools")}
+              {l("cut_app · 24 项统筹工具", "cut_app · 24 tools")}
             </span>
           )}
         </div>

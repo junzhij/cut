@@ -233,8 +233,8 @@ export function ImportDirectoryModal({ open, onClose, onImported }: ImportDirect
             </h2>
             <p className="text-[11.5px] mt-0.5" style={{ color: "var(--cut-text-secondary)" }}>
               {l(
-                "就地挂载现有的 HyperFrames 或 HTML 文件夹（不移动原文件）",
-                "Mount an existing HyperFrames or HTML folder in-place without moving files",
+                "就地挂载现有的视频工程或 HTML 文件夹（不移动原文件）",
+                "Mount an existing video project or HTML folder in-place without moving files",
               )}
             </p>
           </div>
@@ -403,7 +403,7 @@ export function ImportDirectoryModal({ open, onClose, onImported }: ImportDirect
                   }`,
                   color: readyOnly ? "var(--cut-accent-green)" : "var(--cut-text-secondary)",
                 }}
-                title={l("仅显示包含 hyperframes.json 或 index.html 的目录", "Show only folders with hyperframes.json or index.html")}
+                title={l("仅显示视频工程或包含 index.html 的目录", "Show only video projects and folders with index.html")}
               >
                 <FunnelSimple size={11} weight={readyOnly ? "fill" : "regular"} />
                 <span>
@@ -507,8 +507,7 @@ export function ImportDirectoryModal({ open, onClose, onImported }: ImportDirect
                             color: "var(--cut-accent-green)",
                           }}
                         >
-                          <span className="sm:hidden">hf.json</span>
-                          <span className="hidden sm:inline">hyperframes.json</span>
+                          {l("视频工程", "Project")}
                         </span>
                       )}
                       {entry.hasIndexHtml && (
@@ -614,7 +613,7 @@ export function ImportDirectoryModal({ open, onClose, onImported }: ImportDirect
                       className="text-[10px] cut-mono"
                       style={{ color: "var(--cut-accent-green)" }}
                     >
-                      {selectedReadiness.hasHyperframesConfig ? "HyperFrames" : "HTML"}
+                      {selectedReadiness.hasHyperframesConfig ? l("视频工程", "Project") : "HTML"}
                     </span>
                   )}
               </div>

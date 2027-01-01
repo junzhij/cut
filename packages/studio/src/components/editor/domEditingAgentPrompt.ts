@@ -32,7 +32,7 @@ const GUARDRAIL_LINES = [
   "- Make a targeted change to this element only, unless the request is a timeline edit.",
   "- Preserve the rest of the composition and its timing, except what a timeline edit changes.",
   "- Do not modify other elements' data-* attributes or positioning, except where the requested timeline edit requires it (split, retime, reorder, copy a group, swap media).",
-  "- For timeline edits (trim, split, speed, volume, copy, swap), use the `hyperframes timeline` edit commands (`hyperframes-cli` skill) or the exact attribute forms in the `hyperframes` skill's `references/format.md`.",
+  "- For timeline edits (trim, split, speed, volume, copy, swap), use the exact attribute forms in the `hyperframes` skill's `references/format.md`.",
   "- Prefer existing inline styles or existing CSS rules for this element over adding unrelated selectors.",
 ];
 
@@ -152,10 +152,10 @@ export function buildElementAgentPrompt({
   };
 
   const lines = [
-    "## HyperFrames element edit request v1",
+    "## Element edit request v1",
     "Schema version: 1",
     "",
-    userInstruction?.trim() || "Edit this selected HyperFrames element.",
+    userInstruction?.trim() || "Edit this selected element.",
     "",
     `Composition: ${promptField(selection.compositionPath)}`,
     `Playback time: ${formatTime(currentTime)}`,
@@ -211,10 +211,10 @@ export function buildPickerAgentPrompt({
   userInstruction?: string;
 }): string {
   const lines = [
-    "## HyperFrames element edit request v1",
+    "## Element edit request v1",
     "Schema version: 1",
     "",
-    userInstruction?.trim() || "Edit this selected HyperFrames element.",
+    userInstruction?.trim() || "Edit this selected element.",
   ];
 
   if (!selection) return lines.join("\n");

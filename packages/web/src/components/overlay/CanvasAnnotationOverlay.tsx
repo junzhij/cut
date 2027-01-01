@@ -25,6 +25,7 @@ import { isImeComposing, localizeServerError, useI18n } from "../../lib/i18n";
 import { callLocalStudioTool, getWebMcpBridgeSnapshot } from "../../lib/webmcpBridge";
 import { useRehearsalStore } from "../../stores/rehearsalStore";
 import { useSessionStore } from "../../stores/sessionStore";
+import { usePicked } from "../../stores/usePicked";
 import { useUiStore, type OverlayToolMode } from "../../stores/uiStore";
 
 interface CanvasAnnotationOverlayProps {
@@ -63,7 +64,7 @@ export function CanvasAnnotationOverlay({
   const { locale, l } = useI18n();
   const previewIframe = usePreviewIframeStore((s) => s.iframe);
   const { overlayTool, setOverlayTool } = useUiStore();
-  const { pendingEdits, addPendingEdit } = useSessionStore();
+  const { pendingEdits, addPendingEdit } = usePicked(useSessionStore, "pendingEdits", "addPendingEdit");
 
   const [surfaceEl, setSurfaceEl] = useState<HTMLElement | null>(null);
   const [surfaceSize, setSurfaceSize] = useState<{ width: number; height: number }>({
