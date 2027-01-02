@@ -21,6 +21,7 @@ import {
   Layout,
   Moon,
   Palette,
+  PencilSimple,
   SidebarSimple,
   SlidersHorizontal,
   SpinnerGap,
@@ -55,6 +56,7 @@ interface WorkspaceHeaderProps {
   studioHeaderState?: StudioHostHeaderState | null;
   onBackHome: () => void;
   onSelectProject: (projectId: string) => void;
+  onEditProject: () => void;
 }
 
 function PresetSchematic({ id, active }: { id: WorkspacePreset; active: boolean }) {
@@ -104,6 +106,7 @@ export function WorkspaceHeader({
   studioHeaderState = null,
   onBackHome,
   onSelectProject,
+  onEditProject,
 }: WorkspaceHeaderProps) {
   const { locale, l } = useI18n();
   const authenticated = useAuthStore((s) => s.status?.authenticated ?? false);
@@ -353,6 +356,16 @@ export function WorkspaceHeader({
 
           {project && (
             <>
+              <button
+                type="button"
+                data-testid="workspace-edit-project-btn"
+                onClick={onEditProject}
+                className="cut-btn-ghost h-7 w-7 hidden sm:inline-flex items-center justify-center shrink-0"
+                title={l("编辑项目信息", "Edit project details")}
+                aria-label={l("编辑项目信息", "Edit project details")}
+              >
+                <PencilSimple size={13} />
+              </button>
               <span
                 className="hidden 2xl:inline-block text-[10px] cut-mono px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap"
                 style={{

@@ -634,7 +634,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
     title: "Create, import, update, or unregister a Cut project",
     readOnly: false,
     description:
-      "Manage video project lifecycle without physical deletion: create a new project (with aspectRatio, duration, fps, optional Brand Kit, initial script, and one-shot global library asset/reference imports), import an existing local project folder, update project metadata/canvas specs, or unregister an external imported project from Cut's list without touching disk files.",
+      "Manage video project lifecycle without physical deletion: create a new project (with aspectRatio, duration, fps, optional Brand Kit, initial script, and one-shot global library asset/reference imports), import an existing local project folder, update a project's details (name, description, aspect ratio, duration, fps; pass only what changes), or unregister an external imported project from Cut's list without touching disk files.",
     inputSchema: {
       type: "object",
       properties: {
@@ -655,7 +655,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         description: {
           type: "string",
           maxLength: 2000,
-          description: "Project description or creative brief.",
+          description: "Project description or creative brief, shown on the project card. An empty string clears it on 'update'.",
         },
         dir: {
           type: "string",
@@ -669,19 +669,19 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         aspectRatio: {
           type: "string",
           enum: ["16:9", "9:16", "1:1"],
-          description: "Canvas aspect ratio preset (default '16:9').",
+          description: "Canvas aspect ratio: 1920x1080, 1080x1920 or 1080x1080 (default '16:9' on 'create'). On 'update' it resizes the canvas but does not lay out the scene again, so check the picture afterwards.",
         },
         fps: {
           type: "integer",
           minimum: 1,
           maximum: 120,
-          description: "Frames per second (default 30).",
+          description: "Frames per second (default 30 on 'create').",
         },
         duration: {
           type: "number",
           minimum: 0.5,
           maximum: 3600,
-          description: "Composition duration in seconds (default 10).",
+          description: "Composition duration in seconds (default 10 on 'create'). On 'update' it moves the end of the video; clips keep their own times.",
         },
         brandKitId: {
           type: "string",
@@ -717,7 +717,7 @@ const APP_EXTRA_TOOL_DEFINITIONS: readonly StudioMcpToolDefinition[] = [
         },
         syncIndexHtml: {
           type: "boolean",
-          description: "For action='update': also update #root data-width/data-height/data-duration in index.html when writable (default true).",
+          description: "For action='update': also write size, duration and fps to the root element of index.html (default true; leave it on).",
         },
         autoDispatchPrompt: {
           type: "boolean",

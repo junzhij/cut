@@ -64,6 +64,7 @@ import { FloatingPanelWindow } from "./FloatingPanelWindow";
 import { ResizeSplitter } from "./ResizeSplitter";
 import { limitSize, stepSize, type SizeLimits } from "./resizeUtils";
 import type { StandalonePanelKind } from "./StandalonePanelView";
+import { EditProjectModal } from "../home/EditProjectModal";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
 interface StudioWorkspaceProps {
@@ -107,6 +108,7 @@ export function StudioWorkspace({
   onStudioHeaderStateChange,
 }: StudioWorkspaceProps) {
   const { l, locale } = useI18n();
+  const [editingProject, setEditingProject] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
   const showNotice = (text: string, isError = false) => setNotice({ text, isError });
   const describeError = (err: unknown) =>
@@ -701,6 +703,7 @@ export function StudioWorkspace({
         studioHeaderState={studioHeaderState}
         onBackHome={onBackHome}
         onSelectProject={onSelectProject}
+        onEditProject={() => setEditingProject(true)}
       />
 
       <div className="flex-1 min-h-0 flex overflow-clip relative">
@@ -913,6 +916,10 @@ export function StudioWorkspace({
           </FloatingPanelWindow>
         )}
       </div>
+
+      {editingProject && project && (
+        <EditProjectModal project={project} onClose={() => setEditingProject(false)} />
+      )}
 
       {notice && (
         <div

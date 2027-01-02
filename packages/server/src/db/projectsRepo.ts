@@ -164,6 +164,18 @@ export class ProjectsRepo {
     return this.getById(id);
   }
 
+  /** Records what index.html already says, so it does not count as an edit (`updated_at` stays). */
+  setSpecs(
+    id: string,
+    specs: Pick<ProjectRecord, "aspectRatio" | "width" | "height" | "fps" | "duration">,
+  ): void {
+    this.db
+      .query(
+        "UPDATE projects SET aspect_ratio = ?, width = ?, height = ?, fps = ?, duration = ? WHERE id = ?",
+      )
+      .run(specs.aspectRatio, specs.width, specs.height, specs.fps, specs.duration, id);
+  }
+
   touch(id: string): void {
     this.db.query("UPDATE projects SET updated_at = ? WHERE id = ?").run(Date.now(), id);
   }

@@ -1,4 +1,5 @@
 import {
+  CUT_VERSION,
   getSessionScope,
   isKnownAppTool,
   isKnownLibraryTool,
@@ -881,7 +882,7 @@ export class AntigravityAcpAdapter implements CodingAgentAdapter {
       const initRes = await sendRpc("initialize", {
         protocolVersion: 1,
         clientCapabilities: {},
-        clientInfo: { name: "cut-studio", version: "0.1.0" },
+        clientInfo: { name: "cut-studio", version: CUT_VERSION },
       });
 
       const agentCaps =

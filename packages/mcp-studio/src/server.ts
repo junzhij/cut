@@ -2,6 +2,7 @@ import {
   APP_LEGACY_TOOL_NAMES,
   APP_TOOL_DEFINITIONS,
   APP_TOOL_NAMES,
+  CUT_VERSION,
   LIBRARY_TOOL_DEFINITIONS,
   LIBRARY_TOOL_NAMES,
   normalizeToolFailure,
@@ -19,15 +20,15 @@ export type McpServerScope = "studio" | "app" | "library";
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 export const MCP_SERVER_INFO = {
   name: "cut-studio-mcp",
-  version: "0.1.0",
+  version: CUT_VERSION,
 } as const;
 export const MCP_APP_SERVER_INFO = {
   name: "cut-app-mcp",
-  version: "0.1.0",
+  version: CUT_VERSION,
 } as const;
 export const MCP_LIBRARY_SERVER_INFO = {
   name: "cut-library-mcp",
-  version: "0.1.0",
+  version: CUT_VERSION,
 } as const;
 
 export function parseMcpScope(

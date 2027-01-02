@@ -56,6 +56,7 @@ Work with two things together:
 | Put a motion on the timeline with your texts and colors | \`motion_insert\` with \`values\` |
 | Tidy the library | \`library_audit\`, then \`library_batch_organize\` |
 | Use, update or read a brand | \`brand_list_kits\`, \`brand_get_kit\`, \`project_brand\` |
+| Change this project's name, description, aspect ratio, duration or frame rate | \`project_manage\` with \`action: "update"\` and only the fields that change. It also updates the root of \`index.html\`; after a new ratio or duration, adjust the layout and clip times yourself |
 | Manage reference videos or the script | \`project_references\`, \`project_script\` |
 | Look at or hand work to another project | \`project_list\`, \`project_get\`, \`project_dispatch_task\`; \`project_list_sessions\` with \`sessionId\` and \`waitSeconds\` tells you when it is done |
 

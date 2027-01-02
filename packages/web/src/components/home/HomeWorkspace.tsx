@@ -77,6 +77,8 @@ import { AppProducerPane } from "../chat/AppProducerPane";
 import { LocaleToggle } from "../common/LocaleToggle";
 import { WorkstationStatusPill } from "../desktop/WorkstationStatusPill";
 import { getBrandTriSwatchFromColors } from "../panels/panelUtils";
+import { AspectGlyph, AspectRatioPicker } from "./AspectRatioPicker";
+import { EditProjectModal } from "./EditProjectModal";
 import { ImportDirectoryModal } from "./ImportDirectoryModal";
 import {
   deriveProjectName,
@@ -96,12 +98,6 @@ import {
 interface HomeWorkspaceProps {
   onOpenProject: (projectId: string, initialPrompt?: string) => void;
 }
-
-const ASPECT_OPTIONS: Array<{ id: AspectRatioPreset; label: string; sub: string }> = [
-  { id: "16:9", label: "16:9", sub: "1920×1080" },
-  { id: "9:16", label: "9:16", sub: "1080×1920" },
-  { id: "1:1", label: "1:1", sub: "1080×1080" },
-];
 
 const DURATION_OPTIONS = [5, 10, 15, 30];
 const MAX_REFERENCE_BYTES = 512 * 1024 * 1024;
@@ -129,29 +125,6 @@ type HomeBrandSelection =
   | { kind: "none" }
   | { kind: "global"; id: string }
   | { kind: "preset"; id: string };
-
-function AspectGlyph({ ratio, active = false }: { ratio: AspectRatioPreset; active?: boolean }) {
-  const stroke = active ? "var(--cut-accent-green)" : "currentColor";
-  if (ratio === "16:9") {
-    return (
-      <svg width="14" height="10" viewBox="0 0 14 10" fill="none" aria-hidden="true" className="shrink-0">
-        <rect x="0.75" y="1.25" width="12.5" height="7.5" rx="1.2" stroke={stroke} strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  if (ratio === "9:16") {
-    return (
-      <svg width="9" height="13" viewBox="0 0 9 13" fill="none" aria-hidden="true" className="shrink-0">
-        <rect x="1" y="0.75" width="7" height="11.5" rx="1.2" stroke={stroke} strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true" className="shrink-0">
-      <rect x="0.85" y="0.85" width="9.3" height="9.3" rx="1.2" stroke={stroke} strokeWidth="1.2" />
-    </svg>
-  );
-}
 
 function BrandSwatchChip({ colors }: { colors: readonly BrandColorToken[] | undefined }) {
   const [bg, ink, accent] = getBrandTriSwatchFromColors(colors);
@@ -263,7 +236,6 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     error: projectLoadError,
     loadProjects,
     createProject,
-    updateProject,
     deleteProject,
   } = useProjectStore();
   const { agents, loadAgentsStatus } = usePicked(useSessionStore, "agents", "loadAgentsStatus");
@@ -320,15 +292,13 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [renamingBusy, setRenamingBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingProject = projects.find((p) => p.id === editingId);
   const [projectActionError, setProjectActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const scriptRef = useRef<HTMLTextAreaElement | null>(null);
-  const renameInputRef = useRef<HTMLInputElement | null>(null);
   const brandMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -414,22 +384,19 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     };
   }, [brandMenuOpen]);
 
-  // Cancel inline delete confirmation or rename on Escape or click outside active card
+  // Cancel inline delete confirmation on Escape or click outside active card
   useEffect(() => {
-    const activeCardId = confirmDeleteId ?? renamingId;
-    if (!activeCardId) return;
+    if (!confirmDeleteId) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !isBlockingModalOpen() && !isImeComposing(e)) {
         if (!deletingId) setConfirmDeleteId(null);
-        if (!renamingBusy) setRenamingId(null);
       }
     };
     const onMouseDown = (e: MouseEvent) => {
       const target = e.target instanceof Element ? e.target : null;
       const card = target?.closest("[data-project-card]");
-      if (card?.getAttribute("data-project-card") === activeCardId) return;
-      if (confirmDeleteId && !deletingId) setConfirmDeleteId(null);
-      if (renamingId && !renamingBusy) setRenamingId(null);
+      if (card?.getAttribute("data-project-card") === confirmDeleteId) return;
+      if (!deletingId) setConfirmDeleteId(null);
     };
     window.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onMouseDown);
@@ -437,16 +404,7 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("mousedown", onMouseDown);
     };
-  }, [confirmDeleteId, renamingId, deletingId, renamingBusy]);
-
-  useEffect(() => {
-    if (renamingId) {
-      window.requestAnimationFrame(() => {
-        renameInputRef.current?.focus();
-        renameInputRef.current?.select();
-      });
-    }
-  }, [renamingId]);
+  }, [confirmDeleteId, deletingId]);
 
   const handleSetViewMode = (next: ProjectViewMode) => {
     setViewMode(next);
@@ -742,32 +700,10 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
     }
   };
 
-  const handleStartRename = (project: ProjectRecord) => {
+  const handleStartEdit = (project: ProjectRecord) => {
     setConfirmDeleteId(null);
     setProjectActionError(null);
-    setRenamingId(project.id);
-    setRenameDraft(project.name);
-  };
-
-  const handleCommitRename = async (project: ProjectRecord) => {
-    const trimmed = renameDraft.trim();
-    if (!trimmed || trimmed === project.name) {
-      setRenamingId(null);
-      return;
-    }
-    if (renamingBusy) return;
-    setRenamingBusy(true);
-    setProjectActionError(null);
-    try {
-      await updateProject(project.id, trimmed);
-      setRenamingId(null);
-    } catch (err) {
-      setProjectActionError(
-        err instanceof Error ? err.message : l("重命名项目失败", "Failed to rename project"),
-      );
-    } finally {
-      setRenamingBusy(false);
-    }
+    setEditingId(project.id);
   };
 
   const handleResetFilters = () => {
@@ -1303,31 +1239,11 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {/* Aspect Ratio Segmented Track */}
-                  <div
-                    data-testid="home-aspect-group"
-                    className="cut-segmented inline-flex items-center gap-0.5 shrink-0"
-                  >
-                    {ASPECT_OPTIONS.map((opt) => {
-                      const active = aspectRatio === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-active={active ? "true" : "false"}
-                          onClick={() => setAspectRatio(opt.id)}
-                          title={opt.sub}
-                          className="cut-segmented-item h-7 px-2 text-[11px] cut-mono inline-flex items-center gap-1.5 whitespace-nowrap"
-                          style={{
-                            color: active ? "var(--cut-heading)" : "var(--cut-text-secondary)",
-                            fontWeight: active ? 600 : 400,
-                          }}
-                        >
-                          <AspectGlyph ratio={opt.id} active={active} />
-                          <span>{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <AspectRatioPicker
+                    testId="home-aspect-group"
+                    value={aspectRatio}
+                    onChange={setAspectRatio}
+                  />
 
                   {/* Duration Segmented Track */}
                   <div
@@ -2378,7 +2294,6 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
               >
                 {filteredProjects.map((p) => {
                   const confirming = confirmDeleteId === p.id;
-                  const renaming = renamingId === p.id;
                   const modeBadge =
                     p.source === "managed" ? localizeProjectMode(p.mode, locale) : null;
                   const compactPath = formatCompactProjectPath(p.dir);
@@ -2386,12 +2301,12 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                     <article
                       key={p.id}
                       data-project-card={p.id}
-                      draggable={!confirming && !renaming}
+                      draggable={!confirming}
                       onDragStart={(e) => handleProjectDragStart(e, p)}
                       onDragEnd={() => setGlobalResourceDragging(false)}
                       className="cut-project-card flex flex-col justify-between cursor-pointer group"
                       onClick={() => {
-                        if (!confirming && !renaming) onOpenProject(p.id);
+                        if (!confirming) onOpenProject(p.id);
                       }}
                     >
                       {/* Top Cinema Viewfinder Stage */}
@@ -2440,72 +2355,31 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                       {/* Card Body */}
                       <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
                         <div className="space-y-2">
-                          {renaming ? (
-                            <div
-                              className="flex items-center gap-1.5"
-                              onClick={(e) => e.stopPropagation()}
+                          <div className="min-w-0">
+                            <h3
+                              className="text-[13.5px] font-semibold tracking-[-0.01em] truncate"
+                              style={{ color: "var(--cut-heading)" }}
+                              title={p.name}
                             >
-                              <input
-                                ref={renameInputRef}
-                                type="text"
-                                data-testid="project-rename-input"
-                                value={renameDraft}
-                                disabled={renamingBusy}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (isImeComposing(e)) return;
-                                  if (e.key === "Enter") {
-                                    e.preventDefault();
-                                    void handleCommitRename(p);
-                                  } else if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    setRenamingId(null);
-                                  }
-                                }}
-                                className="cut-input flex-1 min-w-0 h-7 px-2 text-[12.5px] font-medium"
-                              />
-                              <button
-                                type="button"
-                                data-testid="project-rename-save"
-                                disabled={renamingBusy || !renameDraft.trim()}
-                                onClick={() => void handleCommitRename(p)}
-                                aria-label={l("保存名称", "Save name")}
-                                className="cut-btn-primary h-7 w-7 inline-flex items-center justify-center shrink-0"
-                              >
-                                {renamingBusy ? (
-                                  <SpinnerGap size={12} className="animate-spin" />
-                                ) : (
-                                  <Check size={12} />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={renamingBusy}
-                                onClick={() => setRenamingId(null)}
-                                aria-label={l("取消重命名", "Cancel rename")}
-                                className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center shrink-0"
-                              >
-                                <X size={12} />
-                              </button>
+                              {p.name}
+                            </h3>
+                            <div
+                              className="text-[11px] cut-mono truncate mt-0.5"
+                              style={{ color: "var(--cut-text-tertiary)" }}
+                              title={p.dir}
+                            >
+                              {compactPath}
                             </div>
-                          ) : (
-                            <div className="min-w-0">
-                              <h3
-                                className="text-[13.5px] font-semibold tracking-[-0.01em] truncate"
-                                style={{ color: "var(--cut-heading)" }}
-                                title={p.name}
+                            {p.description && (
+                              <p
+                                className="text-[11.5px] truncate mt-1"
+                                style={{ color: "var(--cut-text-secondary)" }}
+                                title={p.description}
                               >
-                                {p.name}
-                              </h3>
-                              <div
-                                className="text-[11px] cut-mono truncate mt-0.5"
-                                style={{ color: "var(--cut-text-tertiary)" }}
-                                title={p.dir}
-                              >
-                                {compactPath}
-                              </div>
-                            </div>
-                          )}
+                                {p.description}
+                              </p>
+                            )}
+                          </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] cut-mono">
                             <span
@@ -2581,11 +2455,11 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                             <div className="flex items-center gap-0.5 shrink-0">
                               <button
                                 type="button"
-                                data-testid="project-rename-btn"
-                                onClick={() => handleStartRename(p)}
+                                data-testid="project-edit-btn"
+                                onClick={() => handleStartEdit(p)}
                                 className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center opacity-70 sm:opacity-55 group-hover:opacity-100"
-                                title={l("重命名项目", "Rename project")}
-                                aria-label={l(`重命名 ${p.name}`, `Rename ${p.name}`)}
+                                title={l("编辑项目信息", "Edit project details")}
+                                aria-label={l(`编辑 ${p.name} 的项目信息`, `Edit details of ${p.name}`)}
                               >
                                 <PencilSimple size={13} />
                               </button>
@@ -2593,7 +2467,6 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                                 type="button"
                                 data-testid="project-delete-btn"
                                 onClick={() => {
-                                  setRenamingId(null);
                                   setConfirmDeleteId(p.id);
                                 }}
                                 className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center opacity-70 sm:opacity-55 group-hover:opacity-100"
@@ -2623,119 +2496,32 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
               <div data-testid="home-projects-list" className="space-y-2">
                 {filteredProjects.map((p) => {
                   const confirming = confirmDeleteId === p.id;
-                  const renaming = renamingId === p.id;
                   const compactPath = formatCompactProjectPath(p.dir);
                   return (
                     <article
                       key={p.id}
                       data-project-card={p.id}
-                      draggable={!confirming && !renaming}
+                      draggable={!confirming}
                       onDragStart={(e) => handleProjectDragStart(e, p)}
                       onDragEnd={() => setGlobalResourceDragging(false)}
                       className="cut-project-row px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 cursor-pointer group"
                       onClick={() => {
-                        if (!confirming && !renaming) onOpenProject(p.id);
+                        if (!confirming) onOpenProject(p.id);
                       }}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <ProjectViewfinderFrame project={p} compact />
                         <div className="min-w-0 flex-1">
-                          {renaming ? (
-                            <div
-                              className="flex items-center gap-1.5 w-full sm:max-w-[440px]"
-                              onClick={(e) => e.stopPropagation()}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <h3
+                              className="text-[13px] font-semibold truncate min-w-0"
+                              style={{ color: "var(--cut-heading)" }}
+                              title={p.name}
                             >
-                              <input
-                                ref={renameInputRef}
-                                type="text"
-                                data-testid="project-rename-input"
-                                value={renameDraft}
-                                disabled={renamingBusy}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (isImeComposing(e)) return;
-                                  if (e.key === "Enter") {
-                                    e.preventDefault();
-                                    void handleCommitRename(p);
-                                  } else if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    setRenamingId(null);
-                                  }
-                                }}
-                                className="cut-input flex-1 min-w-0 h-8 sm:h-7 px-2.5 text-[12.5px] font-medium"
-                              />
-                              <button
-                                type="button"
-                                data-testid="project-rename-save"
-                                disabled={renamingBusy || !renameDraft.trim()}
-                                onClick={() => void handleCommitRename(p)}
-                                aria-label={l("保存名称", "Save name")}
-                                className="cut-btn-primary h-8 w-8 sm:h-7 sm:w-7 inline-flex items-center justify-center shrink-0"
-                              >
-                                {renamingBusy ? (
-                                  <SpinnerGap size={12} className="animate-spin" />
-                                ) : (
-                                  <Check size={12} />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={renamingBusy}
-                                onClick={() => setRenamingId(null)}
-                                aria-label={l("取消重命名", "Cancel rename")}
-                                className="cut-btn-ghost h-8 w-8 sm:h-7 sm:w-7 inline-flex items-center justify-center shrink-0"
-                              >
-                                <X size={12} />
-                              </button>
-                            </div>
-                          ) : (
-                            <>
-                              <div className="flex items-center gap-2 min-w-0">
-                                <h3
-                                  className="text-[13px] font-semibold truncate min-w-0"
-                                  style={{ color: "var(--cut-heading)" }}
-                                  title={p.name}
-                                >
-                                  {p.name}
-                                </h3>
-                                <span
-                                  className="hidden sm:inline-flex text-[9.5px] cut-mono px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap"
-                                  style={{
-                                    background:
-                                      p.source === "imported"
-                                        ? "var(--cut-accent-blue-light)"
-                                        : "var(--cut-bg)",
-                                    border: `1px solid ${
-                                      p.source === "imported"
-                                        ? "var(--cut-accent-blue-border)"
-                                        : "var(--cut-border)"
-                                    }`,
-                                    color:
-                                      p.source === "imported"
-                                        ? "var(--cut-accent-blue)"
-                                        : "var(--cut-text-secondary)",
-                                  }}
-                                >
-                                  {localizeProjectSource(p.source, locale)}
-                                </span>
-                              </div>
-                              <div
-                                className="text-[11px] cut-mono truncate mt-0.5"
-                                style={{ color: "var(--cut-text-tertiary)" }}
-                                title={p.dir}
-                              >
-                                {compactPath}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {!renaming && (
-                        <div className="cut-project-row-meta flex items-center justify-between sm:justify-end gap-2 sm:gap-3 pt-2 sm:pt-0 shrink-0">
-                          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 text-[10.5px] sm:text-[11px] cut-mono">
+                              {p.name}
+                            </h3>
                             <span
-                              className="sm:hidden text-[9.5px] px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap"
+                              className="hidden sm:inline-flex text-[9.5px] cut-mono px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap"
                               style={{
                                 background:
                                   p.source === "imported"
@@ -2754,101 +2540,141 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
                             >
                               {localizeProjectSource(p.source, locale)}
                             </span>
-                            <span
-                              className="px-1.5 sm:px-2 py-0.5 rounded whitespace-nowrap md:min-w-[172px] md:text-center"
-                              style={{
-                                background: "var(--cut-bg)",
-                                border: "1px solid var(--cut-border)",
-                                color: "var(--cut-text-secondary)",
-                              }}
-                            >
-                              <span className="md:hidden">
-                                {p.aspectRatio} · {p.duration}s
-                              </span>
-                              <span className="hidden md:inline">
-                                {p.aspectRatio} · {p.width}×{p.height} · {p.duration}s
-                              </span>
-                            </span>
-                            <span
-                              className="hidden sm:inline md:w-[74px] md:text-right truncate"
-                              style={{ color: "var(--cut-text-tertiary)" }}
-                            >
-                              {formatRelativeTime(p.updatedAt, locale)}
-                            </span>
                           </div>
-
                           <div
-                            className="flex items-center gap-1 shrink-0"
-                            onClick={(e) => e.stopPropagation()}
+                            className="text-[11px] cut-mono truncate mt-0.5"
+                            style={{ color: "var(--cut-text-tertiary)" }}
+                            title={p.dir}
                           >
-                            {confirming ? (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={deletingId === p.id}
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="cut-btn-ghost px-2 py-1 text-[11px] whitespace-nowrap"
-                                >
-                                  {l("取消", "Cancel")}
-                                </button>
-                                <button
-                                  type="button"
-                                  data-testid="project-confirm-delete"
-                                  disabled={deletingId === p.id}
-                                  onClick={() => void handleDelete(p, p.source === "managed")}
-                                  className="px-2 py-1 rounded text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
-                                  style={{
-                                    background: "var(--cut-accent-red-light)",
-                                    border: "1px solid var(--cut-accent-red-border)",
-                                    color: "var(--cut-accent-red)",
-                                  }}
-                                >
-                                  {deletingId === p.id && (
-                                    <SpinnerGap size={11} className="animate-spin" />
-                                  )}
-                                  {p.source === "managed"
-                                    ? l("删除文件", "Delete Files")
-                                    : l("移除挂载", "Unlink")}
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  data-testid="project-rename-btn"
-                                  onClick={() => handleStartRename(p)}
-                                  className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center opacity-70 sm:opacity-55 group-hover:opacity-100"
-                                  title={l("重命名项目", "Rename project")}
-                                  aria-label={l(`重命名 ${p.name}`, `Rename ${p.name}`)}
-                                >
-                                  <PencilSimple size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  data-testid="project-delete-btn"
-                                  onClick={() => {
-                                    setRenamingId(null);
-                                    setConfirmDeleteId(p.id);
-                                  }}
-                                  className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center opacity-70 sm:opacity-55 group-hover:opacity-100"
-                                  title={l("移除项目", "Remove project")}
-                                  aria-label={l(`删除 ${p.name}`, `Delete ${p.name}`)}
-                                >
-                                  <Trash size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenProject(p.id)}
-                                  className="cut-btn-secondary h-7 px-2.5 ml-1 text-[11.5px] inline-flex items-center gap-1 whitespace-nowrap"
-                                >
-                                  {l("打开", "Open")}
-                                  <ArrowRight size={12} />
-                                </button>
-                              </>
-                            )}
+                            {compactPath}
                           </div>
+                          {p.description && (
+                            <p
+                              className="text-[11.5px] truncate mt-1"
+                              style={{ color: "var(--cut-text-secondary)" }}
+                              title={p.description}
+                            >
+                              {p.description}
+                            </p>
+                          )}
                         </div>
-                      )}
+                      </div>
+
+                      <div className="cut-project-row-meta flex items-center justify-between sm:justify-end gap-2 sm:gap-3 pt-2 sm:pt-0 shrink-0">
+                        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 text-[10.5px] sm:text-[11px] cut-mono">
+                          <span
+                            className="sm:hidden text-[9.5px] px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap"
+                            style={{
+                              background:
+                                p.source === "imported"
+                                  ? "var(--cut-accent-blue-light)"
+                                  : "var(--cut-bg)",
+                              border: `1px solid ${
+                                p.source === "imported"
+                                  ? "var(--cut-accent-blue-border)"
+                                  : "var(--cut-border)"
+                              }`,
+                              color:
+                                p.source === "imported"
+                                  ? "var(--cut-accent-blue)"
+                                  : "var(--cut-text-secondary)",
+                            }}
+                          >
+                            {localizeProjectSource(p.source, locale)}
+                          </span>
+                          <span
+                            className="px-1.5 sm:px-2 py-0.5 rounded whitespace-nowrap md:min-w-[172px] md:text-center"
+                            style={{
+                              background: "var(--cut-bg)",
+                              border: "1px solid var(--cut-border)",
+                              color: "var(--cut-text-secondary)",
+                            }}
+                          >
+                            <span className="md:hidden">
+                              {p.aspectRatio} · {p.duration}s
+                            </span>
+                            <span className="hidden md:inline">
+                              {p.aspectRatio} · {p.width}×{p.height} · {p.duration}s
+                            </span>
+                          </span>
+                          <span
+                            className="hidden sm:inline md:w-[74px] md:text-right truncate"
+                            style={{ color: "var(--cut-text-tertiary)" }}
+                          >
+                            {formatRelativeTime(p.updatedAt, locale)}
+                          </span>
+                        </div>
+
+                        <div
+                          className="flex items-center gap-1 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {confirming ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={deletingId === p.id}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="cut-btn-ghost px-2 py-1 text-[11px] whitespace-nowrap"
+                              >
+                                {l("取消", "Cancel")}
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="project-confirm-delete"
+                                disabled={deletingId === p.id}
+                                onClick={() => void handleDelete(p, p.source === "managed")}
+                                className="px-2 py-1 rounded text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                                style={{
+                                  background: "var(--cut-accent-red-light)",
+                                  border: "1px solid var(--cut-accent-red-border)",
+                                  color: "var(--cut-accent-red)",
+                                }}
+                              >
+                                {deletingId === p.id && (
+                                  <SpinnerGap size={11} className="animate-spin" />
+                                )}
+                                {p.source === "managed"
+                                  ? l("删除文件", "Delete Files")
+                                  : l("移除挂载", "Unlink")}
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                data-testid="project-edit-btn"
+                                onClick={() => handleStartEdit(p)}
+                                className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center opacity-70 sm:opacity-55 group-hover:opacity-100"
+                                title={l("编辑项目信息", "Edit project details")}
+                                aria-label={l(`编辑 ${p.name} 的项目信息`, `Edit details of ${p.name}`)}
+                              >
+                                <PencilSimple size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="project-delete-btn"
+                                onClick={() => {
+                                  setConfirmDeleteId(p.id);
+                                }}
+                                className="cut-btn-ghost h-7 w-7 inline-flex items-center justify-center opacity-70 sm:opacity-55 group-hover:opacity-100"
+                                title={l("移除项目", "Remove project")}
+                                aria-label={l(`删除 ${p.name}`, `Delete ${p.name}`)}
+                              >
+                                <Trash size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenProject(p.id)}
+                                className="cut-btn-secondary h-7 px-2.5 ml-1 text-[11.5px] inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                {l("打开", "Open")}
+                                <ArrowRight size={12} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
                     </article>
                   );
                 })}
@@ -2883,6 +2709,9 @@ export function HomeWorkspace({ onOpenProject }: HomeWorkspaceProps) {
         onClose={() => setImportModalOpen(false)}
         onImported={(id) => onOpenProject(id)}
       />
+      {editingProject && (
+        <EditProjectModal project={editingProject} onClose={() => setEditingId(null)} />
+      )}
     </div>
   );
 }

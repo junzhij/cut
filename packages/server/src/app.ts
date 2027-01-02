@@ -320,7 +320,14 @@ export async function createCutApp(options: CreateCutAppOptions = {}): Promise<C
         studioHandle.ensureProjectWatched(id, dir);
         studioHandle.emitProjectsChange(reason, id);
       },
-      onProjectUpdated: (id) => studioHandle.emitProjectsChange("updated", id),
+      onProjectUpdated: (id, indexHtmlChanged) => {
+        const project = indexHtmlChanged ? projectsRepo.getById(id) : null;
+        if (project) {
+          studioHandle.invalidateProjectSignature(project.dir);
+          studioHandle.emitFileChange(id, "index.html");
+        }
+        studioHandle.emitProjectsChange("updated", id);
+      },
       onProjectDeleted: (id, dir) => {
         studioHandle.unwatchProject(dir);
         studioHandle.emitProjectsChange("deleted", id);

@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentProviderId, AgentStatusInfo } from "@cut/shared";
+import { CUT_VERSION, type AgentProviderId, type AgentStatusInfo } from "@cut/shared";
 import {
   resolveAntigravityModels,
   resolveClaudeModels,
@@ -397,7 +397,7 @@ export function getSandboxStatus(): AgentStatusInfo {
     name: "Cut Sandbox (Built-in)",
     tagline: "Deterministic built-in agent with real MCP & HTML/GSAP editing",
     installed: true,
-    version: "0.1.0",
+    version: CUT_VERSION,
     authenticated: true,
     authDetail: "Built-in ready (zero external keys required)",
     models: [

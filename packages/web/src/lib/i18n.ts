@@ -941,6 +941,7 @@ const SERVER_ERROR_ZH: Record<string, string> = {
   // Projects, FS & sessions
   "Project not found": "未找到该项目",
   "Project name is required": "请输入项目名称",
+  "Cannot write index.html, so the project was not changed": "无法写入 index.html，项目信息没有改动",
   "dir is required": "请选择项目目录路径",
   "Directory path is required": "请选择项目目录路径",
   "No allowed filesystem roots are configured or accessible": "未配置或无法访问允许的宿主机根目录",

@@ -49,6 +49,7 @@ const APP_PRODUCER_MANUAL_MD = `# Cut 总制片智能体（Application Producer 
 - 只需替换文字和颜色时，直接调用 \`motion_insert({ projectId, motionId, start, values })\`；需要调整画面的，用 \`project_dispatch_task\` 派发，并在 prompt 里写明 \`motionId\`、出现时间和参数。
 
 ### 5. 全站工程与资产盘点（\`#workspace-audit\`）
+- 用户要改某个工程的名称、简介、画幅、时长或帧率时，直接调用 \`project_manage(action="update", projectId, ...)\`，只传要改的字段；多个工程逐个调用。改画幅或时长不会重新排版，需要时再用 \`project_dispatch_task\` 派发调整。
 - 组合调用 \`project_list\`、\`library_audit\`、\`brand_list_kits\`（必要时结合 \`project_get\` 与 \`project_list_sessions\`），输出结构化盘点报告与下一步统筹建议。
 `;
 

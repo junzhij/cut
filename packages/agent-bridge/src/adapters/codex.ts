@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
+  CUT_VERSION,
   getSessionScope,
   type AgentStatusInfo,
   type PermissionMode,
@@ -367,7 +368,7 @@ async function runCodexAppServer(
 
   try {
     await sendRpc("initialize", {
-      clientInfo: { name: "cut-studio", version: "0.1.0" },
+      clientInfo: { name: "cut-studio", version: CUT_VERSION },
     });
     writeRpc({ jsonrpc: "2.0", method: "initialized", params: {} });
 
