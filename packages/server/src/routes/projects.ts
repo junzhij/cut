@@ -8,6 +8,7 @@ import type {
 } from "@cut/shared";
 import { Hono } from "hono";
 import type { PendingEditsRepo } from "../db/pendingEditsRepo.js";
+import { SPEC_KEYS } from "../projects/compositionSpecs.js";
 import { FsAccessDeniedError, FsNotFoundError } from "../projects/fsBrowse.js";
 import { uploadProjectReferences } from "../media/referenceService.js";
 import { MAX_REFERENCE_UPLOAD_BYTES, type ProjectService } from "../projects/projectService.js";
@@ -24,7 +25,7 @@ export interface ProjectRoutesDeps {
   skillsService: SkillsService;
   pendingEditsRepo: PendingEditsRepo;
   onProjectCreated?: (projectId: string, dir: string, reason?: "created" | "imported") => void;
-  onProjectUpdated?: (projectId: string) => void;
+  onProjectUpdated?: (projectId: string, indexHtmlChanged: boolean) => void;
   onProjectDeleted?: (projectId: string, dir: string) => void;
   onReferencesMutated?: (projectId: string, reason?: "updated" | "reordered" | "analyzed" | "reconciled") => void;
 }
@@ -78,10 +79,17 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): Hono {
     if (!body) {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
-    const project = deps.projectService.updateProject(id, body);
-    if (!project) return c.json({ error: "Project not found" }, 404);
-    deps.onProjectUpdated?.(id);
-    return c.json({ project });
+    const before = deps.projectService.getProject(id);
+    if (!before) return c.json({ error: "Project not found" }, 404);
+    try {
+      const project = deps.projectService.updateProject(id, body, { syncIndexHtml: true });
+      if (!project) return c.json({ error: "Project not found" }, 404);
+      deps.onProjectUpdated?.(id, SPEC_KEYS.some((key) => project[key] !== before[key]));
+      return c.json({ project });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ error: msg }, 400);
+    }
   });
 
   app.delete("/api/cut/projects/:id", async (c) => {

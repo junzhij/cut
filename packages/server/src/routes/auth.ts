@@ -1,4 +1,4 @@
-import type { AuthStatusResponse, LocalToolsStatus, LoginRequest } from "@cut/shared";
+import { CUT_VERSION, type AuthStatusResponse, type LocalToolsStatus, type LoginRequest } from "@cut/shared";
 import { findFfBinary } from "@cut/parsers/ff-binaries";
 import { Hono } from "hono";
 import { deleteCookie, setCookie } from "hono/cookie";
@@ -28,7 +28,7 @@ export interface AuthRoutesOptions {
 
 export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
   const app = new Hono();
-  const version = opts.version ?? "0.1.0";
+  const version = opts.version ?? CUT_VERSION;
 
   app.get("/api/health", (c) => {
     return c.json({ ok: true, version });

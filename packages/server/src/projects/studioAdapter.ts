@@ -45,6 +45,7 @@ import {
   reconcileReferencePathDelete,
   reconcileReferencePathRename,
 } from "../media/referenceService.js";
+import { syncProjectSpecsFromIndex } from "./compositionSpecs.js";
 import { ensureLocalFontConfigFile, injectLocalCjkFontsIntoHtml } from "./localFonts.js";
 import { installOfflineRegistryBlock, listOfflineRegistryCatalog } from "./offlineRegistry.js";
 import { renameComposition } from "../templates/mountMotion.js";
@@ -373,6 +374,11 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
     }
   };
 
+  /** Keeps the project's size, duration and frame rate the same as in its index.html. */
+  const followIndexHtml = (projectId: string) => {
+    if (syncProjectSpecsFromIndex(projectsRepo, projectId)) emitProjectsChange("updated", projectId);
+  };
+
   const emitFileChangeForDir = (projectId: string, projectDir: string, relPath = ".") => {
     const absPath = relPath === "." ? resolve(projectDir) : resolve(projectDir, relPath);
     let version: string | null = null;
@@ -393,6 +399,7 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
     }
     const receipt = identifyFileWrite(absPath, version ?? DELETED_VERSION);
     const normRel = relPath.split("\\").join("/");
+    if (normRel === "." || normRel === "index.html") followIndexHtml(projectId);
     const isRefUpload = normRel === "assets/references" || normRel.startsWith("assets/references/");
     const isRenderFile = normRel === "renders" || normRel.startsWith("renders/");
     const reloads =
@@ -458,6 +465,10 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
       }
     };
 
+    // An edit made before the watcher was ready is not reported
+    watcher.on("ready", () => {
+      if (!shuttingDown) followIndexHtml(projectId);
+    });
     watcher.on("add", handleChange);
     watcher.on("change", handleChange);
     watcher.on("unlink", handleChange);
@@ -858,6 +869,9 @@ export function createCutStudioAdapter(options: CutStudioAdapterOptions): CutStu
       }
     },
   };
+
+  // index.html may have changed while Cut was closed, or before it kept these in step
+  for (const project of projectsRepo.list()) syncProjectSpecsFromIndex(projectsRepo, project.id);
 
   return {
     adapter,

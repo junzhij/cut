@@ -1,3 +1,4 @@
+export * from "./version.js";
 export * from "./auth.js";
 export * from "./project.js";
 export * from "./edits.js";

@@ -507,13 +507,20 @@ describe("Boost Round 2: LoginScreen, HomeWorkspace & ImportDirectoryModal Aesth
       const firstCardTitle = await page.$eval('[data-project-card] h3', (el) => el.textContent?.trim());
       expect(firstCardTitle).toBe("抖音竖屏爆款口播");
 
-      // 5. Inline Rename + persistence across reload
-      await page.click('[data-project-card] [data-testid="project-rename-btn"]');
-      await page.waitForSelector('[data-testid="project-rename-input"]');
-      await page.click('[data-testid="project-rename-input"]', { count: 3 });
-      await page.keyboard.press("Backspace");
-      await page.type('[data-testid="project-rename-input"]', "抖音爆款口播（已精修）");
-      await page.keyboard.press("Enter");
+      // 5. Edit project details + persistence across reload
+      await page.click('[data-project-card] [data-testid="project-edit-btn"]');
+      await page.waitForSelector('[data-testid="edit-project-modal"]');
+      await page.click('[data-testid="edit-project-name"]', { count: 3 });
+      await page.type('[data-testid="edit-project-name"]', "抖音爆款口播（已精修）");
+      await page.type('[data-testid="edit-project-description"]', "给新客看的爆款口播");
+      await page.click('[data-testid="edit-project-duration"]', { count: 3 });
+      await page.type('[data-testid="edit-project-duration"]', "32.5");
+      await page.waitForSelector('[data-testid="edit-project-note"]');
+      await maybeScreenshot(page, "r2-06b-edit-project-dark-1440.png");
+      await page.click('[data-testid="edit-project-save"]');
+      await page.waitForSelector('[data-testid="edit-project-modal"]', { hidden: true });
+      await waitForText(page, "给新客看的爆款口播");
+      await waitForText(page, "32.5s");
       await waitForText(page, "抖音爆款口播（已精修）");
 
       // Switch to List View + verify persistence across reload
@@ -575,12 +582,12 @@ describe("Boost Round 2: LoginScreen, HomeWorkspace & ImportDirectoryModal Aesth
       expect(mobileHomeAudit.durationW).toBeLessThan(220);
       await maybeScreenshot(page, "r2-11-home-dark-390.png");
 
-      // Mobile Warm Paper + Mobile List View readability & rename width (390px & 320px) + Mobile Import Modal (hf.json badge visible!)
+      // Mobile Warm Paper + Mobile List View readability & edit modal (390px & 320px) + Mobile Import Modal (hf.json badge visible!)
       await page.click('button[aria-label="切换主题"]');
       await new Promise((r) => setTimeout(r, 200));
       await maybeScreenshot(page, "r2-12-home-paper-390.png");
 
-      // Verify List View on 390px & 320px never crushes titles or rename input
+      // Verify List View on 390px & 320px never crushes titles
       await page.click('[data-testid="home-view-mode"] button[data-view="list"]');
       await page.waitForSelector('[data-testid="home-projects-list"]');
       await page.evaluate(() => {
@@ -596,14 +603,17 @@ describe("Boost Round 2: LoginScreen, HomeWorkspace & ImportDirectoryModal Aesth
       expect(mobileListTitle390.truncated).toBe(false);
       await maybeScreenshot(page, "r2-14-home-list-paper-390.png");
 
-      await page.click('[data-project-card] [data-testid="project-rename-btn"]');
-      await page.waitForSelector('[data-testid="project-rename-input"]');
-      const mobileRenameInputW = await page.$eval(
-        '[data-testid="project-rename-input"]',
-        (el) => Math.round(el.getBoundingClientRect().width),
-      );
-      expect(mobileRenameInputW).toBeGreaterThanOrEqual(160);
+      await page.click('[data-project-card] [data-testid="project-edit-btn"]');
+      await page.waitForSelector('[data-testid="edit-project-modal"]');
+      const mobileModal = await page.$eval('[data-testid="edit-project-modal"]', (el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, bottom: r.bottom };
+      });
+      expect(mobileModal.left).toBeGreaterThanOrEqual(0);
+      expect(mobileModal.right).toBeLessThanOrEqual(390);
+      expect(mobileModal.bottom).toBeLessThanOrEqual(844);
       await page.keyboard.press("Escape");
+      await page.waitForSelector('[data-testid="edit-project-modal"]', { hidden: true });
 
       // Ultra-narrow 320px List View title check (zero overflow & title container generous, not crushed!)
       await page.setViewport({ width: 320, height: 568 });

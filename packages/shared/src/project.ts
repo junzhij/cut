@@ -52,6 +52,16 @@ export interface UpdateProjectRequest {
   duration?: number;
 }
 
+/** Limits for the project details people and agents can edit. */
+export const PROJECT_DETAIL_LIMITS = {
+  nameLength: 160,
+  descriptionLength: 2000,
+  minFps: 1,
+  maxFps: 120,
+  minDuration: 0.5,
+  maxDuration: 3600,
+} as const;
+
 export interface ReferenceUploadResponse {
   filename: string;
   relativePath: string;

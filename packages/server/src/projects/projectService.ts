@@ -2,6 +2,7 @@ import {
   ASPECT_RATIO_DIMENSIONS,
   BRAND_KIT_PRESETS,
   type AnnotationUploadResponse,
+  PROJECT_DETAIL_LIMITS,
   type AspectRatioPreset,
   type CreateProjectRequest,
   type ImportProjectRequest,
@@ -20,6 +21,12 @@ import {
   seedBrandKitFromPreset,
 } from "../media/brandKitService.js";
 import { syncAgentGuide } from "./agentGuide.js";
+import {
+  inferAspectRatio,
+  SPEC_KEYS,
+  writeRootSpecs,
+  type CompositionSpecs,
+} from "./compositionSpecs.js";
 import {
   defaultProjectsDir,
   FsAccessDeniedError,
@@ -54,12 +61,6 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function inferAspectRatio(width: number, height: number): AspectRatioPreset {
-  if (width === height) return "1:1";
-  if (height > width) return "9:16";
-  return "16:9";
-}
-
 function parseCompositionSpecsFromHtml(html: string): {
   width: number;
   height: number;
@@ -81,6 +82,36 @@ function parseCompositionSpecsFromHtml(html: string): {
     fps: Number.isFinite(fps) && fps > 0 ? fps : 30,
     duration: Number.isFinite(duration) && duration > 0 ? duration : 10,
   };
+}
+
+function assertValidProjectPatch(patch: UpdateProjectRequest): void {
+  const limits = PROJECT_DETAIL_LIMITS;
+  const { name, description, aspectRatio, fps, duration } = patch;
+  if (name !== undefined) {
+    if (typeof name !== "string" || !name.trim()) throw new Error("Project name is required");
+    if (name.trim().length > limits.nameLength) {
+      throw new Error(`Project name must be at most ${limits.nameLength} characters`);
+    }
+  }
+  if (description !== undefined) {
+    if (typeof description !== "string" || description.trim().length > limits.descriptionLength) {
+      throw new Error(`Description must be at most ${limits.descriptionLength} characters`);
+    }
+  }
+  if (aspectRatio !== undefined && !Object.hasOwn(ASPECT_RATIO_DIMENSIONS, aspectRatio)) {
+    throw new Error("Aspect ratio must be 16:9, 9:16 or 1:1");
+  }
+  if (fps !== undefined && (!Number.isInteger(fps) || fps < limits.minFps || fps > limits.maxFps)) {
+    throw new Error(`Frame rate must be a whole number from ${limits.minFps} to ${limits.maxFps}`);
+  }
+  if (
+    duration !== undefined &&
+    (!Number.isFinite(duration) || duration < limits.minDuration || duration > limits.maxDuration)
+  ) {
+    throw new Error(
+      `Duration must be from ${limits.minDuration} to ${limits.maxDuration} seconds`,
+    );
+  }
 }
 
 function buildStarterIndexHtml(opts: {
@@ -443,106 +474,54 @@ export class ProjectService {
     });
   }
 
+  /**
+   * Changes a project's details. Size, duration and frame rate also live on the root element of
+   * index.html, which decides what is played and exported, so that file is written first: if it
+   * can't be, nothing changes.
+   */
   updateProject(
     id: string,
     patch: UpdateProjectRequest,
     opts?: { syncIndexHtml?: boolean },
   ): ProjectRecord | null {
+    assertValidProjectPatch(patch);
     const existing = this.projectsRepo.getById(id);
     if (!existing) return null;
-    let width = existing.width;
-    let height = existing.height;
-    if (patch.aspectRatio && ASPECT_RATIO_DIMENSIONS[patch.aspectRatio]) {
-      const dims = ASPECT_RATIO_DIMENSIONS[patch.aspectRatio];
-      width = dims.width;
-      height = dims.height;
-    }
-    const nextDuration = patch.duration ?? existing.duration;
-    const nextFps = patch.fps ?? existing.fps;
-    const updated = this.projectsRepo.update(id, {
-      name: patch.name?.trim() || existing.name,
-      description: patch.description ?? existing.description,
-      aspectRatio: patch.aspectRatio ?? existing.aspectRatio,
-      width,
-      height,
-      fps: nextFps,
-      duration: nextDuration,
-    });
 
-    if (
-      updated &&
-      opts?.syncIndexHtml &&
-      (width !== existing.width ||
-        height !== existing.height ||
-        nextDuration !== existing.duration ||
-        nextFps !== existing.fps)
-    ) {
+    // Naming the ratio a project already has must not shrink a custom size such as 3840x2160
+    const dims =
+      patch.aspectRatio && patch.aspectRatio !== existing.aspectRatio
+        ? ASPECT_RATIO_DIMENSIONS[patch.aspectRatio]
+        : existing;
+    const next: CompositionSpecs = {
+      width: dims.width,
+      height: dims.height,
+      fps: patch.fps ?? existing.fps,
+      duration: patch.duration ?? existing.duration,
+    };
+
+    const specsChanged = SPEC_KEYS.some((key) => next[key] !== existing[key]);
+    if (opts?.syncIndexHtml && specsChanged) {
       const indexPath = join(existing.dir, "index.html");
       if (existsSync(indexPath)) {
-        try {
-          let html = readFileSync(indexPath, "utf8");
-          let changed = false;
-
-          // 1. Order-independent update on the root composition opening tag (<div ... data-composition-id="..." ...>)
-          const rootTagRe = /<[a-zA-Z0-9:-]+\b[^>]*\bdata-composition-id=["'][^"']+["'][^>]*>/;
-          const rootMatch = rootTagRe.exec(html);
-          if (rootMatch) {
-            let rootTag = rootMatch[0];
-            const setTagAttr = (attr: string, val: string | number, addIfMissing: boolean) => {
-              const attrRe = new RegExp(`(\\b${attr}=["'])([^"']*)(["'])`);
-              if (attrRe.test(rootTag)) {
-                const next = rootTag.replace(attrRe, `$1${val}$3`);
-                if (next !== rootTag) {
-                  rootTag = next;
-                  changed = true;
-                }
-              } else if (addIfMissing) {
-                rootTag = rootTag.replace(/(\s*\/?)>$/, ` ${attr}="${val}"$1>`);
-                changed = true;
-              }
-            };
-            setTagAttr("data-width", width, true);
-            setTagAttr("data-height", height, true);
-            setTagAttr("data-duration", nextDuration, true);
-            setTagAttr("data-fps", nextFps, nextFps !== existing.fps);
-            if (rootTag !== rootMatch[0]) {
-              html =
-                html.slice(0, rootMatch.index) +
-                rootTag +
-                html.slice(rootMatch.index + rootMatch[0].length);
-            }
+        const html = readFileSync(indexPath, "utf8");
+        const nextHtml = writeRootSpecs(html, next, next.fps !== existing.fps);
+        if (nextHtml !== html) {
+          try {
+            writeFileSync(indexPath, nextHtml, "utf8");
+          } catch {
+            throw new Error("Cannot write index.html, so the project was not changed");
           }
-
-          // 2. Keep <meta name="viewport" content="width=..., height=..."> and starter html/body CSS dimensions aligned
-          if (width !== existing.width || height !== existing.height) {
-            const viewportRe = new RegExp(
-              `(<meta\\b[^>]*\\bname=["']viewport["'][^>]*\\bcontent=["'][^"']*?)\\bwidth=${existing.width}\\s*,\\s*height=${existing.height}\\b`,
-              "i",
-            );
-            if (viewportRe.test(html)) {
-              html = html.replace(viewportRe, `$1width=${width}, height=${height}`);
-              changed = true;
-            }
-            const bodyBoxRe = new RegExp(
-              `(html\\s*,\\s*body\\s*\\{[\\s\\S]*?\\bwidth\\s*:\\s*)${existing.width}px(\\s*;[\\s\\S]*?\\bheight\\s*:\\s*)${existing.height}px(\\s*;)`,
-              "i",
-            );
-            if (bodyBoxRe.test(html)) {
-              html = html.replace(bodyBoxRe, `$1${width}px$2${height}px$3`);
-              changed = true;
-            }
-          }
-
-          if (changed) {
-            writeFileSync(indexPath, html, "utf8");
-          }
-        } catch {
-          // Ignore read-only imported projects safely
         }
       }
     }
 
-    return updated;
+    return this.projectsRepo.update(id, {
+      name: patch.name?.trim() || existing.name,
+      description: patch.description?.trim() ?? existing.description,
+      aspectRatio: patch.aspectRatio ?? existing.aspectRatio,
+      ...next,
+    });
   }
 
   /**

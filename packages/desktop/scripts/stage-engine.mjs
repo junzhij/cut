@@ -497,6 +497,11 @@ async function smokeTestStagedBundle(bunPath) {
       throw new Error(`Unexpected /api/health payload: ${JSON.stringify(healthBody)}`);
     }
 
+    const { version } = JSON.parse(readFileSync(join(DESKTOP_DIR, "package.json"), "utf8"));
+    if (healthBody.version !== version) {
+      throw new Error(`Staged engine reports version ${healthBody.version}, expected ${version}`);
+    }
+
     const indexRes = await fetch(`${origin}/`, {
       signal: AbortSignal.timeout(5_000),
     });
@@ -601,6 +606,10 @@ async function main() {
       copyPackageNodeModules(join(srcPkgDir, "node_modules"), join(destPkgDir, "node_modules"), allowed);
     }
   }
+
+  // @cut/shared reads Cut's version from here
+  mkdirSync(join(enginePackagesDir, "desktop"), { recursive: true });
+  copyFileSync(join(DESKTOP_DIR, "package.json"), join(enginePackagesDir, "desktop", "package.json"));
 
   const rootPkgPath = join(REPO_ROOT, "package.json");
   const rootAllowed = existsSync(rootPkgPath) ? readPackageRuntimeAllowlist(rootPkgPath) : new Set();

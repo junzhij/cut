@@ -167,16 +167,19 @@ export function LoginScreen() {
                   >
                     Cut
                   </h1>
-                  <span
-                    className="cut-mono text-[10px] px-1.5 py-0.5 rounded leading-none"
-                    style={{
-                      background: "var(--cut-surface2)",
-                      border: "1px solid var(--cut-border)",
-                      color: "var(--cut-text-secondary)",
-                    }}
-                  >
-                    v{status?.version ?? "0.1.0"}
-                  </span>
+                  {status?.version && (
+                    <span
+                      data-testid="login-version"
+                      className="cut-mono text-[10px] px-1.5 py-0.5 rounded leading-none"
+                      style={{
+                        background: "var(--cut-surface2)",
+                        border: "1px solid var(--cut-border)",
+                        color: "var(--cut-text-secondary)",
+                      }}
+                    >
+                      v{status.version}
+                    </span>
+                  )}
                 </div>
                 <p
                   className="text-[11.5px] mt-1.5 leading-none truncate"

@@ -3,6 +3,7 @@ import type {
   ProjectRecord,
   ProjectResourceEntry,
   SkillInfo,
+  UpdateProjectRequest,
 } from "@cut/shared";
 import { create } from "zustand";
 import { api, type StudioFileItem } from "../lib/api";
@@ -28,7 +29,7 @@ interface ProjectState {
   ) => Promise<{ project: ProjectRecord; initialPrompt?: string }>;
   importProject: (dir: string, name?: string) => Promise<ProjectRecord>;
   deleteProject: (id: string, deleteFiles?: boolean) => Promise<void>;
-  updateProject: (id: string, name: string) => Promise<ProjectRecord>;
+  updateProject: (id: string, patch: UpdateProjectRequest) => Promise<ProjectRecord>;
 }
 
 // The project whose files the UI currently wants; late responses for a previous project are dropped.
@@ -150,8 +151,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((s) => ({ projects: s.projects.filter((p) => p.id !== id) }));
   },
 
-  updateProject: async (id: string, name: string) => {
-    const { project } = await api.updateProject(id, { name });
+  updateProject: async (id: string, patch: UpdateProjectRequest) => {
+    const { project } = await api.updateProject(id, patch);
     set((s) => ({
       projects: s.projects.map((p) => (p.id === id ? project : p)),
     }));
